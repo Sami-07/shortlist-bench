@@ -213,6 +213,11 @@ The arithmetic, per chunk:
 
 That leaves 10 to 30 MB (2 to 6%) for everything the later steps add, which is not enough to rely on.
 
+Measured since, with the real generator at 20,000 people in PGlite: the hidden facts (people, seats, candidacies,
+companies, searches, note plans, answer keys) take 17.1 MB with indexes, against 19 MB projected. The visible people,
+work history and companies take 8.9 MB, against 15 MB projected, because each past-search line is stored once, as its
+chunk. The 22,332 profile and past-search chunks take 20.4 MB with the full-text index, before notes and vectors.
+
 **Ways to reduce it** (each measured at 10,000 chunks and scaled up by ten):
 
 | Change | Saves | Projected size | Cost |

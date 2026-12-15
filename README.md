@@ -59,11 +59,23 @@ stays counted at its maximum, because the provider may have billed it. Prices an
 
 ## How the benchmark works
 
-**Two layers of data.** The generator first creates the *hidden facts*: every seat each person has held (function,
-level, company, start and end year) and each company's true industry and funding stage. From those it writes the
-*visible record*, what a CRM would hold: names, headlines, work-history rows and company records, with deliberate mess.
-Titles are written in many forms ("VP Engineering", "Head of Engineering", "VP, Eng"), and about a fifth of companies
-have no funding stage in the visible record.
+**Two layers of data.** The generator first creates the *hidden facts*. For each person: every seat they have held
+(function, level, company, start and end year), where they live and which cities they would move to, how open they are
+to a move, the pay they expect, the seat they want next, and their candidacies in the firm's 300 past searches, each
+with the stage it reached and, if not placed, why. For each company: industry, funding stage, ownership, revenue,
+headcount and headquarters. From those it writes the *visible record*, what a CRM would hold: names, headlines,
+locations, work-history rows, company records and one short line per past-search candidacy, with deliberate mess.
+About half of all titles are written in another form ("Head of Engineering", "VP, Eng", "Eng Director"), about 15% of
+profiles are stale and miss the person's newest seat, and the company record lacks the funding stage for about a fifth
+of companies that have one, the ownership for a tenth and the revenue for a quarter. Every title names exactly one
+level; "Head of" always means VP.
+
+**Notes are planned before they are written.** Each person has 2 to 4 recruiter notes or call summaries, and the hidden
+facts store which facts each will carry and when it was written: recent notes carry availability, pay, the seat wanted
+next, relocation, the newest seat when the profile is stale, and company details the CRM lacks; older notes carry a
+past seat or a candidacy from their year. No note carries a fact from after its date. Between them, the visible record
+and the planned notes give evidence for every hidden fact a brief can test, and a test reads every person's facts back
+from them to prove it.
 
 **Pipelines cannot read the hidden facts, and the database enforces it.** Hidden facts live in the `hidden` schema, the
 visible record in `visible`, and stored runs in `bench`. There are three logins:
@@ -85,20 +97,27 @@ of fact later does not change the facts already drawn. Companies are a fixed uni
 firm's "today" is fixed at 2026. Company names are made from two word lists and checked against a list of well-known
 real companies.
 
-**Briefs and answer keys.** A brief is a recruiter's sentence plus a typed rule over hidden facts, in
-`src/lib/briefs.ts`. The answer key is exactly the people the rule selects, and nothing else. A time window means
-overlap: a seat from 2021 to 2024 matches "between 2019 and 2022", and a current seat runs to 2026. Company conditions
-use the company's true details, even where the visible record lacks them; each company has one funding stage, so "a
-Series B fintech" is a fintech whose stage is Series B.
+**Briefs and answer keys.** There are 40 briefs, drafted with an LLM and reviewed by the owner: 30 for testing and 10
+for development, in six families (a past seat in a time window, a current seat plus what the person wants, past
+searches, the current seat only, a leader at a kind of company, and company details plus history). Each is a
+recruiter's sentence plus a typed rule over hidden facts, in `src/lib/briefs.ts`. The answer key is exactly the people
+the rule selects, and nothing else. A time window means overlap: a seat from 2021 to 2024 matches "between 2019 and
+2022", and a current seat runs to 2026. "Leader" means VP, SVP or C-level and "Head of" VP or SVP. Company conditions
+use the company's true details, even where the visible record lacks them. Reaching a search stage counts that stage
+or any later one, and "not placed" means not placed in that same search. Pay and size bands in the data line up with
+the brief's edges, so "under $300k" is a whole number of bands.
 
-**Planting.** A quarter of people get one seat built from a brief's rule: either a true match, the right seat in the
-wrong years, or the right company type in another function. Planting only shapes the data; membership of the answer
-key is still decided by running the rule. At 200 people, brief T1 has an answer key of 18, with 17 people who held the
-right seat in the wrong years and 22 at the right kind of company in another function.
+**Planting.** About one person in eleven is reshaped for one brief, picked evenly over ids: 40% become a match, the
+rest a near-miss that breaks exactly one of the brief's conditions by one step (the wrong years, the next level, a
+different function, industry or funding stage, the wrong relocation city, one stage short in a past search, and so
+on). A plant is kept only if the person then matches, or fails the brief while matching that one-step neighbour;
+otherwise the person stays as they naturally were. Placed people are never planted. Planting only shapes the data;
+membership of the answer key is still decided by running the rule. At the full size of 20,000 people every brief has
+an answer key of 13 to 77 people and at least 16 planted near-misses (`pnpm generate` prints both for each brief).
 
 **Keyword pipeline (the legacy baseline).** Postgres full-text search over chunks: for now one profile chunk per
-person, holding a context line, the headline and the whole visible work history with each company's visible industry
-and stage. A full recruiter sentence is reduced to its stemmed words joined with OR, because requiring every word would
+person, holding a context line, the headline, the location and the whole visible work history with each company's
+visible details, plus one chunk per past-search line. A full recruiter sentence is reduced to its stemmed words joined with OR, because requiring every word would
 match almost nobody; `ts_rank` then ranks people who match more of the words, more often, first. A person scores their
 best chunk plus 10% for each other matching chunk. The full-text index is on an expression, so the text is stored once.
 
