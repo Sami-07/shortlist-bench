@@ -164,6 +164,15 @@ Sources: [pricing](https://supabase.com/pricing),
   verification needs the project's root certificate from Database settings. `src/lib/db.ts` encrypts by default
   without verifying; a connection string that sets `sslmode` itself takes precedence (the `pg` driver treats
   `require` as `verify-full`, so that also needs the certificate).
+- **Custom logins through the pooler:** a role created with `login` and a password works on the shared pooler with
+  the user name `<role>.<project ref>`; nothing else needs registering. Checked live on 2026-12-15: `bench_pipeline` and
+  `bench_site` on the session pooler (5432), and `bench_site` on the transaction pooler (6543). After a password change, pooled
+  connections can briefly keep failing with the old one.
+- **Data API exposure** ([securing your API](https://supabase.com/docs/guides/api/securing-your-api)): on existing
+  projects, everything created in `public` is granted by default to `anon` and `authenticated`, which the Data API uses.
+  This project's migration `0002_close_data_api` revokes those grants and the default privileges behind them; checked
+  on the live database afterwards with `has_table_privilege` and `has_function_privilege`. This project has an event
+  trigger, `ensure_rls`, that turns on row-level security for new tables in `public` only.
 
 ### Database size at 20,000 people
 
@@ -221,7 +230,13 @@ PGlite on a laptop), and the `maintenance_work_mem` Supabase allows for it.
 ## Vercel
 
 Sources: [Hobby plan](https://vercel.com/docs/plans/hobby),
-[package managers](https://vercel.com/docs/package-managers).
+[package managers](https://vercel.com/docs/package-managers),
+[function regions](https://vercel.com/docs/functions/configuring-functions/region),
+[connection pooling with functions](https://vercel.com/kb/guide/connection-pooling-with-functions).
+
+- Functions run in Washington, D.C. (`iad1`) unless configured. `vercel.json` sets `"regions": ["fra1"]` (Frankfurt);
+  Hobby allows a single region. Next.js's own `preferredRegion` route option is deprecated in this Next.js version.
+- Vercel suggests a short idle timeout (about 5 seconds) for database pools in functions.
 
 - Hobby is free: 100 GB fast data transfer, 1,000,000 function invocations and 4 active CPU-hours a month, functions
   up to 300 seconds, 100 deployments a day, 50 domains per project. Going over pauses the feature for 30 days.
