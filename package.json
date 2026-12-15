@@ -14,6 +14,7 @@
     "db:logins": "tsx scripts/create-logins.ts",
     "generate": "tsx scripts/generate.ts",
     "notes": "tsx scripts/notes.ts",
+    "notes:check": "tsx scripts/notes-check.ts",
     "bench": "tsx scripts/bench.ts",
     "bench:publish": "tsx scripts/publish.ts"
   },
