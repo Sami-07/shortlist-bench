@@ -40,29 +40,23 @@ export function anthropicCostUsd(model: AnthropicModel, usage: AnthropicUsage, m
   return (usd * discount) / 1_000_000;
 }
 
-const DEEPSEEK_FLASH_PEAK = { cacheHit: 0.006, cacheMiss: 0.3, output: 1.2 };
+// DeepSeek V4.1 Flash as served by Hive, which bills the same at every hour.
+const DEEPSEEK_FLASH = { input: 0.1, cacheRead: 0.003, output: 0.35 };
 
 export type DeepSeekUsage = {
-  prompt_cache_hit_tokens: number;
-  prompt_cache_miss_tokens: number;
+  prompt_tokens: number;
   completion_tokens: number;
+  prompt_tokens_details?: { cached_tokens: number } | null;
 };
 
-export function deepseekCostUsd(usage: DeepSeekUsage, offPeak: boolean): number {
+// Assumes prompt_tokens includes the cached tokens, as in the OpenAI format; Hive does not document it.
+export function deepseekCostUsd(usage: DeepSeekUsage): number {
+  const cached = usage.prompt_tokens_details?.cached_tokens ?? 0;
   const usd =
-    usage.prompt_cache_hit_tokens * DEEPSEEK_FLASH_PEAK.cacheHit +
-    usage.prompt_cache_miss_tokens * DEEPSEEK_FLASH_PEAK.cacheMiss +
-    usage.completion_tokens * DEEPSEEK_FLASH_PEAK.output;
-  return (offPeak ? usd / 2 : usd) / 1_000_000;
-}
-
-// Peak is 01:00-04:00 and 06:00-10:00 UTC, Monday to Friday. DeepSeek also makes Chinese public
-// holidays off-peak; those are not modelled, so a holiday call is over-counted, never under-counted.
-export function isDeepSeekOffPeak(at: Date): boolean {
-  const day = at.getUTCDay();
-  if (day === 0 || day === 6) return true;
-  const hour = at.getUTCHours();
-  return !((hour >= 1 && hour < 4) || (hour >= 6 && hour < 10));
+    (usage.prompt_tokens - cached) * DEEPSEEK_FLASH.input +
+    cached * DEEPSEEK_FLASH.cacheRead +
+    usage.completion_tokens * DEEPSEEK_FLASH.output;
+  return usd / 1_000_000;
 }
 
 const VOYAGE = { "voyage-4": 0.06, "rerank-3": 0.05 };

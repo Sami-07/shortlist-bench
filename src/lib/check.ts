@@ -2,7 +2,7 @@ import { sql, type Kysely } from "kysely";
 import { z } from "zod";
 import type { Database } from "./db";
 import { PROVIDER_VARIABLE, readProviderEnv, type Provider } from "./env";
-import { anthropicCostUsd, deepseekCostUsd, isDeepSeekOffPeak, voyageCostUsd } from "./prices";
+import { anthropicCostUsd, deepseekCostUsd, voyageCostUsd } from "./prices";
 import { PROVIDER_CAP_USD, paidCall, spentUsd, usd, type Job, type PaidCallSpec } from "./spend";
 
 export type CheckDeps = {
@@ -16,7 +16,7 @@ type Outcome = { ok: boolean; detail: string };
 const HAIKU = "claude-haiku-5-5";
 const SONNET = "claude-sonnet-5-5";
 const ANTHROPIC_VERSION = "2026-10-21";
-const FLASH = "deepseek-flash";
+const FLASH = "deepseek-ai/deepseek-v4.1-flash-1214";
 const SUPABASE_FREE_DATABASE_MB = 500;
 const REQUEST_TIMEOUT_MS = 20_000;
 // The test prompts are a few tokens long; these bounds cap what one test call can be billed.
@@ -48,7 +48,7 @@ export async function runCheck({ env, fetch, connect }: CheckDeps): Promise<{ ok
 
     const probes: [Provider, string, (http: Http, key: string) => Promise<Outcome>][] = [
       ["voyage", "Voyage", (http, key) => checkVoyage(http, key, ledger, job)],
-      ["deepseek", "DeepSeek", (http, key) => checkDeepSeek(http, key, ledger, job)],
+      ["deepseek", "Hive", (http, key) => checkHive(http, key, ledger, job)],
       ["anthropic", "Anthropic", (http, key) => checkAnthropic(http, key, ledger, job)],
     ];
     for (const [provider, label, probe] of probes) {
@@ -149,56 +149,47 @@ async function checkVoyage(http: Http, key: string, ledger: Kysely<Database> | n
   return { ok: true, detail: `voyage-4 returned 512 dimensions; rerank-3 ok${unrecorded}` };
 }
 
-const DeepSeekModels = z.object({ data: z.array(z.object({ id: z.string() })) });
-const DeepSeekBalance = z.object({
-  is_available: z.boolean(),
-  balance_infos: z.array(z.object({ currency: z.string(), total_balance: z.string() })),
-});
-const DeepSeekChat = z.object({
+const HiveChat = z.object({
   usage: z.object({
-    prompt_cache_hit_tokens: z.number(),
-    prompt_cache_miss_tokens: z.number(),
+    prompt_tokens: z.number(),
     completion_tokens: z.number(),
+    prompt_tokens_details: z.object({ cached_tokens: z.number() }).nullish(),
   }),
 });
 
-async function checkDeepSeek(http: Http, key: string, ledger: Kysely<Database> | null, job: Job): Promise<Outcome> {
-  const headers = { authorization: `Bearer ${key}` };
-  const models = parse(DeepSeekModels, await http("https://api.deepseek.com/models", { method: "GET", headers }), "models");
-  const ids = models.data.map((model) => model.id);
-  if (!ids.includes(FLASH)) return { ok: false, detail: `${FLASH} is not listed (listed: ${ids.join(", ")})` };
-
-  const balance = parse(DeepSeekBalance, await http("https://api.deepseek.com/user/balance", { method: "GET", headers }), "balance");
-  const balanceText = balance.balance_infos.map((info) => `${info.total_balance} ${info.currency}`).join(", ") || "none";
-  const summary = `${FLASH} listed; balance ${balanceText}`;
-  if (!balance.is_available) return { ok: false, detail: `${summary}, which is not enough for API calls` };
-  if (!ledger) return { ok: false, detail: `${summary}; test call skipped: the spend ledger is unavailable` };
-
-  const maxCostUsd = deepseekCostUsd(
-    { prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: TEST_PROMPT_MAX_TOKENS, completion_tokens: TEST_REPLY_MAX_TOKENS },
-    false,
-  );
+// Hive has no documented endpoint that lists models or reads the balance, so the only way to
+// check the key is a paid call, and a paid call is never made without the ledger to record it.
+async function checkHive(http: Http, key: string, ledger: Kysely<Database> | null, job: Job): Promise<Outcome> {
+  if (!ledger) {
+    return {
+      ok: false,
+      detail: "key not checked: Hive has no free endpoint, and its paid test call needs the spend ledger, which is unavailable",
+    };
+  }
+  // Every prompt token is priced at the full input rate, so the bound holds whatever is cached.
+  const maxCostUsd = deepseekCostUsd({ prompt_tokens: TEST_PROMPT_MAX_TOKENS, completion_tokens: TEST_REPLY_MAX_TOKENS });
   const cost = await paidCall(ledger, job, { provider: "deepseek", model: FLASH, maxCostUsd }, async () => {
-    const startedAt = new Date();
-    const body = parse(
-      DeepSeekChat,
-      await http("https://api.deepseek.com/chat/completions", {
-        method: "POST",
-        headers,
-        body: {
-          model: FLASH,
-          messages: [{ role: "user", content: "Reply with OK." }],
-          max_tokens: TEST_REPLY_MAX_TOKENS,
-          thinking: { type: "disabled" },
-        },
-      }),
-      FLASH,
-    );
-    const offPeak = isDeepSeekOffPeak(startedAt) && isDeepSeekOffPeak(new Date());
-    const costUsd = deepseekCostUsd(body.usage, offPeak);
+    const response = await http("https://api-cdn.thehive.ai/api/v3/chat/completions", {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}` },
+      body: {
+        model: FLASH,
+        messages: [{ role: "user", content: "Reply with OK." }],
+        max_completion_tokens: TEST_REPLY_MAX_TOKENS,
+        reasoning_effort: "none",
+      },
+    }).catch((error: unknown) => {
+      // Hive answers 405 when the organisation's credit has run out.
+      if (error instanceof HttpError && error.status === 405) {
+        throw new Error("HTTP 405: the Hive account is out of credit; add Organization Credit, then run pnpm check again");
+      }
+      throw error;
+    });
+    const body = parse(HiveChat, response, FLASH);
+    const costUsd = deepseekCostUsd(body.usage);
     return { value: costUsd, costUsd };
   });
-  return { ok: true, detail: `${summary}; test call ok, cost ${usd(cost)}` };
+  return { ok: true, detail: `${FLASH} test call ok, cost ${usd(cost)}` };
 }
 
 const AnthropicModel = z.object({ id: z.string(), lifecycle: z.string() });
@@ -252,6 +243,16 @@ async function checkAnthropic(http: Http, key: string, ledger: Kysely<Database> 
   return { ok: true, detail: `${summary}; test call ok, cost ${usd(cost)}` };
 }
 
+class HttpError extends Error {
+  override name = "HttpError";
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 const ErrorBody = z.union([z.object({ error: z.object({ message: z.string() }) }), z.object({ detail: z.string() })]);
 
 async function request(
@@ -267,15 +268,15 @@ async function request(
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   const text = await response.text();
-  // A provider's own rejection message can quote part of the key (DeepSeek shows its last four
-  // characters), which redaction of the whole key cannot catch.
+  // A provider's own rejection message can quote part of the key (DeepSeek's own API shows its
+  // last four characters), which redaction of the whole key cannot catch.
   if (response.status === 401 || response.status === 403) {
     throw new Error(`HTTP ${response.status}: the key was rejected; check ${keyVariable}`);
   }
   if (!response.ok) {
     const parsed = ErrorBody.safeParse(safeJson(text));
     const message = !parsed.success ? text.slice(0, 200) : "error" in parsed.data ? parsed.data.error.message : parsed.data.detail;
-    throw new Error(`HTTP ${response.status}: ${message}`);
+    throw new HttpError(response.status, `HTTP ${response.status}: ${message}`);
   }
   return safeJson(text);
 }

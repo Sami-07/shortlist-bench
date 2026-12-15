@@ -14,6 +14,8 @@ const KEYS = {
 };
 const DATABASE_PASSWORD = { raw: "db-pass%40word-0123", decoded: "db-pass@word-0123" };
 
+const HIVE_CHAT = "POST https://api-cdn.thehive.ai/api/v3/chat/completions";
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -33,25 +35,19 @@ const PROVIDER_RESPONSES: Record<string, () => Response> = {
       stop_reason: "end_turn",
       usage: { input_tokens: 12, output_tokens: 3, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
     }),
-  "GET https://api.deepseek.com/models": () =>
-    json({ object: "list", data: [{ id: "deepseek-flash", object: "model", owned_by: "deepseek" }] }),
-  "GET https://api.deepseek.com/user/balance": () =>
-    json({
-      is_available: true,
-      balance_infos: [{ currency: "USD", total_balance: "89.50", granted_balance: "0.00", topped_up_balance: "89.50" }],
-    }),
-  "POST https://api.deepseek.com/chat/completions": () =>
+  // Hive documents no non-streaming body; the usage object is the one a live call returned.
+  [HIVE_CHAT]: () =>
     json({
       id: "chat_1",
       object: "chat.completion",
-      model: "deepseek-flash",
+      model: "deepseek-ai/deepseek-v4.1-flash-1214",
       choices: [{ index: 0, message: { role: "assistant", content: "OK" }, finish_reason: "stop" }],
       usage: {
-        prompt_tokens: 10,
-        completion_tokens: 2,
-        total_tokens: 12,
-        prompt_cache_hit_tokens: 0,
-        prompt_cache_miss_tokens: 10,
+        prompt_tokens: 42,
+        completion_tokens: 6,
+        total_tokens: 48,
+        prompt_tokens_details: { cached_tokens: 0 },
+        completion_tokens_details: { reasoning_tokens: 0 },
       },
     }),
   "POST https://api.voyageai.com/v1/embeddings": () =>
@@ -90,11 +86,11 @@ describe("runCheck", () => {
     expect(report.ok).toBe(true);
     expect(line(report, "Supabase")).toMatch(/^Supabase\s+working\s+.*pgvector .* available.*spend ledger ready/);
     expect(line(report, "Voyage")).toMatch(/^Voyage\s+working\s+voyage-4 returned 512 dimensions; rerank-3 ok/);
-    expect(line(report, "DeepSeek")).toMatch(/^DeepSeek\s+working\s+deepseek-flash listed; balance 89.50 USD; test call ok/);
+    expect(line(report, "Hive")).toMatch(/^Hive\s+working\s+deepseek-ai\/deepseek-v4\.1-flash-1214 test call ok, cost \$0\.000006$/);
     expect(line(report, "Anthropic")).toMatch(
       /^Anthropic\s+working\s+claude-haiku-5-5 and claude-sonnet-5-5 active; test call ok, cost \$0\.000003/,
     );
-    expect(line(report, "Spend so far")).toMatch(/anthropic \$0\.000003 of \$15\.00, deepseek \$0\.0000\d\d of \$30\.00/);
+    expect(line(report, "Spend so far")).toMatch(/anthropic \$0\.000003 of \$15\.00, deepseek \$0\.000006 of \$30\.00/);
   });
 
   it("names a missing variable for its provider and still checks the others", async () => {
@@ -103,7 +99,7 @@ describe("runCheck", () => {
     const report = await check(env, fakeFetch());
 
     expect(report.ok).toBe(false);
-    expect(line(report, "DeepSeek")).toMatch(/^DeepSeek\s+FAILING\s+DEEPSEEK_API_KEY is not set$/);
+    expect(line(report, "Hive")).toMatch(/^Hive\s+FAILING\s+DEEPSEEK_API_KEY is not set$/);
     expect(line(report, "Anthropic")).toMatch(/^Anthropic\s+FAILING\s+ANTHROPIC_API_KEY is not set$/);
     expect(line(report, "Voyage")).toMatch(/^Voyage\s+working/);
     expect(line(report, "Supabase")).toMatch(/^Supabase\s+working/);
@@ -112,15 +108,11 @@ describe("runCheck", () => {
 
   it("keeps checking the others when one provider cannot be reached", async () => {
     const unreachable = () => Promise.reject(new TypeError("fetch failed"));
-    const fetch = fakeFetch({
-      "GET https://api.deepseek.com/models": unreachable,
-      "GET https://api.deepseek.com/user/balance": unreachable,
-      "POST https://api.deepseek.com/chat/completions": unreachable,
-    });
+    const fetch = fakeFetch({ [HIVE_CHAT]: unreachable });
 
     const report = await check(KEYS, fetch);
 
-    expect(line(report, "DeepSeek")).toMatch(/^DeepSeek\s+FAILING\s+fetch failed/);
+    expect(line(report, "Hive")).toMatch(/^Hive\s+FAILING\s+fetch failed/);
     expect(line(report, "Anthropic")).toMatch(/^Anthropic\s+working/);
     expect(line(report, "Voyage")).toMatch(/^Voyage\s+working/);
   });
@@ -159,26 +151,28 @@ describe("runCheck", () => {
 
   it("reports a rejected key in its own words, never the provider's, which can show part of the key", async () => {
     const fetch = fakeFetch({
-      "GET https://api.deepseek.com/models": () =>
-        json(
-          {
-            error: {
-              message: "Authentication Fails, Your api key: ****6789 is invalid",
-              type: "authentication_error",
-              param: null,
-              code: "invalid_request_error",
-            },
-          },
-          401,
-        ),
+      [HIVE_CHAT]: () => json({ status_code: 401, message: "Invalid API key ****6789" }, 401),
       "POST https://api.voyageai.com/v1/embeddings": () => json({ detail: "Key pa-v****6789 is not allowed" }, 403),
     });
 
     const report = await check(KEYS, fetch);
 
-    expect(line(report, "DeepSeek")).toMatch(/^DeepSeek\s+FAILING\s+HTTP 401: the key was rejected; check DEEPSEEK_API_KEY$/);
+    expect(line(report, "Hive")).toMatch(/^Hive\s+FAILING\s+HTTP 401: the key was rejected; check DEEPSEEK_API_KEY$/);
     expect(line(report, "Voyage")).toMatch(/^Voyage\s+FAILING\s+HTTP 403: the key was rejected; check VOYAGE_API_KEY$/);
     expect(report.lines.join("\n")).not.toContain("6789");
+  });
+
+  it("tells the owner to add credit when Hive answers 405", async () => {
+    const fetch = fakeFetch({
+      [HIVE_CHAT]: () =>
+        json({ status_code: 405, message: "Your Organization is currently paused. Please check your account balance" }, 405),
+    });
+
+    const report = await check(KEYS, fetch);
+
+    expect(line(report, "Hive")).toMatch(
+      /^Hive\s+FAILING\s+HTTP 405: the Hive account is out of credit; add Organization Credit, then run pnpm check again$/,
+    );
   });
 
   it("does not mangle the report when a database password is very short", async () => {
@@ -209,18 +203,21 @@ describe("runCheck", () => {
     expect(line(report, "Anthropic")).toMatch(/^Anthropic\s+FAILING\s+claude-sonnet-5-5: HTTP 404: model: claude-sonnet-5-5/);
   });
 
-  it("skips paid test calls when the database is down, but still checks keys for free", async () => {
+  it("skips paid test calls when the database is down, but still checks keys for free where it can", async () => {
     const down = new Kysely<Database>({
       dialect: new PGliteDialect({ pglite: () => Promise.reject(new Error("connect ECONNREFUSED")) }),
     });
+    const fetch = fakeFetch({ [HIVE_CHAT]: () => Promise.reject(new Error("paid call made without the ledger")) });
 
-    const report = await check(KEYS, fakeFetch(), down);
+    const report = await check(KEYS, fetch, down);
 
     expect(line(report, "Supabase")).toMatch(/^Supabase\s+FAILING\s+connect ECONNREFUSED/);
     expect(line(report, "Anthropic")).toMatch(
       /^Anthropic\s+FAILING\s+claude-haiku-5-5 and claude-sonnet-5-5 active; test call skipped: the spend ledger is unavailable/,
     );
-    expect(line(report, "DeepSeek")).toMatch(/^DeepSeek\s+FAILING\s+.*test call skipped: the spend ledger is unavailable/);
+    expect(line(report, "Hive")).toMatch(
+      /^Hive\s+FAILING\s+key not checked: Hive has no free endpoint, and its paid test call needs the spend ledger, which is unavailable$/,
+    );
     expect(line(report, "Voyage")).toMatch(/^Voyage\s+working\s+.*not recorded: the spend ledger is unavailable/);
   });
 

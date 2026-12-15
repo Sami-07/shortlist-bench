@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anthropicCostUsd, deepseekCostUsd, isDeepSeekOffPeak, voyageCostUsd } from "./prices";
+import { anthropicCostUsd, deepseekCostUsd, voyageCostUsd } from "./prices";
 
 // Expected values are worked by hand from the list prices in docs/providers.md.
 describe("anthropicCostUsd", () => {
@@ -32,30 +32,16 @@ describe("anthropicCostUsd", () => {
 });
 
 describe("deepseekCostUsd", () => {
-  const usage = { prompt_cache_miss_tokens: 1_000, prompt_cache_hit_tokens: 500, completion_tokens: 300 };
-
-  it("prices a peak-hour call at the full rate", () => {
-    expect(deepseekCostUsd(usage, false)).toBeCloseTo(0.000663, 12);
+  it("prices Hive's usage at the input and output rates", () => {
+    const usage = { prompt_tokens: 1_000, completion_tokens: 300 };
+    // 1,000 x $0.10 + 300 x $0.35 per million
+    expect(deepseekCostUsd(usage)).toBeCloseTo(0.000205, 12);
   });
 
-  it("prices an off-peak call at half the rate", () => {
-    expect(deepseekCostUsd(usage, true)).toBeCloseTo(0.0003315, 12);
-  });
-});
-
-describe("isDeepSeekOffPeak", () => {
-  it("is peak from 01:00 to 04:00 and 06:00 to 10:00 UTC on weekdays", () => {
-    expect(isDeepSeekOffPeak(new Date("2026-12-14T00:59:00Z"))).toBe(true);
-    expect(isDeepSeekOffPeak(new Date("2026-12-14T01:00:00Z"))).toBe(false);
-    expect(isDeepSeekOffPeak(new Date("2026-12-14T03:59:00Z"))).toBe(false);
-    expect(isDeepSeekOffPeak(new Date("2026-12-14T04:00:00Z"))).toBe(true);
-    expect(isDeepSeekOffPeak(new Date("2026-12-14T09:59:00Z"))).toBe(false);
-    expect(isDeepSeekOffPeak(new Date("2026-12-14T10:00:00Z"))).toBe(true);
-  });
-
-  it("is off-peak all weekend", () => {
-    expect(isDeepSeekOffPeak(new Date("2026-12-19T02:00:00Z"))).toBe(true);
-    expect(isDeepSeekOffPeak(new Date("2026-12-20T07:00:00Z"))).toBe(true);
+  it("prices the cached part of the prompt at the cache-read rate", () => {
+    const usage = { prompt_tokens: 1_000, completion_tokens: 300, prompt_tokens_details: { cached_tokens: 400 } };
+    // 600 x $0.10 + 400 x $0.003 + 300 x $0.35 per million
+    expect(deepseekCostUsd(usage)).toBeCloseTo(0.0001662, 12);
   });
 });
 

@@ -47,38 +47,67 @@ Sources: [models overview](https://platform.claude.com/docs/en/about-claude/mode
   tier cap is $500 a month. Because the provider's limit is monthly, not lifetime, the code-side ledger is what holds
   the $15 total; the provider-side limit is the backstop.
 
-## DeepSeek
+## Hive (DeepSeek V4.1 Flash)
 
-Sources: [models and pricing](https://api-docs.deepseek.com/quick_start/pricing),
-[chat completion](https://api-docs.deepseek.com/api/create-chat-completion),
-[list models](https://api-docs.deepseek.com/api/list-models),
-[user balance](https://api-docs.deepseek.com/api/get-user-balance).
+The notes model, DeepSeek V4.1 Flash, is served by **Hive** (thehive.ai, now branded Deploy at deploy.com), not by
+DeepSeek's own API. It writes the notes, and it is a different model family from the judge (Claude Haiku 5.5 and
+Sonnet 5.5) on purpose, so no model marks its own work. The key is a Hive key, kept in `DEEPSEEK_API_KEY`; the ledger
+records the spend under the provider name `deepseek`, capped at $30.
 
-| `deepseek-flash` (DeepSeek-V4.1-Flash-1214) | Peak | Off-peak |
-| --- | --- | --- |
-| Input, cache hit | $0.006 | $0.003 |
-| Input, cache miss | $0.30 | $0.15 |
-| Output | $1.20 | $0.60 |
+Sources: [OpenAI-compatible chat completions](https://docs.thehive.ai/docs/chat-completions-openai-compatible-llms),
+[DeepSeek V4.1 Flash](https://docs.thehive.ai/docs/deepseek-v41-flash) (adding `.md` to a docs URL returns plain
+markdown), [pricing](https://deploy.com/pricing). Checked on 2026-12-15 against those pages and with live calls.
 
-- `deepseek-flash` is the current name. The older `deepseek-v4-flash` still works and bills at the same price.
-- Base URL `https://api.deepseek.com` (OpenAI-compatible format). Context 1M tokens, max output 384K. Concurrency
-  limit for `deepseek-flash`: 2,500.
-- **Peak hours** are 01:00 to 04:00 and 06:00 to 10:00 UTC, Monday to Friday (06:30 to 09:30 and 11:30 to 15:30 IST).
-  All other hours are off-peak at half price, including weekends and Chinese public holidays. The ledger does not know
-  the holidays, so a call on one is counted at the peak price: over-counted, never under-counted.
-- **Thinking is on by default.** Turn it off with `thinking: {"type": "disabled"}` (or `reasoning_effort: "none"`).
-- **JSON mode:** `response_format: {"type": "json_object"}`, and the prompt itself must ask for JSON. If the output
-  is not valid JSON the content can come back as blank spaces with `finish_reason: "stop"`, so blank responses must be
-  retried. Whether the prompt must also contain an example is **unconfirmed** (the spec said so; the current page only
-  says the prompt must instruct the model to produce JSON).
-- `temperature` is accepted (0 to 2, default 1) and has no effect in thinking mode.
-- Usage fields: `prompt_cache_hit_tokens`, `prompt_cache_miss_tokens`, `completion_tokens`.
-- `GET /models` and `GET /user/balance` let `pnpm check` confirm the key, the model and the balance for free.
-- **Spend limit on the provider side:** no user-set spending limit is documented; this is **unconfirmed**. DeepSeek is
-  prepaid, so the only provider-side limit is the balance itself. With about $90 on the account, the $30 cap is
-  enforced by the code-side ledger only.
-- Rough cost of the notes job (an estimate to replace with measured numbers from the 200-person sample): 20,000 calls
-  at about 600 input and 500 output tokens is 12M input and 10M output tokens, about $15.60 at peak or $7.80 off-peak.
+| `deepseek-ai/deepseek-v4.1-flash-1214` | Price per MTok |
+| --- | --- |
+| Input | $0.10 |
+| Cache read | $0.003 |
+| Output | $0.35 |
+
+**Documented:**
+
+- Endpoint `POST https://api-cdn.thehive.ai/api/v3/chat/completions` in the OpenAI chat-completions format, with
+  `Authorization: Bearer <key>`. Virginia (VA1) customers use `https://api-va1.thehive.ai/api/v3/chat/completions`
+  instead.
+- Keys are created at [thehive.ai/explore?api_keys=1](https://thehive.ai/explore?api_keys=1): Service API Keys, then
+  Create API Key; the Secret Key is the bearer token. A key is scoped to the organisation.
+- Prices: the pricing page lists DeepSeek-V4.1-Flash-1214 and DeepSeek-V4.1-Flash-1017 at the prices above. No
+  off-peak discount is listed. The page renders with JavaScript, so a plain fetch may not show the prices.
+- **Thinking is on by default** (`reasoning_effort` defaults to `high`). `reasoning_effort: "none"` turns it off; the
+  other values are `low`, `high` and `max`.
+- `max_completion_tokens` is the output token cap. No maximum output length is stated. Context is up to 1M tokens.
+- `stream` defaults to `false`. `n` supports only 1. `temperature` (default 1), `top_p`, `top_k`, `presence_penalty`,
+  `frequency_penalty`, `logprobs` and `max_thinking_tokens` are also accepted.
+- Default rate limit: **5 requests a second**; above it Hive answers HTTP 429. Higher limits need a request to Hive.
+- HTTP **405** means the organisation is out of credit: a positive Organization Credit balance is required.
+  `pnpm check` reports a 405 as such.
+- There is **no documented endpoint that lists models or reads the balance**, so `pnpm check` confirms the key with one
+  tiny paid call (at most 200 prompt and 16 output tokens, reserved at the full input rate: $0.0000256). With the spend
+  ledger down it makes no call and reports the key as not checked.
+
+**Observed live only (not in the docs):**
+
+- The model ID `deepseek-ai/deepseek-v4.1-flash-1214` answered. The docs pages describe only
+  `deepseek-ai/deepseek-v4.1-flash-1017`; the `-1214` version appears only on the pricing page.
+- `response_format: {"type": "json_object"}` was accepted and returned valid JSON. The docs do not mention it.
+- With `reasoning_effort: "none"` the call used 0 reasoning tokens.
+- The non-streaming response's usage object:
+  `{"prompt_tokens":42,"completion_tokens":6,"total_tokens":48,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":0}}`.
+  The docs show only `prompt_tokens`, `completion_tokens` and `total_tokens`, in the final streamed chunk.
+
+**Unconfirmed:**
+
+- Whether `prompt_tokens` includes `cached_tokens`. The ledger assumes it does, as in the OpenAI format, and prices
+  `prompt_tokens - cached_tokens` at the input rate. If Hive counts them separately, the ledger under-counts by $0.10
+  per million cached tokens.
+- Whether reasoning tokens count inside `completion_tokens` and `max_completion_tokens`. With thinking off there are
+  none.
+- **Spend limit on the provider side:** billing is pay-as-you-go against Organization Credit, and no user-set spending
+  limit is documented. The $30 cap is enforced by the code-side ledger.
+
+Rough cost of the notes job (an estimate to replace with measured numbers from the 200-person sample): 20,000 calls at
+about 600 input and 500 output tokens is 12M input and 10M output tokens, about **$4.70** ($1.20 input plus $3.50
+output). At 5 requests a second the 20,000 calls take at least **67 minutes**.
 
 ## Voyage AI
 
