@@ -8,8 +8,9 @@ const KEYS = {
   ANTHROPIC_API_KEY: "sk-ant-test-0123456789",
   DEEPSEEK_API_KEY: "sk-deepseek-test-0123456789",
   VOYAGE_API_KEY: "pa-voyage-test-0123456789",
-  DATABASE_URL: "postgresql://postgres.ref:db-password-0123@aws-0-ap-south-1.pooler.supabase.com:5432/postgres",
+  DATABASE_URL: "postgresql://postgres.ref:db-pass%40word-0123@aws-0-ap-south-1.pooler.supabase.com:5432/postgres",
 };
+const DATABASE_PASSWORD = { raw: "db-pass%40word-0123", decoded: "db-pass@word-0123" };
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -122,7 +123,7 @@ describe("runCheck", () => {
     expect(line(report, "Voyage")).toMatch(/^Voyage\s+working/);
   });
 
-  it("never prints a key, even when a provider echoes it back", async () => {
+  it("never prints a key or the database password, even when an error echoes it back", async () => {
     const fetch = fakeFetch({
       "GET https://api.anthropic.com/v1/models/claude-haiku-5-5": () =>
         json(
@@ -130,12 +131,28 @@ describe("runCheck", () => {
           400,
         ),
     });
+    const echoingDatabase = new Kysely<Database>({
+      dialect: new PGliteDialect({
+        pglite: () =>
+          Promise.reject(
+            new Error(
+              `cannot connect to ${KEYS.DATABASE_URL} with password ${DATABASE_PASSWORD.raw}, ` +
+                `decoded ${DATABASE_PASSWORD.decoded}`,
+            ),
+          ),
+      }),
+    });
 
-    const report = await check(KEYS, fetch);
+    const report = await check(KEYS, fetch, echoingDatabase);
     const output = report.lines.join("\n");
 
     expect(line(report, "Anthropic")).toMatch(/^Anthropic\s+FAILING\s+claude-haiku-5-5: HTTP 400: invalid x-api-key \[redacted\]/);
-    for (const secret of [...Object.values(KEYS), "db-password-0123"]) expect(output).not.toContain(secret);
+    expect(line(report, "Supabase")).toMatch(
+      /^Supabase\s+FAILING\s+cannot connect to \[redacted\] with password \[redacted\], decoded \[redacted\]$/,
+    );
+    for (const secret of [...Object.values(KEYS), DATABASE_PASSWORD.raw, DATABASE_PASSWORD.decoded]) {
+      expect(output).not.toContain(secret);
+    }
   });
 
   it("reports a rejected key in its own words, never the provider's, which can show part of the key", async () => {
