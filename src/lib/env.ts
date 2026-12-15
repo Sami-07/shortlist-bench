@@ -1,4 +1,4 @@
-const PROVIDER_VARIABLE = {
+export const PROVIDER_VARIABLE = {
   supabase: "DATABASE_URL",
   voyage: "VOYAGE_API_KEY",
   deepseek: "DEEPSEEK_API_KEY",

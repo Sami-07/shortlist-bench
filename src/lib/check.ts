@@ -1,7 +1,7 @@
 import { sql, type Kysely } from "kysely";
 import { z } from "zod";
 import type { Database } from "./db";
-import { readProviderEnv, type Provider } from "./env";
+import { PROVIDER_VARIABLE, readProviderEnv, type Provider } from "./env";
 import { anthropicCostUsd, deepseekCostUsd, isDeepSeekOffPeak, voyageCostUsd } from "./prices";
 import { PROVIDER_CAP_USD, paidCall, spentUsd, type Job, type PaidCallSpec } from "./spend";
 
@@ -48,15 +48,15 @@ export async function runCheck({ env, fetch, connect }: CheckDeps): Promise<{ ok
       report("Supabase", supabase);
     }
 
-    const http: Http = (url, init) => request(fetch, url, init);
-    const probes: [Provider, string, (key: string) => Promise<Outcome>][] = [
-      ["voyage", "Voyage", (key) => checkVoyage(http, key, ledger, job)],
-      ["deepseek", "DeepSeek", (key) => checkDeepSeek(http, key, ledger, job)],
-      ["anthropic", "Anthropic", (key) => checkAnthropic(http, key, ledger, job)],
+    const probes: [Provider, string, (http: Http, key: string) => Promise<Outcome>][] = [
+      ["voyage", "Voyage", (http, key) => checkVoyage(http, key, ledger, job)],
+      ["deepseek", "DeepSeek", (http, key) => checkDeepSeek(http, key, ledger, job)],
+      ["anthropic", "Anthropic", (http, key) => checkAnthropic(http, key, ledger, job)],
     ];
     for (const [provider, label, probe] of probes) {
       const providerEnv = readProviderEnv(provider, env);
-      report(label, providerEnv.ok ? await attempt(() => probe(providerEnv.value)) : { ok: false, detail: providerEnv.problem });
+      const http: Http = (url, init) => request(fetch, PROVIDER_VARIABLE[provider], url, init);
+      report(label, providerEnv.ok ? await attempt(() => probe(http, providerEnv.value)) : { ok: false, detail: providerEnv.problem });
     }
 
     if (ledger) {
@@ -254,6 +254,7 @@ const ErrorBody = z.union([z.object({ error: z.object({ message: z.string() }) }
 
 async function request(
   fetch: typeof globalThis.fetch,
+  keyVariable: string,
   url: string,
   init: { method: "GET" | "POST"; headers: Record<string, string>; body?: unknown },
 ): Promise<unknown> {
@@ -264,6 +265,11 @@ async function request(
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   const text = await response.text();
+  // A provider's own rejection message can quote part of the key (DeepSeek shows its last four
+  // characters), which redaction of the whole key cannot catch.
+  if (response.status === 401 || response.status === 403) {
+    throw new Error(`HTTP ${response.status}: the key was rejected; check ${keyVariable}`);
+  }
   if (!response.ok) {
     const parsed = ErrorBody.safeParse(safeJson(text));
     const message = !parsed.success ? text.slice(0, 200) : "error" in parsed.data ? parsed.data.error.message : parsed.data.detail;

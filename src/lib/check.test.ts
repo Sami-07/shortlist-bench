@@ -126,16 +126,40 @@ describe("runCheck", () => {
     const fetch = fakeFetch({
       "GET https://api.anthropic.com/v1/models/claude-haiku-5-5": () =>
         json(
-          { type: "error", error: { type: "authentication_error", message: `invalid x-api-key ${KEYS.ANTHROPIC_API_KEY}` } },
-          401,
+          { type: "error", error: { type: "invalid_request_error", message: `invalid x-api-key ${KEYS.ANTHROPIC_API_KEY}` } },
+          400,
         ),
     });
 
     const report = await check(KEYS, fetch);
     const output = report.lines.join("\n");
 
-    expect(line(report, "Anthropic")).toMatch(/^Anthropic\s+FAILING\s+claude-haiku-5-5: HTTP 401: invalid x-api-key \[redacted\]/);
+    expect(line(report, "Anthropic")).toMatch(/^Anthropic\s+FAILING\s+claude-haiku-5-5: HTTP 400: invalid x-api-key \[redacted\]/);
     for (const secret of [...Object.values(KEYS), "db-password-0123"]) expect(output).not.toContain(secret);
+  });
+
+  it("reports a rejected key in its own words, never the provider's, which can show part of the key", async () => {
+    const fetch = fakeFetch({
+      "GET https://api.deepseek.com/models": () =>
+        json(
+          {
+            error: {
+              message: "Authentication Fails, Your api key: ****6789 is invalid",
+              type: "authentication_error",
+              param: null,
+              code: "invalid_request_error",
+            },
+          },
+          401,
+        ),
+      "POST https://api.voyageai.com/v1/embeddings": () => json({ detail: "Key pa-v****6789 is not allowed" }, 403),
+    });
+
+    const report = await check(KEYS, fetch);
+
+    expect(line(report, "DeepSeek")).toMatch(/^DeepSeek\s+FAILING\s+HTTP 401: the key was rejected; check DEEPSEEK_API_KEY$/);
+    expect(line(report, "Voyage")).toMatch(/^Voyage\s+FAILING\s+HTTP 403: the key was rejected; check VOYAGE_API_KEY$/);
+    expect(report.lines.join("\n")).not.toContain("6789");
   });
 
   it("does not mangle the report when a database password is very short", async () => {
