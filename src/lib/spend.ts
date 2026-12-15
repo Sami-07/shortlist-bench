@@ -1,0 +1,76 @@
+import { sql, type Kysely } from "kysely";
+import type { Database } from "./db";
+
+export type PaidProvider = "anthropic" | "deepseek" | "voyage";
+
+// Hard totals across every job, process and machine that writes to this database.
+// Voyage has no cap: it stays inside its free token allowance.
+export const PROVIDER_CAP_USD: Partial<Record<PaidProvider, number>> = { anthropic: 15, deepseek: 30 };
+
+export type Job = { name: string; budgetUsd: number; log: (line: string) => void };
+
+export type PaidCallSpec = { provider: PaidProvider; model: string; maxCostUsd: number };
+
+export class BudgetExceededError extends Error {
+  override name = "BudgetExceededError";
+}
+
+const usd = (amount: number) => `$${amount.toFixed(6)}`;
+const budget = (amount: number) => `$${amount.toFixed(2)}`;
+
+// Reserves the call's maximum cost before making it, so a job stops before a call that could
+// breach its own budget or the provider's cap. maxCostUsd must be an upper bound on the bill.
+export async function paidCall<T>(
+  db: Kysely<Database>,
+  job: Job,
+  call: PaidCallSpec,
+  run: () => Promise<{ value: T; costUsd: number }>,
+): Promise<T> {
+  const cap = PROVIDER_CAP_USD[call.provider] ?? null;
+  const { rows } = await sql<{ reservation_id: number | null; provider_spent_usd: number; job_spent_usd: number }>`
+    select * from reserve_spend(${call.provider}, ${job.name}, ${call.model}, ${call.maxCostUsd}, ${cap}, ${job.budgetUsd})
+  `.execute(db);
+  const reservation = rows[0];
+  if (!reservation) throw new Error("reserve_spend returned no row");
+  if (reservation.reservation_id === null) {
+    const jobLeft = job.budgetUsd - reservation.job_spent_usd;
+    const reason =
+      cap !== null && reservation.provider_spent_usd + call.maxCostUsd > cap
+        ? `${call.provider} has ${usd(cap - reservation.provider_spent_usd)} left of its ${budget(cap)} cap`
+        : `job ${job.name} has ${usd(jobLeft)} left of its ${budget(job.budgetUsd)} budget`;
+    throw new BudgetExceededError(
+      `Stopped before a ${call.model} call that could cost up to ${usd(call.maxCostUsd)}: ${reason}`,
+    );
+  }
+
+  // If run() throws, the reservation stays counted at its maximum: we cannot tell whether the
+  // provider billed a call that failed part way.
+  const { value, costUsd } = await run();
+  await db
+    .updateTable("spend")
+    .set({ cost_usd: costUsd, settled_at: new Date() })
+    .where("id", "=", reservation.reservation_id)
+    .execute();
+
+  const jobTotal = await sumSpend(db, "job", job.name);
+  const providerTotal = await spentUsd(db, call.provider);
+  const capText = cap === null ? "" : ` of ${budget(cap)}`;
+  job.log(
+    `[${job.name}] spent ${usd(jobTotal)} of ${budget(job.budgetUsd)} job budget; ` +
+      `${call.provider} total ${usd(providerTotal)}${capText}`,
+  );
+  return value;
+}
+
+export function spentUsd(db: Kysely<Database>, provider: PaidProvider): Promise<number> {
+  return sumSpend(db, "provider", provider);
+}
+
+async function sumSpend(db: Kysely<Database>, column: "provider" | "job", value: string): Promise<number> {
+  const row = await db
+    .selectFrom("spend")
+    .select(sql<number>`coalesce(sum(coalesce(cost_usd, reserved_usd)), 0)`.as("total"))
+    .where(column, "=", value)
+    .executeTakeFirstOrThrow();
+  return row.total;
+}
