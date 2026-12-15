@@ -72,8 +72,9 @@ level; "Head of" always means VP.
 
 **Notes are planned before they are written.** Each person has 2 to 4 recruiter notes or call summaries, and the hidden
 facts store which facts each will carry and when it was written: recent notes carry availability, pay, the seat wanted
-next, relocation, the newest seat when the profile is stale, and company details the CRM lacks; older notes carry a
-past seat or a candidacy from their year. No note carries a fact from after its date. Between them, the visible record
+next, relocation, the newest seat when the profile is stale with the new employer's missing details in that same
+note, and the current employer's details the CRM lacks; older notes carry a past seat, with that employer's missing
+funding stage or ownership, or a candidacy from their year. Only company details some brief tests are given. No note carries a fact from after its date. Between them, the visible record
 and the planned notes give evidence for every hidden fact a brief can test, and a test reads every person's facts back
 from them to prove it.
 
@@ -94,8 +95,14 @@ access to everything this project creates there, and the other schemas are never
 **Reproducible from a seed.** Every random choice draws from its own stream, keyed by the seed, the person or company,
 and the purpose (for example person 17's job titles). So person N is the same at every firm size, and adding a new kind
 of fact later does not change the facts already drawn. Companies are a fixed universe of 3,000 at every size. The
-firm's "today" is fixed at 2026. Company names are made from two word lists and checked against a list of well-known
-real companies.
+firm's "today" is fixed at 2026. People are generated in id order over the full firm of 20,000 whatever size is
+asked for, and a smaller firm is its first people, so the generator refuses a size above 20,000. Each company has room
+for a fixed number of people at each level of each function, by its head count, and never more than one C-level per
+function at a time. Careers mostly move up one level at a time, nobody holds one level for more than seven years, and
+few recorded careers begin at C-level. Expected pay follows level, city and company size: Europe pays well below San
+Francisco and New York. Each past search contacted 8 to 16 people and narrowed at every stage to 2 to 4 finalists, the
+placed person among them. Every company has its own invented first word ("Kestrelmead Labs"), checked against a list
+of well-known real companies, and no full name of a well-known real person is used.
 
 **Briefs and answer keys.** There are 40 briefs, drafted with an LLM and reviewed by the owner: 30 for testing and 10
 for development, in six families (a past seat in a time window, a current seat plus what the person wants, past
@@ -107,13 +114,15 @@ use the company's true details, even where the visible record lacks them. Reachi
 or any later one, and "not placed" means not placed in that same search. Pay and size bands in the data line up with
 the brief's edges, so "under $300k" is a whole number of bands.
 
-**Planting.** About one person in eleven is reshaped for one brief, picked evenly over ids: 40% become a match, the
+**Planting.** About one person in eleven is planted for one brief, picked evenly over ids: 40% become a match, the
 rest a near-miss that breaks exactly one of the brief's conditions by one step (the wrong years, the next level, a
 different function, industry or funding stage, the wrong relocation city, one stage short in a past search, and so
-on). A plant is kept only if the person then matches, or fails the brief while matching that one-step neighbour;
-otherwise the person stays as they naturally were. Placed people are never planted. Planting only shapes the data;
-membership of the answer key is still decided by running the rule. At the full size of 20,000 people every brief has
-an answer key of 13 to 77 people and at least 16 planted near-misses (`pnpm generate` prints both for each brief).
+on). A planted person is drawn again and again exactly as anyone else is drawn, with the same career shapes, industry
+moves, pay and relocation habits, until one draw is the match or near-miss wanted; only the relocation city a brief
+names is set. If no draw fits, the person stays as they naturally were. Placed people are never planted. Planting only
+shapes the data; membership of the answer key is still decided by running the rule. At the full size of 20,000 people
+every brief has an answer key of 12 to 78 people and at least 16 planted near-misses (`pnpm generate` prints both for
+each brief).
 
 **Keyword pipeline (the legacy baseline).** Postgres full-text search over chunks: for now one profile chunk per
 person, holding a context line, the headline, the location and the whole visible work history with each company's
