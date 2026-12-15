@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { answerKey, BRIEFS, indexFacts, matchesRule, nearMisses } from "./briefs";
 import { FIRM_YEAR, FUNCTIONS, LEVELS, REASONS, SEARCH_STAGES, type Candidacy, type JobFunction, type Level, type SearchStage, type Seat } from "./facts";
@@ -44,6 +45,14 @@ const index = indexFacts(firm);
 const keys = new Map(BRIEFS.map((brief) => [brief.id, answerKey(brief.rule, firm)]));
 
 describe("the full firm", () => {
+  // Notes are written once, from these facts, and paid for. Any change to the generator that
+  // changes seed 1 would make those notes untrue, so it must fail here first.
+  it("is frozen: seed 1 always gives exactly these people", () => {
+    const { companies, searches, people, notePlans, visible } = firm;
+    const hash = createHash("sha256").update(JSON.stringify({ companies, searches, people, notePlans, visible })).digest("hex");
+    expect(hash).toBe("f2f6fd0b38f42f258d751fc0d6e9598f8bccc4d5cfe3c3136a8865154c4c5a6b");
+  });
+
   it("gives every brief an answer key of 10 to 80 people", () => {
     const sizes = Object.fromEntries(BRIEFS.map((brief) => [brief.id, keys.get(brief.id)?.length ?? 0]));
     for (const [id, size] of Object.entries(sizes)) {
