@@ -44,6 +44,7 @@ export const NoteReading = z.object({
     .transform((items) => items.flatMap((item) => OTHER_KINDS.filter((kind) => kind === item.kind).map((kind) => ({ kind, text: item.text })))),
 });
 export type NoteReading = z.infer<typeof NoteReading>;
+export const EMPTY_READING: NoteReading = { jobs: [], relocation_cities: [], job_search: "not stated", pay_k: [], next_roles: [], company_details: [], past_searches: [], other: [] };
 
 const list = (items: readonly string[]) => items.join(", ");
 

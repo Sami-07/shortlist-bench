@@ -5,9 +5,8 @@ import { BRIEFS } from "../src/lib/briefs";
 import { connectDatabase } from "../src/lib/db";
 import { readDatabaseUrl, readProviderEnv } from "../src/lib/env";
 import { generateFirm } from "../src/lib/firm";
-import { notesSample } from "../src/lib/notes";
-import { runNotesJob } from "../src/lib/notes-job";
-import { usd } from "../src/lib/spend";
+import { notesSample, runNotesJob } from "../src/lib/notes-job";
+import { jobSpentUsd, usd } from "../src/lib/spend";
 
 nextEnv.loadEnvConfig(process.cwd(), true);
 
@@ -46,8 +45,8 @@ try {
   if (!stored) throw new Error("The database holds no firm; run pnpm generate first");
   const firm = generateFirm({ seed: stored.seed, size: stored.people, briefs: BRIEFS });
   const personIds = values.sample ? notesSample(firm, BRIEFS) : values.all ? firm.people.map((person) => person.id) : listed;
-  // The raw responses are paid for and kept out of git and the database. The note chunks can be
-  // rebuilt from them at no cost by running the same command again.
+  // The raw responses are paid for and kept out of git and the database. Running the same
+  // command again rebuilds the note chunks from them at no cost.
   const rawDir = join(process.cwd(), ".notes", `seed-${stored.seed}`);
   console.log(`Writing notes for ${personIds.length} people; raw responses go to ${rawDir}`);
   const report = await runNotesJob(
@@ -65,12 +64,8 @@ try {
   if (report.stale.length > 0) {
     console.log(`${report.stale.length} people have notes written from facts that have since changed: ${report.stale.join(", ")}. Run with --rewrite to write them again.`);
   }
-  const spent = await db
-    .selectFrom("spend")
-    .select((eb) => eb.fn.sum<number>(eb.fn.coalesce("cost_usd", "reserved_usd")).as("total"))
-    .where("job", "=", "notes")
-    .executeTakeFirstOrThrow();
-  console.log(`The notes job has spent ${usd(Number(spent.total ?? 0))} in total.`);
+  if (report.reordered) console.log("Everyone has notes now, so all note chunks were stored again in person order.");
+  console.log(`The notes job has spent ${usd(await jobSpentUsd(db, "notes"))} in total.`);
   process.exitCode = report.failed.length > 0 || report.stale.length > 0 ? 1 : 0;
 } finally {
   await db.destroy();

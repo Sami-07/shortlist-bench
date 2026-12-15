@@ -7,12 +7,13 @@ import { BRIEFS } from "../src/lib/briefs";
 import { connectDatabase } from "../src/lib/db";
 import { readDatabaseUrl, readProviderEnv } from "../src/lib/env";
 import { generateFirm } from "../src/lib/firm";
-import { describeFact, notesInput, notesSample, type NoteInput } from "../src/lib/notes";
-import { readRecord } from "../src/lib/notes-job";
+import { ANTHROPIC_VERSION, postWithRetry } from "../src/lib/http";
+import { describeFact, notesInput, type NoteInput } from "../src/lib/notes";
+import { notesSample, readRecord } from "../src/lib/notes-job";
 import { compareReading, type Finding } from "../src/lib/notes-reading";
 import { scanNote, type ScanFinding } from "../src/lib/notes-scan";
 import { runSpotCheck, type SpotNote } from "../src/lib/notes-spot-check";
-import { usd } from "../src/lib/spend";
+import { jobSpentUsd, usd } from "../src/lib/spend";
 
 nextEnv.loadEnvConfig(process.cwd(), true);
 
@@ -52,21 +53,15 @@ const CountReply = z.object({ input_tokens: z.number() });
 
 // Token counting is free, and gives the input tokens of a message holding the record.
 async function countTokens(model: string, text: string, apiKey: string): Promise<number> {
-  for (let retry = 0; ; retry++) {
-    const response = await fetch("https://api.anthropic.com/v1/messages/count_tokens", {
-      method: "POST",
-      headers: { "x-api-key": apiKey, "anthropic-version": "2026-10-21", "content-type": "application/json" },
-      body: JSON.stringify({ model, messages: [{ role: "user", content: text }] }),
-      signal: AbortSignal.timeout(30_000),
-    });
-    const body = await response.text();
-    if ((response.status === 429 || response.status >= 500) && retry < 6) {
-      await new Promise((resolve) => setTimeout(resolve, 2 ** retry * 1000));
-      continue;
-    }
-    if (response.status !== 200) throw new Error(`count_tokens for ${model} failed: HTTP ${response.status}: ${body.slice(0, 300)}`);
-    return CountReply.parse(JSON.parse(body)).input_tokens;
-  }
+  const reply = await postWithRetry(
+    fetch,
+    "https://api.anthropic.com/v1/messages/count_tokens",
+    { "x-api-key": apiKey, "anthropic-version": ANTHROPIC_VERSION },
+    JSON.stringify({ model, messages: [{ role: "user", content: text }] }),
+    { retries: 6, retryOn: (status) => status === 429 || status >= 500, timeoutMs: 30_000 },
+  );
+  if (reply.status !== 200) throw new Error(`count_tokens for ${model} failed: HTTP ${reply.status}`);
+  return CountReply.parse(JSON.parse(reply.text)).input_tokens;
 }
 
 type NoteReport = { input: NoteInput; text: string | null; scan: ScanFinding[]; spot: Finding[] | null };
@@ -151,7 +146,7 @@ try {
     ),
   );
   console.log(`Spot-checking ${spotNotes.length} notes with Haiku`);
-  const readings = await runSpotCheck(
+  const { results: readings, unread } = await runSpotCheck(
     { db, fetch, apiKey: anthropic.value, cacheDir: join(rawDir, "spot-check"), job: { name: "notes-spot-check", budgetUsd: budget, log: console.log } },
     spotNotes,
   );
@@ -194,16 +189,6 @@ try {
   const starts = hivePeople.flatMap((hive) => hive.startedAt.map((at) => Date.parse(at))).sort((a, b) => a - b);
   const callsMade = starts.length;
   const seconds = ((starts.at(-1) ?? 0) - (starts[0] ?? 0)) / 1000;
-  const spentBy = async (job: string) =>
-    Number(
-      (
-        await db
-          .selectFrom("spend")
-          .select((eb) => eb.fn.sum<number>(eb.fn.coalesce("cost_usd", "reserved_usd")).as("total"))
-          .where("job", "=", job)
-          .executeTakeFirstOrThrow()
-      ).total ?? 0,
-    );
   const spotCost = mean(readings.map((result) => result.costUsd));
 
   const summary = [
@@ -212,7 +197,7 @@ try {
     `Writes under the newest prompt: ${hivePeople.filter((hive) => hive.accepted && hive.writes === 1).length} of ${hivePeople.length} people accepted on the first write, ${hivePeople.filter((hive) => hive.accepted && hive.writes > 1).length} accepted after writing again (${hivePeople.filter((hive) => hive.accepted && hive.writes > 2).length} more than twice), ${hivePeople.filter((hive) => !hive.accepted).length} never accepted, who keep notes an earlier prompt wrote, and ${people.length - hivePeople.length} never written; a mean of ${mean(hivePeople.map((hive) => hive.writes)).toFixed(2)} writes and ${mean(hivePeople.map((hive) => hive.reads)).toFixed(2)} blind readings per person.`,
     `Why drafts were sent back (by the reply check, the word scan or the blind reading): ${tally(sentBack.map(reasonKind))}.`,
     `Word scan of the stored notes: ${scanFlagged.length} notes flagged (${pct(scanFlagged.length, written.length)}): ${tally(scanFlagged.flatMap((note) => note.scan.map((finding) => `${finding.problem} ${finding.kind}`)))}.`,
-    `Haiku spot check of the stored notes: ${spotFlagged.length} notes flagged (${pct(spotFlagged.length, written.length)}): ${tally(spotFlagged.flatMap((note) => (note.spot ?? []).map((finding) => `${finding.problem} ${finding.kind}`)))}. ${written.length - readings.length} notes could not be read.`,
+    `Haiku spot check of the stored notes: ${spotFlagged.length} notes flagged (${pct(spotFlagged.length, written.length)}): ${tally(spotFlagged.flatMap((note) => (note.spot ?? []).map((finding) => `${finding.problem} ${finding.kind}`)))}. ${unread} notes could not be read.`,
     `Flagged by both: ${both.length}; by either: ${scanFlagged.length + spotFlagged.length - both.length}.`,
     `Notes model, per person: ${mean(hivePeople.flatMap((hive) => (hive.write ? [hive.write.prompt_tokens] : []))).toFixed(0)} input and ${mean(hivePeople.flatMap((hive) => (hive.write ? [hive.write.completion_tokens] : []))).toFixed(0)} output tokens to write, ${mean(hivePeople.flatMap((hive) => (hive.read ? [hive.read.prompt_tokens] : []))).toFixed(0)} input and ${mean(hivePeople.flatMap((hive) => (hive.read ? [hive.read.completion_tokens] : []))).toFixed(0)} output tokens to read back; ${callsPerPerson.toFixed(2)} calls and ${usd(hiveCost)} including rewrites and readings.`,
     `Projected for 20,000 people: ${usd(hiveCost * 20_000)}, and ${Math.round(callsPerPerson * 20_000).toLocaleString("en-US")} calls, which take ${((callsPerPerson * 20_000) / 4 / 3600).toFixed(1)} hours at the job's 4 calls a second. This run made ${callsMade} calls in ${Math.round(seconds)} seconds, ${(callsMade / Math.max(seconds, 1)).toFixed(2)} a second.`,
@@ -221,7 +206,7 @@ try {
       const counts = people.map((person) => person.tokens[model] ?? 0).sort((a, b) => a - b);
       return `${model} tokens for a whole visible record with notes: mean ${mean(counts).toFixed(0)}, median ${counts[Math.floor(counts.length / 2)] ?? 0}, largest ${counts.at(-1) ?? 0}.`;
     }),
-    `Spent in total: notes job ${usd(await spentBy("notes"))}, spot check ${usd(await spentBy("notes-spot-check"))}.`,
+    `Spent in total: notes job ${usd(await jobSpentUsd(db, "notes"))}, spot check ${usd(await jobSpentUsd(db, "notes-spot-check"))}.`,
   ];
   for (const line of summary) console.log(line);
 

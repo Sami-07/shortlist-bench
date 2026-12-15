@@ -1,14 +1,15 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { BRIEFS } from "./briefs";
+import { answerKey, BRIEFS } from "./briefs";
 import type { Database } from "./db";
-import { generateFirm, writeFirm } from "./firm";
+import { FULL_SIZE, generateFirm, writeFirm } from "./firm";
 import { notesInput, type NoteInput } from "./notes";
-import { runNotesJob, type NotesJobDeps } from "./notes-job";
+import { notesSample, readRecord, runNotesJob, saveNotes, type NotesJobDeps } from "./notes-job";
 import type { NoteReading } from "./notes-reading";
 import { spentUsd } from "./spend";
 import { openTestDatabase } from "./test-database";
@@ -69,14 +70,14 @@ const readings = (personId: number, change: (reading: NoteReading) => NoteReadin
 const addsAFact = (reading: NoteReading): NoteReading => ({ ...reading, next_roles: [...reading.next_roles, { function: "Sales", level: "SVP" }] });
 
 // Hive's chat completions reply, in the shape recorded from a live call in docs/providers.md.
-const hiveReply = (content: string, finishReason = "stop") =>
+const hiveReply = (content: string, finishReason = "stop", promptTokens = 1000) =>
   new Response(
     JSON.stringify({
       choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: finishReason }],
       usage: {
-        prompt_tokens: 1000,
+        prompt_tokens: promptTokens,
         completion_tokens: 400,
-        total_tokens: 1400,
+        total_tokens: promptTokens + 400,
         prompt_tokens_details: { cached_tokens: 0 },
         completion_tokens_details: { reasoning_tokens: 0 },
       },
@@ -306,11 +307,116 @@ describe("the notes job", () => {
 
   it("rewrites people on purpose only when their notes came from an older prompt", async () => {
     await run(fakeHive().fetch);
+    const same = fakeHive();
+    expect((await run(same.fetch, { rewrite: true })).written).toEqual([]);
+    expect(same.calls).toHaveLength(0);
+
+    const record = await readRecord(rawDir, 5);
+    if (!record) throw new Error("person 5 has no record");
+    for (const attempt of record.attempts) attempt.promptVersion = "an older prompt";
+    await writeFile(join(rawDir, "00005.json"), JSON.stringify(record));
+
+    const kept = fakeHive();
+    expect((await run(kept.fetch)).written).toEqual([]);
+    expect(kept.calls).toHaveLength(0);
+
+    const rewritten = fakeHive();
+    const report = await run(rewritten.fetch, { rewrite: true });
+    expect(report.written).toEqual([5]);
+    expect(rewritten.writes().map((call) => call.personId)).toEqual([5]);
+    expect(report.unchanged).toBe(2);
+  });
+
+  it("pays once for a person listed twice", async () => {
     const hive = fakeHive();
-    const report = await run(hive.fetch, { rewrite: true });
+    await run(hive.fetch, { personIds: [5, 5] });
+
+    expect(hive.writes(5)).toHaveLength(1);
+  });
+
+  it("stops when a call costs more than was reserved, and keeps the paid reply so a rerun does not pay for it again", async () => {
+    const hive = fakeHive({ 5: [hiveReply(JSON.stringify(goodNotes(5)), "stop", 100_000)] });
+    await expect(run(hive.fetch, { personIds: [5] })).rejects.toThrow("was reserved");
+
+    const again = fakeHive();
+    const report = await run(again.fetch, { personIds: [5] });
+    expect(again.writes(5)).toHaveLength(0);
+    expect(report.written).toEqual([5]);
+  });
+
+  it("stops without making the call, and counts nothing spent, when the raw responses cannot be saved first", async () => {
+    await mkdir(join(rawDir, "00005.json.tmp"));
+    const hive = fakeHive();
+    await expect(run(hive.fetch, { personIds: [5] })).rejects.toThrow("Cannot save the raw responses of person 5");
 
     expect(hive.calls).toHaveLength(0);
-    expect(report.written).toEqual([]);
+    expect(await spentUsd(db, "deepseek")).toBe(0);
+  });
+
+  it("skips a person whose saved record is damaged, writes everyone else and lists them at the end", async () => {
+    await writeFile(join(rawDir, "00005.json"), "{not json");
+    const hive = fakeHive();
+    const report = await run(hive.fetch);
+
+    expect(report.written.sort((a, b) => a - b)).toEqual([3, 8]);
+    expect(report.failed).toEqual([{ personId: 5, problems: [expect.stringContaining("damaged")] }]);
+    expect(hive.calls.some((call) => call.personId === 5)).toBe(false);
+  });
+
+  it("skips a person whose accepted reply no longer passes the rules, and carries on", async () => {
+    await run(fakeHive().fetch);
+    const record = await readRecord(rawDir, 5);
+    const accepted = record?.attempts.find((attempt) => attempt.problems?.length === 0);
+    if (!record || !accepted?.reply) throw new Error("person 5 has no accepted reply");
+    const short = Object.fromEntries(planFor(5).map((note) => [`note_${note.seq}`, words(12)]));
+    accepted.reply.body = await hiveReply(JSON.stringify(short)).text();
+    await writeFile(join(rawDir, "00005.json"), JSON.stringify(record));
+
+    const hive = fakeHive();
+    const report = await run(hive.fetch);
+    expect(report.failed).toEqual([{ personId: 5, problems: [expect.stringContaining("no longer reads as notes")] }]);
+    expect(report.unchanged).toBe(2);
+    expect(hive.calls).toHaveLength(0);
+  });
+
+  it("caps a long retry-after, and keeps response bodies out of what it reports", async () => {
+    const waits: number[] = [];
+    const failing = () => new Response("secret body text", { status: 500 });
+    const hive = fakeHive({ 5: [new Response("slow down", { status: 429, headers: { "retry-after": "86400" } }), failing(), failing(), failing(), failing()] });
+    const report = await runNotesJob(
+      { ...deps(hive.fetch), sleep: async (ms) => void waits.push(ms) },
+      { personIds: [5], rewrite: false, requestsPerSecond: 1000 },
+    );
+
+    expect(Math.max(...waits)).toBeLessThanOrEqual(60_000);
+    expect(report.failed).toEqual([{ personId: 5, problems: ["HTTP 500", "HTTP 500", "HTTP 500", "HTTP 500"] }]);
+    expect(JSON.stringify(report)).not.toContain("secret");
+  });
+
+  it("stores every note chunk in person order, at no cost, once a run has covered everyone", async () => {
+    const everyone = firm.people.map((person) => person.id);
+    await run(fakeHive().fetch, { personIds: [9, 10, 11, 12] });
+    const partly = await run(fakeHive().fetch, { personIds: everyone.filter((id) => id < 9).reverse() });
+    expect(partly.reordered).toBe(false);
+    const contents = await storedNotes();
+
+    const hive = fakeHive();
+    const report = await run(hive.fetch, { personIds: everyone });
+
+    expect(hive.calls).toHaveLength(0);
+    expect(report.reordered).toBe(true);
+    const inIdOrder = await db.selectFrom("visible.chunk").select(["person_id", "note_seq", "body"]).where("kind", "=", "note").orderBy("id").execute();
+    expect(inIdOrder).toEqual(contents);
+    expect((await run(fakeHive().fetch, { personIds: everyone })).reordered).toBe(false);
+  });
+
+  it("never takes a lock that holds no process id as dead, and takes over one whose process has ended", async () => {
+    await writeFile(join(rawDir, ".lock"), "");
+    await expect(run(fakeHive().fetch)).rejects.toThrow("does not hold a process id");
+
+    const ended = spawnSync(process.execPath, ["-e", ""]).pid;
+    await writeFile(join(rawDir, ".lock"), String(ended));
+    await expect(run(fakeHive().fetch)).resolves.toMatchObject({ failed: [] });
   });
 
   it("refuses to start while another notes job holds the same folder", async () => {
@@ -330,5 +436,98 @@ describe("the notes job", () => {
     release();
     await first;
     await expect(run(fakeHive().fetch)).resolves.toMatchObject({ failed: [] });
+  });
+});
+
+const firm40 = generateFirm({ seed: 1, size: 40, briefs: BRIEFS });
+const textsFor = (personId: number) =>
+  (firm40.notePlans[personId - 1] ?? []).map((note) => ({ seq: note.seq, text: `Note ${note.seq} about person ${personId}.` }));
+
+async function noteBodies(db: Kysely<Database>) {
+  return db.selectFrom("visible.chunk").select(["person_id", "note_seq", "body"]).where("kind", "=", "note").orderBy("person_id").orderBy("note_seq").execute();
+}
+
+describe("saved notes", () => {
+  let db: Kysely<Database>;
+  beforeEach(async () => {
+    db = await openTestDatabase();
+    await writeFirm(db, firm40, BRIEFS);
+  });
+  afterEach(async () => {
+    await db.destroy();
+  });
+
+  it("are stored once each, as a chunk that starts with the person, current title, kind and date", async () => {
+    await saveNotes(db, firm40, 5, textsFor(5));
+
+    const plan = firm40.notePlans[4] ?? [];
+    const person = firm40.visible.people[4];
+    const title = person?.workHistory.at(-1)?.title;
+    const kindLabel = (kind: "note" | "call") => (kind === "call" ? "call summary" : "note");
+    expect(await noteBodies(db)).toEqual(
+      plan.map((note) => ({
+        person_id: 5,
+        note_seq: note.seq,
+        body: `${person?.name} · ${title} · ${kindLabel(note.kind)} · ${note.writtenOn}\nNote ${note.seq} about person 5.`,
+      })),
+    );
+  });
+
+  it("replace the person's earlier notes, and nobody else's", async () => {
+    await saveNotes(db, firm40, 5, textsFor(5));
+    await saveNotes(db, firm40, 6, textsFor(6));
+    await saveNotes(db, firm40, 5, textsFor(5).map((note) => ({ ...note, text: "Rewritten." })));
+
+    const bodies = await noteBodies(db);
+    expect(bodies.filter((row) => row.person_id === 5).every((row) => row.body.endsWith("\nRewritten."))).toBe(true);
+    expect(bodies.filter((row) => row.person_id === 6)).toHaveLength(textsFor(6).length);
+  });
+
+  it("survive writing the same firm40 again, as pnpm generate does", async () => {
+    await saveNotes(db, firm40, 5, textsFor(5));
+    const before = await noteBodies(db);
+
+    await writeFirm(db, firm40, BRIEFS);
+
+    expect(await noteBodies(db)).toEqual(before);
+    const { rows } = await sql<{ count: number }>`select count(*)::int as count from visible.chunk where kind = 'profile'`.execute(db);
+    expect(rows[0]?.count).toBe(40);
+  });
+
+  it("stop a firm40 being written that would make them wrong: another seed, too few people or a changed note plan", async () => {
+    await saveNotes(db, firm40, 30, textsFor(30));
+    const before = await noteBodies(db);
+
+    await expect(writeFirm(db, generateFirm({ seed: 2, size: 40, briefs: BRIEFS }), BRIEFS)).rejects.toThrow("paid notes");
+    await expect(writeFirm(db, generateFirm({ seed: 1, size: 20, briefs: BRIEFS }), BRIEFS)).rejects.toThrow("paid notes");
+    const changed = { ...firm40, notePlans: firm40.notePlans.map((plan, i) => (i === 29 ? plan.map((note) => ({ ...note, recruiter: (note.recruiter + 1) % 6 })) : plan)) };
+    await expect(writeFirm(db, changed, BRIEFS)).rejects.toThrow("paid notes");
+
+    expect(await noteBodies(db)).toEqual(before);
+  });
+});
+
+describe("the notes sample", () => {
+  const full = generateFirm({ seed: 1, size: FULL_SIZE, briefs: BRIEFS });
+  const sample = notesSample(full, BRIEFS);
+
+  it("is 200 different people", () => {
+    expect(new Set(sample).size).toBe(200);
+  });
+
+  it("starts with D1's six lowest-id matches and four lowest-id near-misses, each breaking a different condition", () => {
+    expect(sample.slice(0, 10)).toEqual([58, 1646, 1733, 3473, 3867, 4015, 951, 953, 2033, 8033]);
+    const broken = sample.slice(6, 10).map((id) => full.plants.find((plant) => plant.personId === id)?.broken);
+    expect(broken).toEqual(["function", "level", "years", "industry"]);
+  });
+
+  it("gives every dev brief six people from its answer key, then fills up with the lowest unused ids", () => {
+    for (const brief of BRIEFS.filter((entry) => entry.set === "dev")) {
+      const key = new Set(answerKey(brief.rule, full));
+      expect(sample.filter((id) => key.has(id)).length, brief.id).toBeGreaterThanOrEqual(6);
+    }
+    expect(sample.slice(100, 105)).toEqual([1, 2, 3, 4, 5]);
+    expect(sample).not.toContain(104);
+    expect(sample.at(-1)).toBe(103);
   });
 });

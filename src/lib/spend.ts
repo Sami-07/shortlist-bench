@@ -46,11 +46,17 @@ export async function paidCall<T>(
   // If run() throws, the reservation stays counted at its maximum: we cannot tell whether the
   // provider billed a call that failed part way.
   const { value, costUsd } = await run();
-  await db
-    .updateTable("spend")
-    .set({ cost_usd: costUsd, settled_at: new Date() })
-    .where("id", "=", reservation.reservation_id)
-    .execute();
+  try {
+    await db
+      .updateTable("spend")
+      .set({ cost_usd: costUsd, settled_at: new Date() })
+      .where("id", "=", reservation.reservation_id)
+      .execute();
+  } catch (error) {
+    throw new Error(`A ${call.model} call was made but its cost could not be recorded in the spend ledger; it stays counted at its maximum`, {
+      cause: error,
+    });
+  }
   if (costUsd > call.maxCostUsd) {
     throw new Error(
       `${call.model} cost ${usd(costUsd)} but only ${usd(call.maxCostUsd)} was reserved: ` +
@@ -58,7 +64,7 @@ export async function paidCall<T>(
     );
   }
 
-  const jobTotal = await sumSpend(db, "job", job.name);
+  const jobTotal = await jobSpentUsd(db, job.name);
   const providerTotal = await spentUsd(db, call.provider);
   const capText = cap === null ? "" : ` of ${budget(cap)}`;
   job.log(
@@ -70,6 +76,10 @@ export async function paidCall<T>(
 
 export function spentUsd(db: Kysely<Database>, provider: PaidProvider): Promise<number> {
   return sumSpend(db, "provider", provider);
+}
+
+export function jobSpentUsd(db: Kysely<Database>, job: string): Promise<number> {
+  return sumSpend(db, "job", job);
 }
 
 async function sumSpend(db: Kysely<Database>, column: "provider" | "job", value: string): Promise<number> {

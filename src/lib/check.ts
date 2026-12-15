@@ -2,6 +2,7 @@ import { sql, type Kysely } from "kysely";
 import { z } from "zod";
 import type { Database } from "./db";
 import { PROVIDER_VARIABLE, readProviderEnv, type Provider } from "./env";
+import { ANTHROPIC_VERSION } from "./http";
 import { anthropicCostUsd, deepseekCostUsd, voyageCostUsd } from "./prices";
 import { PROVIDER_CAP_USD, paidCall, spentUsd, usd, type Job, type PaidCallSpec } from "./spend";
 
@@ -15,7 +16,6 @@ type Outcome = { ok: boolean; detail: string };
 
 const HAIKU = "claude-haiku-5-5";
 const SONNET = "claude-sonnet-5-5";
-const ANTHROPIC_VERSION = "2026-10-21";
 const FLASH = "deepseek-ai/deepseek-v4.1-flash-1214";
 const SUPABASE_FREE_DATABASE_MB = 500;
 const REQUEST_TIMEOUT_MS = 20_000;

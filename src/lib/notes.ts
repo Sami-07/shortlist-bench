@@ -1,7 +1,4 @@
 import { createHash } from "node:crypto";
-import type { Kysely } from "kysely";
-import { answerKey, type Brief } from "./briefs";
-import type { Database } from "./db";
 import { FEMININE_FIRST_NAMES, RECRUITERS } from "./firm-lists";
 import {
   CITIES,
@@ -615,59 +612,3 @@ export const PROMPT_VERSION = createHash("sha256")
   )
   .digest("hex")
   .slice(0, 12);
-
-export type WrittenNote = { seq: number; text: string };
-
-// A person's note chunks. Each note is stored once, as its chunk: a context line (person, current
-// title, kind, date) and then the note, so a note that only says "she" still matches searches
-// for the person.
-export function noteChunks(firm: Firm, personId: number, notes: WrittenNote[]) {
-  const person = firm.visible.people[personId - 1];
-  const plan = firm.notePlans[personId - 1];
-  if (!person || !plan) throw new Error(`Person ${personId} is not in the firm`);
-  const title = person.workHistory.at(-1)?.title ?? "";
-  return notes.map((note) => {
-    const planned = plan.find((entry) => entry.seq === note.seq);
-    if (!planned) throw new Error(`Person ${personId} has no planned note ${note.seq}`);
-    const kind = planned.kind === "call" ? "call summary" : "note";
-    return {
-      person_id: personId,
-      kind: "note" as const,
-      note_seq: note.seq,
-      body: `${person.name} · ${title} · ${kind} · ${planned.writtenOn}\n${note.text}`,
-    };
-  });
-}
-
-// Replaces a person's note chunks with these notes, and touches no one else's.
-export async function saveNotes(db: Kysely<Database>, firm: Firm, personId: number, notes: WrittenNote[]): Promise<void> {
-  const rows = noteChunks(firm, personId, notes);
-  await db.transaction().execute(async (trx) => {
-    await trx.deleteFrom("visible.chunk").where("person_id", "=", personId).where("kind", "=", "note").execute();
-    if (rows.length > 0) await trx.insertInto("visible.chunk").values(rows).execute();
-  });
-}
-
-const SAMPLE_SIZE = 200;
-const SAMPLE_MATCHES = 6;
-const SAMPLE_NEAR_MISSES = 4;
-
-// The people whose notes are written first and read by the owner. People 1 to 200 hold almost no
-// matches for the dev briefs, so the sample takes, for each dev brief in order, the 6 lowest-id
-// people in its answer key and its 4 lowest-id planted near-misses, each breaking a different
-// condition where it can, then the lowest unused ids up to 200. It needs the full firm, whose
-// plants are known only in memory. Nothing in the database records who was chosen or why.
-export function notesSample(firm: Firm, briefs: Brief[]): number[] {
-  const chosen = new Set<number>();
-  for (const brief of briefs.filter((entry) => entry.set === "dev")) {
-    for (const id of answerKey(brief.rule, firm).filter((id) => !chosen.has(id)).slice(0, SAMPLE_MATCHES)) chosen.add(id);
-    const nearMisses = firm.plants
-      .filter((plant) => plant.briefId === brief.id && plant.broken !== null && !chosen.has(plant.personId))
-      .sort((a, b) => a.personId - b.personId);
-    const firstOfEach = nearMisses.filter((plant, i) => nearMisses.findIndex((other) => other.broken === plant.broken) === i);
-    const rest = nearMisses.filter((plant) => !firstOfEach.includes(plant));
-    for (const plant of [...firstOfEach, ...rest].slice(0, SAMPLE_NEAR_MISSES)) chosen.add(plant.personId);
-  }
-  for (let id = 1; chosen.size < SAMPLE_SIZE && id <= firm.people.length; id++) chosen.add(id);
-  return [...chosen];
-}

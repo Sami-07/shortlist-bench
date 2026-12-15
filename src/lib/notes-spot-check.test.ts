@@ -20,7 +20,7 @@ const nothing: NoteReading = {
   other: [],
 };
 
-const message = (reading: NoteReading) =>
+const message = (reading: NoteReading, inputTokens = 900) =>
   new Response(
     JSON.stringify({
       id: "msg_1",
@@ -29,7 +29,7 @@ const message = (reading: NoteReading) =>
       model: "claude-haiku-5-5",
       content: [{ type: "text", text: JSON.stringify(reading) }],
       stop_reason: "end_turn",
-      usage: { input_tokens: 900, output_tokens: 120, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+      usage: { input_tokens: inputTokens, output_tokens: 120, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
     }),
     { status: 200, headers: { "content-type": "application/json" } },
   );
@@ -71,8 +71,53 @@ describe("the spot check run", () => {
     // The notes are read in parallel, so the calls may arrive in either order.
     const firstNote = bodies.map((body) => JSON.stringify(body)).find((body) => body.includes("Mina is settled, not looking."));
     expect(firstNote).toContain("2025-04-14");
-    expect(first.map((result) => result.reading.job_search)).toEqual(["settled", "settled"]);
+    expect(first.results.map((result) => result.reading.job_search)).toEqual(["settled", "settled"]);
     expect(second).toEqual(first);
     expect(await spentUsd(db, "anthropic")).toBeCloseTo(2 * (900 * 0.1 + 120 * 0.5) / 1_000_000, 9);
+  });
+
+  const many: SpotNote[] = Array.from({ length: 8 }, (_, i) => ({ personId: 10 + i, seq: 1, name: "Mina Brennan", writtenOn: "2025-04-14", kind: "call", text: `Note ${i}.` }));
+
+  it("stops making calls once the budget runs out, and returns every reading already paid for", async () => {
+    let calls = 0;
+    const fetch: typeof globalThis.fetch = async () => {
+      calls++;
+      return message({ ...nothing, job_search: "settled" });
+    };
+    const lines: string[] = [];
+    const run = await runSpotCheck({ db, fetch, apiKey: "test-key", cacheDir: dir, job: { name: "notes-spot-check", budgetUsd: 0.002, log: (line) => lines.push(line) } }, many);
+
+    expect(run.stoppedBy).toContain("budget");
+    expect(run.results.length).toBeGreaterThan(0);
+    expect(run.results).toHaveLength(calls);
+    expect(run.unread).toBe(many.length - calls);
+  });
+
+  it("keeps a paid reading when its cost cannot be settled, so a rerun does not pay for it again", async () => {
+    const job = { name: "notes-spot-check", budgetUsd: 1, log: () => {} };
+    const costly: typeof globalThis.fetch = async () => message({ ...nothing, job_search: "settled" }, 10_000_000);
+    const first = await runSpotCheck({ db, fetch: costly, apiKey: "test-key", cacheDir: dir, job }, notes.slice(0, 1));
+    expect(first.stoppedBy).toContain("was reserved");
+
+    let calls = 0;
+    const fetch: typeof globalThis.fetch = async () => {
+      calls++;
+      return message(nothing);
+    };
+    const second = await runSpotCheck({ db, fetch, apiKey: "test-key", cacheDir: dir, job }, notes.slice(0, 1));
+    expect(calls).toBe(0);
+    expect(second.results.map((result) => result.reading.job_search)).toEqual(["settled"]);
+  });
+
+  it("reports a note it cannot read without the response body, and reads the others", async () => {
+    const lines: string[] = [];
+    const fetch: typeof globalThis.fetch = async (_url, init) =>
+      String(init?.body).includes("Mina is settled") ? new Response("secret body text", { status: 400 }) : message(nothing);
+    const run = await runSpotCheck({ db, fetch, apiKey: "test-key", cacheDir: dir, job: { name: "notes-spot-check", budgetUsd: 1, log: (line) => lines.push(line) } }, notes);
+
+    expect(run.results).toHaveLength(1);
+    expect(run.unread).toBe(1);
+    expect(lines.join("\n")).toContain("HTTP 400");
+    expect(lines.join("\n")).not.toContain("secret");
   });
 });
