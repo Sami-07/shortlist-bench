@@ -886,10 +886,12 @@ function companyPool(context: Context, condition: CompanyCondition): CompanyFact
 }
 
 // Replaces the firm in the database: hidden facts, note plan, visible record and answer keys
-// together. It deletes only tables the generator itself fills, never stored runs or the spend ledger.
+// together. It deletes only what the generator itself writes, never stored runs, the spend ledger
+// or notes, which are paid for. It refuses a firm that would make the stored notes wrong.
 export async function writeFirm(db: Kysely<Database>, firm: Firm, briefs: Brief[]): Promise<void> {
   const companies = new Map(firm.visible.companies.map((company) => [company.id, company]));
   await db.transaction().execute(async (trx) => {
+    await checkNotesStillHold(trx, firm);
     for (const table of [
       "hidden.answer_key",
       "hidden.note_plan",
@@ -899,13 +901,13 @@ export async function writeFirm(db: Kysely<Database>, firm: Firm, briefs: Brief[
       "hidden.search",
       "hidden.company",
       "hidden.firm",
-      "visible.chunk",
-      "visible.work_history",
-      "visible.person",
-      "visible.company",
     ]) {
       await sql`delete from ${sql.table(table)}`.execute(trx);
     }
+    await sql`delete from visible.chunk where kind <> 'note'`.execute(trx);
+    await sql`delete from visible.work_history`.execute(trx);
+    await sql`delete from visible.person where id not in (select person_id from visible.chunk where kind = 'note')`.execute(trx);
+    await sql`delete from visible.company`.execute(trx);
 
     await trx.insertInto("hidden.firm").values({ seed: firm.seed, people: firm.people.length }).execute();
     for (const rows of batches(firm.companies)) await trx.insertInto("hidden.company").values(rows).execute();
@@ -958,7 +960,20 @@ export async function writeFirm(db: Kysely<Database>, firm: Firm, briefs: Brief[
 
     for (const rows of batches(firm.visible.companies)) await trx.insertInto("visible.company").values(rows).execute();
     const visiblePeople = firm.visible.people.map(({ id, name, headline, location }) => ({ id, name, headline, location }));
-    for (const rows of batches(visiblePeople)) await trx.insertInto("visible.person").values(rows).execute();
+    // People with notes were kept, so their rows are updated in place.
+    for (const rows of batches(visiblePeople)) {
+      await trx
+        .insertInto("visible.person")
+        .values(rows)
+        .onConflict((conflict) =>
+          conflict.column("id").doUpdateSet((update) => ({
+            name: update.ref("excluded.name"),
+            headline: update.ref("excluded.headline"),
+            location: update.ref("excluded.location"),
+          })),
+        )
+        .execute();
+    }
     const workHistory = firm.visible.people.flatMap((person) =>
       person.workHistory.map((row, i) => ({
         person_id: person.id,
@@ -983,6 +998,51 @@ export async function writeFirm(db: Kysely<Database>, firm: Firm, briefs: Brief[
     });
     for (const rows of batches(chunks)) await trx.insertInto("visible.chunk").values(rows).execute();
   });
+}
+
+// Notes are written from the stored firm's note plan, so a firm with another seed, fewer people or
+// a different plan for anyone with notes would leave notes that no longer match the hidden facts.
+async function checkNotesStillHold(trx: Kysely<Database>, firm: Firm): Promise<void> {
+  const noted = await trx.selectFrom("visible.chunk").select("person_id").distinct().where("kind", "=", "note").execute();
+  if (noted.length === 0) return;
+  const problem = await notePlanProblem(trx, firm, noted.map((row) => row.person_id));
+  if (problem) {
+    throw new Error(
+      `The database holds paid notes for ${noted.length} people, and this firm would make them wrong: ${problem}. ` +
+        "Delete their note chunks first if that is really wanted; the raw responses stay on disk.",
+    );
+  }
+}
+
+// Why these people's note plans in the database differ from the firm's, or null when they agree.
+export async function notePlanProblem(db: Kysely<Database>, firm: Firm, ids: number[]): Promise<string | null> {
+  if (ids.length === 0) return null;
+  const stored = await db.selectFrom("hidden.firm").select("seed").executeTakeFirst();
+  if (stored?.seed !== firm.seed) return `the database holds seed ${stored?.seed ?? "none"}, not seed ${firm.seed}`;
+  const beyond = ids.filter((id) => id > firm.people.length);
+  if (beyond.length > 0) return `${beyond.length} of them are beyond this firm's ${firm.people.length} people`;
+  const storedPlans = new Map<number, string[]>();
+  for (const batch of batches(ids)) {
+    const rows = await db
+      .selectFrom("hidden.note_plan")
+      .select(["person_id", "seq", sql<string>`to_char(written_on, 'YYYY-MM-DD')`.as("written_on"), "kind", "recruiter", "facts"])
+      .where("person_id", "in", batch)
+      .orderBy("person_id")
+      .orderBy("seq")
+      .execute();
+    for (const row of rows) {
+      const key = JSON.stringify([row.seq, row.written_on, row.kind, row.recruiter, row.facts]);
+      storedPlans.set(row.person_id, [...(storedPlans.get(row.person_id) ?? []), key]);
+    }
+  }
+  const changed = ids.filter((id) => {
+    const plan = (firm.notePlans[id - 1] ?? []).map((note) =>
+      JSON.stringify([note.seq, note.writtenOn, note.kind, note.recruiter, note.facts.map(factCode)]),
+    );
+    return JSON.stringify(plan) !== JSON.stringify(storedPlans.get(id) ?? []);
+  });
+  if (changed.length > 0) return `the note plan of ${changed.length} of them differs, for example person ${changed[0]}`;
+  return null;
 }
 
 // The profile chunk: a context line, the headline, the location, then the whole visible work

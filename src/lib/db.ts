@@ -68,7 +68,14 @@ interface VisibleTables {
     start_year: number;
     end_year: number | null;
   };
-  "visible.chunk": { id: Generated<number>; person_id: number; kind: "profile" | "note" | "past_search"; body: string };
+  // note_seq is the note's number in the person's note plan, set only on note chunks.
+  "visible.chunk": {
+    id: Generated<number>;
+    person_id: number;
+    kind: "profile" | "note" | "past_search";
+    note_seq: ColumnType<number | null, number | null | undefined, number | null>;
+    body: string;
+  };
 }
 
 interface BenchTables {
@@ -385,6 +392,17 @@ const migrations: Record<string, Migration> = {
           add column headcount text not null,
           add column hq text not null`.execute(db);
       await sql`alter table visible.person add column location text not null`.execute(db);
+    },
+  },
+  // Notes are paid for, so each note chunk records which planned note it is. That lets a rewrite
+  // replace exactly one person's notes, and the evidence display find the facts a note carries.
+  "0006_note_chunks": {
+    async up(db) {
+      await sql`
+        alter table visible.chunk
+          add column note_seq smallint,
+          add check ((kind = 'note') = (note_seq is not null))`.execute(db);
+      await sql`create unique index chunk_note on visible.chunk (person_id, note_seq) where kind = 'note'`.execute(db);
     },
   },
 };

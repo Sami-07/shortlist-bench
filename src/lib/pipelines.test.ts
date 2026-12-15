@@ -53,7 +53,7 @@ describe("pipelines", () => {
     const before = await search(pipeline, { pipeline: "keyword", query: "Head of Engineering", limit: 10 });
     await owner
       .insertInto("visible.chunk")
-      .values({ person_id: 2, kind: "note", body: "Lars Jensen · Head of Engineering · note · 2026\nStrong engineering lead." })
+      .values({ person_id: 2, kind: "note", note_seq: 1, body: "Lars Jensen · Head of Engineering · note · 2026\nStrong engineering lead." })
       .execute();
 
     const after = await search(pipeline, { pipeline: "keyword", query: "Head of Engineering", limit: 10 });

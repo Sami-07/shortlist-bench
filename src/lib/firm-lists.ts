@@ -139,10 +139,28 @@ export const REAL_COMPANY_BLOCKLIST = [
 
 // The fictional recruiters who write notes, each with a writing style for the notes model to imitate.
 export const RECRUITERS = [
-  { name: "Dana Whitlock", style: "terse, abbreviations, half sentences" },
-  { name: "Priyanka Rowe", style: "chatty, warm, small talk about family and travel" },
-  { name: "Tom Okafor-Hale", style: "typo-prone, fast, lowercase" },
-  { name: "Margit Sandvik", style: "formal and structured, short bullet-like lines" },
-  { name: "Jules Carrow", style: "first names only, pronouns, shorthand" },
-  { name: "Ravi Menon-Clarke", style: "plain call summaries in full sentences" },
+  {
+    name: "Dana Whitlock",
+    style: "terse. Clipped half sentences, no greeting, few full stops. Heavy abbreviations such as w/, re, cand, conv, f/u, tbh, gd, prob, def. Reads like a private jotting, a string of short observations that still runs to 50 words or more",
+  },
+  {
+    name: "Priyanka Rowe",
+    style: "chatty and warm. Full, friendly sentences, the odd exclamation mark, and small talk about family, pets, food or a holiday. Says how the conversation felt",
+  },
+  {
+    name: "Tom Okafor-Hale",
+    style: "fast and typo-prone. All lowercase, run-on sentences joined with commas, and a few slips in ordinary words (teh, alot, definately, recieve), never in names, titles, numbers or fact words",
+  },
+  {
+    name: "Margit Sandvik",
+    style: "formal and structured. Short labelled lines such as 'Summary:', 'Current:', 'Status:', 'Comp:', 'Impression:', with a label only for something the note actually says, each line a full sentence or two. British spelling, a line of impressions of the person, no chit-chat beyond that",
+  },
+  {
+    name: "Jules Carrow",
+    style: "casual shorthand. First names only, lots of pronouns, arrows (->) and dashes between thoughts, the odd 'fwiw' or 'imo'",
+  },
+  {
+    name: "Ravi Menon-Clarke",
+    style: "plain, neutral summaries in complete sentences and the past tense, such as 'Spoke with ...' and 'He mentioned ...'. Calm and precise",
+  },
 ] as const;

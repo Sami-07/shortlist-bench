@@ -34,6 +34,9 @@ yarn-error.log*
 .env*
 !.env.example
 
+# raw notes-model responses: paid for, rebuilt into the database by pnpm notes
+/.notes/
+
 # vercel
 .vercel
 
