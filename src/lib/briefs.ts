@@ -1,4 +1,7 @@
-import { FIRM_YEAR, type CompanyFacts, type JobFunction, type Industry, type Level, type PersonFacts, type Stage } from "./firm";
+import type { CompanyFacts, JobFunction, Industry, Level, PersonFacts, Seat, Stage } from "./firm";
+
+// The firm's "today". Fixed so the same seed always gives the same firm, whenever it runs.
+export const FIRM_YEAR = 2026;
 
 // A company condition uses the company's true attributes from the hidden facts, even where the
 // visible record is missing them. A company has one funding stage in the hidden facts, so
@@ -50,13 +53,19 @@ export function answerKey(rule: SeatRule, facts: HiddenFacts): number[] {
         return (
           seat.function === rule.function &&
           rule.levels.includes(seat.level) &&
-          company.industry === rule.company.industry &&
-          (rule.company.stage === undefined || company.stage === rule.company.stage) &&
-          seat.startYear <= rule.to &&
-          (seat.endYear ?? FIRM_YEAR) >= rule.from
+          companyFitsRule(company, rule) &&
+          seatOverlapsWindow(seat, rule)
         );
       }),
     )
     .map((person) => person.id)
     .sort((a, b) => a - b);
+}
+
+export function companyFitsRule(company: CompanyFacts, rule: SeatRule): boolean {
+  return company.industry === rule.company.industry && (rule.company.stage === undefined || company.stage === rule.company.stage);
+}
+
+export function seatOverlapsWindow(seat: Pick<Seat, "startYear" | "endYear">, rule: SeatRule): boolean {
+  return seat.startYear <= rule.to && (seat.endYear ?? FIRM_YEAR) >= rule.from;
 }

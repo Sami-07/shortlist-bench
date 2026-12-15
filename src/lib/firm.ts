@@ -1,11 +1,8 @@
 import { createHash } from "node:crypto";
 import { sql, type Kysely } from "kysely";
-import { answerKey, type Brief, type SeatRule } from "./briefs";
+import { answerKey, companyFitsRule, FIRM_YEAR, seatOverlapsWindow, type Brief, type SeatRule } from "./briefs";
 import type { Database } from "./db";
 import { COMPANY_SUFFIXES, COMPANY_WORDS, FIRST_NAMES, LAST_NAMES, REAL_COMPANY_BLOCKLIST } from "./firm-lists";
-
-// The firm's "today". Fixed so the same seed always gives the same firm, whenever it runs.
-export const FIRM_YEAR = 2026;
 
 // Companies are a fixed universe, the same at every firm size, so a person's employers never
 // depend on how many people are generated.
@@ -87,7 +84,7 @@ export function generateFirm({ seed, size, briefs }: { seed: number; size: numbe
   });
 
   const plants = briefs.map(({ id, rule }) => {
-    const companyIds = companies.filter((company) => companyMatches(company, rule)).map((company) => company.id);
+    const companyIds = companies.filter((company) => companyFitsRule(company, rule)).map((company) => company.id);
     if (companyIds.length === 0) throw new Error(`Brief ${id} matches no company, so nobody can be planted for it`);
     return { rule, companyIds };
   });
@@ -169,10 +166,6 @@ function* batches<T>(rows: T[], size = 1000): Generator<T[]> {
   for (let i = 0; i < rows.length; i += size) yield rows.slice(i, i + size);
 }
 
-function companyMatches(company: CompanyFacts, rule: SeatRule): boolean {
-  return company.industry === rule.company.industry && (rule.company.stage === undefined || company.stage === rule.company.stage);
-}
-
 function generatePerson(seed: number, id: number, plants: { rule: SeatRule; companyIds: number[] }[]): PersonFacts {
   const career = randomFor(seed, "person", id, "career");
   let jobFunction = career.pick(FUNCTIONS);
@@ -211,9 +204,7 @@ function generatePerson(seed: number, id: number, plants: { rule: SeatRule; comp
   if (plants.length > 0 && plant.chance(PLANT_RATE)) {
     const { rule, companyIds: ruleCompanies } = plant.pick(plants);
     const variant = plant.weighted(PLANT_VARIANTS);
-    const overlapsWindow = (seat: { startYear: number; endYear: number | null }) =>
-      seat.startYear <= rule.to && (seat.endYear ?? FIRM_YEAR) >= rule.from;
-    const candidates = years.flatMap((seat, i) => (overlapsWindow(seat) === (variant !== "wrong-years") ? [i] : []));
+    const candidates = years.flatMap((seat, i) => (seatOverlapsWindow(seat, rule) === (variant !== "wrong-years") ? [i] : []));
     if (candidates.length > 0) {
       const pinned = plant.pick(candidates);
       const pinnedLevel = LEVELS.indexOf(plant.pick(rule.levels));

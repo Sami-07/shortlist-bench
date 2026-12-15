@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { answerKey, BRIEFS, type SeatRule } from "./briefs";
+import { answerKey, BRIEFS, FIRM_YEAR, type SeatRule } from "./briefs";
 import { REAL_COMPANY_BLOCKLIST } from "./firm-lists";
-import { FIRM_YEAR, generateFirm, isBlockedCompanyName, LEVELS, titleVariants } from "./firm";
+import { generateFirm, isBlockedCompanyName, LEVELS, titleVariants } from "./firm";
 
 const t1 = BRIEFS.find((brief) => brief.id === "T1");
 if (!t1) throw new Error("T1 is missing");
