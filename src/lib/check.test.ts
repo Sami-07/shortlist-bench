@@ -1,4 +1,4 @@
-import { Kysely, PGliteDialect } from "kysely";
+import { Kysely, PGliteDialect, sql } from "kysely";
 import { describe, expect, it } from "vitest";
 import { runCheck } from "./check";
 import type { Database } from "./db";
@@ -170,6 +170,15 @@ describe("runCheck", () => {
     expect(report.lines).toContain("Copy .env.example to .env.local and fill in the missing values.");
   });
 
+  it("keeps the report when the database password has a % that is not a percent escape", async () => {
+    const env = { ...KEYS, DATABASE_URL: "postgresql://postgres:db-pass%word-0123@127.0.0.1:5432/postgres" };
+
+    const report = await check(env, fakeFetch());
+
+    expect(line(report, "Supabase")).toMatch(/^Supabase\s+working/);
+    expect(line(report, "Anthropic")).toMatch(/^Anthropic\s+working/);
+  });
+
   it("reports a missing model by name", async () => {
     const fetch = fakeFetch({
       "GET https://api.anthropic.com/v1/models/claude-sonnet-5-5": () =>
@@ -194,6 +203,21 @@ describe("runCheck", () => {
     );
     expect(line(report, "DeepSeek")).toMatch(/^DeepSeek\s+FAILING\s+.*test call skipped: the spend ledger is unavailable/);
     expect(line(report, "Voyage")).toMatch(/^Voyage\s+working\s+.*not recorded: the spend ledger is unavailable/);
+  });
+
+  it("keeps the report when the spend totals cannot be read at the end", async () => {
+    const database = await openTestDatabase();
+    const fetch = fakeFetch({
+      "POST https://api.voyageai.com/v1/rerank": async () => {
+        await sql`drop table spend`.execute(database);
+        return PROVIDER_RESPONSES["POST https://api.voyageai.com/v1/rerank"]?.() ?? json({}, 500);
+      },
+    });
+
+    const report = await check({ DATABASE_URL: KEYS.DATABASE_URL, VOYAGE_API_KEY: KEYS.VOYAGE_API_KEY }, fetch, database);
+
+    expect(line(report, "Supabase")).toMatch(/^Supabase\s+working/);
+    expect(line(report, "Spend so far")).toMatch(/^Spend so far: unavailable \(.*relation "spend" does not exist/);
   });
 
   it("tells the owner to migrate when the spend ledger table is missing", async () => {

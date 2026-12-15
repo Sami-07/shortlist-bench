@@ -60,14 +60,18 @@ export async function runCheck({ env, fetch, connect }: CheckDeps): Promise<{ ok
     }
 
     if (ledger) {
-      const totals = await Promise.all(
-        (["anthropic", "deepseek", "voyage"] as const).map(async (provider) => {
-          const cap = PROVIDER_CAP_USD[provider];
-          const spent = usd(await spentUsd(ledger, provider));
-          return cap === undefined ? `${provider} ${spent}` : `${provider} ${spent} of $${cap.toFixed(2)}`;
-        }),
-      );
-      lines.push(`Spend so far: ${totals.join(", ")}`);
+      try {
+        const totals = await Promise.all(
+          (["anthropic", "deepseek", "voyage"] as const).map(async (provider) => {
+            const cap = PROVIDER_CAP_USD[provider];
+            const spent = usd(await spentUsd(ledger, provider));
+            return cap === undefined ? `${provider} ${spent}` : `${provider} ${spent} of $${cap.toFixed(2)}`;
+          }),
+        );
+        lines.push(`Spend so far: ${totals.join(", ")}`);
+      } catch (error) {
+        lines.push(`Spend so far: unavailable (${describe(error)})`);
+      }
     }
     if (outcomes.some((o) => o.detail.endsWith(" is not set"))) {
       lines.push("Copy .env.example to .env.local and fill in the missing values.");
@@ -311,7 +315,16 @@ function describe(error: unknown): string {
 function redact(line: string, env: Record<string, string | undefined>): string {
   const secrets = [env.ANTHROPIC_API_KEY, env.DEEPSEEK_API_KEY, env.VOYAGE_API_KEY, env.DATABASE_URL];
   const databaseUrl = env.DATABASE_URL;
-  if (databaseUrl && URL.canParse(databaseUrl)) secrets.push(decodeURIComponent(new URL(databaseUrl).password));
+  if (databaseUrl && URL.canParse(databaseUrl)) {
+    const password = new URL(databaseUrl).password;
+    secrets.push(password);
+    try {
+      secrets.push(decodeURIComponent(password));
+    } catch {
+      // A % that starts no valid escape cannot be decoded, by pg either, so the raw password
+      // pushed above is the only form of it that can appear in a message.
+    }
+  }
   return secrets
     .map((secret) => secret?.trim() ?? "")
     .filter((secret) => secret.length >= 8)
