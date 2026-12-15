@@ -10,7 +10,8 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "check": "tsx scripts/check.ts",
-    "db:migrate": "tsx scripts/migrate.ts"
+    "db:migrate": "tsx scripts/migrate.ts",
+    "db:logins": "tsx scripts/create-logins.ts"
   },
   "dependencies": {
     "cn": "^0.5.2",

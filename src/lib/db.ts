@@ -1,8 +1,68 @@
-import { Kysely, PostgresDialect, sql, type Generated } from "kysely";
+import { Kysely, PostgresDialect, sql, type ColumnType, type Generated } from "kysely";
 import { Migrator, type Migration } from "kysely/migration";
 import { Pool } from "pg";
+import { readDatabaseUrl } from "./env";
 
-export interface Database {
+// Hidden facts: the truth about the firm. Only the generator, the answer-key builder and the
+// scorer read these, through the owner login (DATABASE_URL).
+interface HiddenTables {
+  "hidden.firm": { seed: number; people: number };
+  "hidden.company": { id: number; industry: string; stage: string };
+  "hidden.seat": {
+    person_id: number;
+    seq: number;
+    function: string;
+    level: string;
+    company_id: number;
+    start_year: number;
+    end_year: number | null;
+  };
+  "hidden.answer_key": { brief_id: string; person_id: number };
+}
+
+// The visible record: what a CRM holds. Pipelines read only this.
+interface VisibleTables {
+  "visible.company": { id: number; name: string; industry: string; stage: string | null };
+  "visible.person": { id: number; name: string; headline: string };
+  "visible.work_history": {
+    person_id: number;
+    seq: number;
+    company_id: number;
+    title: string;
+    start_year: number;
+    end_year: number | null;
+  };
+  "visible.chunk": { id: Generated<number>; person_id: number; kind: "profile" | "note" | "past_search"; body: string };
+}
+
+interface BenchTables {
+  "bench.run": {
+    id: Generated<number>;
+    started_at: Generated<Date>;
+    finished_at: Date | null;
+    status: Generated<"running" | "finished" | "failed">;
+    settings: ColumnType<unknown, string, never>;
+    published: Generated<boolean>;
+  };
+  "bench.result": {
+    run_id: number;
+    brief_id: string;
+    pipeline: string;
+    answer_key_size: number;
+    recall_at_100: number;
+    precision_at_10: number;
+    precision_at_30: number;
+    latency_ms: number;
+    cost_usd: number;
+    ranked_person_ids: number[];
+  };
+}
+
+// What each login can see. The database enforces it: see migration 0003_firm.
+export type PipelineDatabase = VisibleTables;
+export type SiteDatabase = BenchTables;
+
+export interface Database extends HiddenTables, VisibleTables, BenchTables {
   spend: {
     id: Generated<number>;
     provider: string;
@@ -17,9 +77,27 @@ export interface Database {
 
 // Encrypts without verifying the server certificate, the same as libpq's sslmode=require that
 // Supabase recommends. A connection string that sets sslmode itself overrides this.
-export function connectDatabase(databaseUrl: string): Kysely<Database> {
-  const pool = new Pool({ connectionString: databaseUrl, ssl: { rejectUnauthorized: false } });
-  return new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
+export function connectDatabase<DB = Database>(
+  databaseUrl: string,
+  pool: { max?: number; idleTimeoutMillis?: number } = {},
+): Kysely<DB> {
+  return new Kysely<DB>({
+    dialect: new PostgresDialect({ pool: new Pool({ connectionString: databaseUrl, ssl: { rejectUnauthorized: false }, ...pool }) }),
+  });
+}
+
+let site: Kysely<SiteDatabase> | undefined;
+
+// The site's own login, which can read stored runs and nothing else. On Vercel SITE_DATABASE_URL
+// points at Supabase's transaction pooler, so each instance keeps a few short-lived connections and
+// relies on no session state.
+export function siteDatabase(): Kysely<SiteDatabase> {
+  if (!site) {
+    const url = readDatabaseUrl("SITE_DATABASE_URL", process.env);
+    if (!url.ok) throw new Error(url.problem);
+    site = connectDatabase<SiteDatabase>(url.value, { max: 3, idleTimeoutMillis: 5_000 });
+  }
+  return site;
 }
 
 const migrations: Record<string, Migration> = {
@@ -70,6 +148,128 @@ const migrations: Record<string, Migration> = {
           return query select v_id, v_provider_spent, v_job_spent;
         end
         $$`.execute(db);
+    },
+  },
+  // Supabase serves the public schema through its Data API, and by default grants the API's anon
+  // and authenticated roles full access to every table, sequence and function created there.
+  // Nothing here is meant to be reachable that way. The roles exist only on Supabase.
+  "0002_close_data_api": {
+    async up(db) {
+      await sql`alter default privileges revoke execute on functions from public`.execute(db);
+      await sql`
+        revoke execute on function reserve_spend(text, text, text, double precision, double precision, double precision)
+        from public`.execute(db);
+      await sql`
+        do $$
+        begin
+          if exists (select from pg_roles where rolname = 'anon') then
+            revoke all on all tables in schema public from anon, authenticated;
+            revoke all on all sequences in schema public from anon, authenticated;
+            revoke all on function reserve_spend(text, text, text, double precision, double precision, double precision)
+              from anon, authenticated;
+            alter default privileges in schema public revoke all on tables from anon, authenticated;
+            alter default privileges in schema public revoke all on sequences from anon, authenticated;
+            alter default privileges in schema public revoke all on functions from anon, authenticated;
+          end if;
+        end
+        $$`.execute(db);
+    },
+  },
+  // Hidden facts and the visible record live in separate schemas. Pipelines log in as
+  // bench_pipeline, which can read the visible record and nothing else; the site logs in as
+  // bench_site, which can read stored runs and nothing else. Neither can read hidden facts, so a
+  // pipeline that tried would get a permission error, not an answer.
+  "0003_firm": {
+    async up(db) {
+      await sql`
+        do $$
+        begin
+          if not exists (select from pg_roles where rolname = 'bench_pipeline') then
+            create role bench_pipeline nologin;
+          end if;
+          if not exists (select from pg_roles where rolname = 'bench_site') then
+            create role bench_site nologin;
+          end if;
+        end
+        $$`.execute(db);
+
+      await sql`create schema hidden`.execute(db);
+      await sql`create table hidden.firm (seed integer not null, people integer not null)`.execute(db);
+      await sql`create table hidden.company (id integer primary key, industry text not null, stage text not null)`.execute(db);
+      await sql`
+        create table hidden.seat (
+          person_id integer not null,
+          seq smallint not null,
+          function text not null,
+          level text not null,
+          company_id integer not null references hidden.company,
+          start_year smallint not null,
+          end_year smallint,
+          primary key (person_id, seq)
+        )`.execute(db);
+      await sql`
+        create table hidden.answer_key (brief_id text not null, person_id integer not null, primary key (brief_id, person_id))
+      `.execute(db);
+
+      await sql`create schema visible`.execute(db);
+      await sql`create table visible.company (id integer primary key, name text not null, industry text not null, stage text)`.execute(
+        db,
+      );
+      await sql`create table visible.person (id integer primary key, name text not null, headline text not null)`.execute(db);
+      await sql`
+        create table visible.work_history (
+          person_id integer not null references visible.person,
+          seq smallint not null,
+          company_id integer not null references visible.company,
+          title text not null,
+          start_year smallint not null,
+          end_year smallint,
+          primary key (person_id, seq)
+        )`.execute(db);
+      await sql`
+        create table visible.chunk (
+          id integer generated always as identity primary key,
+          person_id integer not null references visible.person,
+          kind text not null check (kind in ('profile', 'note', 'past_search')),
+          body text not null
+        )`.execute(db);
+      await sql`create index chunk_person on visible.chunk (person_id)`.execute(db);
+      // An expression index, so the text is stored once, not again as a tsvector column.
+      await sql`create index chunk_text on visible.chunk using gin (to_tsvector('english', body))`.execute(db);
+      await sql`grant usage on schema visible to bench_pipeline`.execute(db);
+      await sql`grant select on all tables in schema visible to bench_pipeline`.execute(db);
+      await sql`alter default privileges in schema visible grant select on tables to bench_pipeline`.execute(db);
+      await sql`alter default privileges in schema visible grant execute on functions to bench_pipeline`.execute(db);
+
+      await sql`create schema bench`.execute(db);
+      await sql`
+        create table bench.run (
+          id integer generated always as identity primary key,
+          started_at timestamptz not null default now(),
+          finished_at timestamptz,
+          status text not null default 'running' check (status in ('running', 'finished', 'failed')),
+          settings jsonb not null,
+          published boolean not null default false,
+          check (not published or status = 'finished')
+        )`.execute(db);
+      // At most one published run: every published row has the same index key.
+      await sql`create unique index run_one_published on bench.run ((true)) where published`.execute(db);
+      await sql`
+        create table bench.result (
+          run_id integer not null references bench.run,
+          brief_id text not null,
+          pipeline text not null,
+          answer_key_size integer not null,
+          recall_at_100 double precision not null,
+          precision_at_10 double precision not null,
+          precision_at_30 double precision not null,
+          latency_ms double precision not null,
+          cost_usd double precision not null,
+          ranked_person_ids integer[] not null,
+          primary key (run_id, brief_id, pipeline)
+        )`.execute(db);
+      await sql`grant usage on schema bench to bench_site`.execute(db);
+      await sql`grant select on bench.run, bench.result to bench_site`.execute(db);
     },
   },
 };
