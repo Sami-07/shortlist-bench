@@ -82,6 +82,15 @@ describe("paidCall", () => {
     expect(await spentUsd(db, "deepseek")).toBeLessThanOrEqual(1);
   });
 
+  it("records the true cost and stops the job when a call costs more than it reserved", async () => {
+    const call = { provider: "deepseek", model: "deepseek-flash", maxCostUsd: 0.1 } as const;
+
+    const over = paidCall(db, job("notes", 5), call, costs(0.3));
+
+    await expect(over).rejects.toThrow("deepseek-flash cost $0.300000 but only $0.100000 was reserved");
+    expect(await spentUsd(db, "deepseek")).toBeCloseTo(0.3, 10);
+  });
+
   it("keeps a failed call counted at its maximum, since the provider may have billed it", async () => {
     const call = { provider: "anthropic", model: "claude-haiku-5-5", maxCostUsd: 0.03 } as const;
     const failing = paidCall(db, job("parse", 1), call, async () => {

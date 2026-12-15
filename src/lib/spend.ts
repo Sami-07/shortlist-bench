@@ -51,6 +51,12 @@ export async function paidCall<T>(
     .set({ cost_usd: costUsd, settled_at: new Date() })
     .where("id", "=", reservation.reservation_id)
     .execute();
+  if (costUsd > call.maxCostUsd) {
+    throw new Error(
+      `${call.model} cost ${usd(costUsd)} but only ${usd(call.maxCostUsd)} was reserved: ` +
+        "the provider cap may have been passed, so fix this call's maxCostUsd before running again",
+    );
+  }
 
   const jobTotal = await sumSpend(db, "job", job.name);
   const providerTotal = await spentUsd(db, call.provider);
