@@ -61,4 +61,20 @@ describe("database permissions", () => {
     }
     await close();
   });
+
+  it("does not let a pipeline or PUBLIC call a function added to the visible schema until it is granted", async () => {
+    const { owner, pipeline, close } = await openTestDatabases();
+    await sql`
+      create function visible.count_seats() returns bigint language sql security definer
+      as 'select count(*) from hidden.seat'`.execute(owner);
+
+    await expect(sql`select visible.count_seats()`.execute(pipeline)).rejects.toMatchObject({ code: "42501" });
+    const { rows } = await sql<{ allowed: boolean }>`
+      select has_function_privilege('public', 'visible.count_seats()', 'execute') as allowed`.execute(owner);
+    expect(rows).toEqual([{ allowed: false }]);
+
+    await sql`grant execute on function visible.count_seats() to bench_pipeline`.execute(owner);
+    await expect(sql`select visible.count_seats() as seats`.execute(pipeline)).resolves.toMatchObject({ rows: [{ seats: 0 }] });
+    await close();
+  });
 });

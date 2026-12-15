@@ -272,6 +272,13 @@ const migrations: Record<string, Migration> = {
       await sql`grant select on bench.run, bench.result to bench_site`.execute(db);
     },
   },
+  // 0003 let pipelines execute every future function in the visible schema, so a security
+  // definer function added there could hand them hidden facts. Each one must be granted on purpose.
+  "0004_no_default_pipeline_execute": {
+    async up(db) {
+      await sql`alter default privileges in schema visible revoke execute on functions from bench_pipeline`.execute(db);
+    },
+  },
 };
 
 export async function migrateToLatest(db: Kysely<Database>): Promise<void> {
