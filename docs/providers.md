@@ -105,9 +105,17 @@ markdown), [pricing](https://deploy.com/pricing). Checked on 2026-12-15 against 
 - **Spend limit on the provider side:** billing is pay-as-you-go against Organization Credit, and no user-set spending
   limit is documented. The $30 cap is enforced by the code-side ledger.
 
-Rough cost of the notes job (an estimate to replace with measured numbers from the 200-person sample): 20,000 calls at
-about 600 input and 500 output tokens is 12M input and 10M output tokens, about **$4.70** ($1.20 input plus $3.50
-output). At 5 requests a second the 20,000 calls take at least **67 minutes**.
+**Measured on the 200-person notes sample (2026-12-16).** One call per person, thinking off, JSON mode: on the
+accepted call a mean of 1,299 input and 297 output tokens, 0 cached and 0 reasoning tokens. With retries for short or
+malformed replies, 1.08 calls and **$0.000175 per person**. Projected to 20,000 people: about **$3.51**, and 21,600
+calls, which take **1.5 hours** at the job's 4 requests a second. The sample itself ran 16 calls at a time, and a call
+took about 12 seconds, so it managed about 1.3 calls a second; the job now keeps up to 64 calls in flight so that the
+rate limit sets the pace, which was not measured. Writing the 200 sample people, after the prompt was settled, cost
+$0.035; the whole notes job, including the pilot runs that shaped the prompt, cost $0.059.
+
+The Haiku spot check that reads the notes back cost $0.19 for 735 readings (the 609 sample notes, and 126 pilot readings under earlier instructions), about $0.00026
+a note. Counted with Anthropic's free token counting, a person's whole visible record (profile, past-search lines and
+notes) is a mean of 644 tokens, median 627 and at most 1,055 in the sample, the same for Claude Haiku 5.5 and Sonnet 5.5.
 
 ## Voyage AI
 
