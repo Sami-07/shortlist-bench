@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Brief } from "./briefs";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
 import { pipelineLabel, search, type PipelineName } from "./pipelines";
+import { usd } from "./spend";
 
 // How many people each pipeline returns per brief: recall is measured in the top 100.
 export const DEPTH = 100;
@@ -86,7 +87,7 @@ export async function runBenchmark(
         log(
           `${brief.id} ${pipelineLabel(name)}: answer key ${key.length}, recall in top 100 ${percent(scores.recall_at_100)}, ` +
             `precision in top 10 ${percent(scores.precision_at_10)}, in top 30 ${percent(scores.precision_at_30)}, ` +
-            `${result.latencyMs.toFixed(0)} ms, $${result.usage.costUsd.toFixed(6)}`,
+            `${result.latencyMs.toFixed(0)} ms, ${usd(result.usage.costUsd)}`,
         );
       }
     }
