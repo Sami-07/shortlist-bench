@@ -1,0 +1,109 @@
+import { sql, type Kysely } from "kysely";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { precisionAt, publishRun, readPublishedRun, recallAt, runBenchmark } from "./bench";
+import { BRIEFS, type Brief } from "./briefs";
+import type { Database, PipelineDatabase, SiteDatabase } from "./db";
+import { writeFirm } from "./firm";
+import { openTestDatabases } from "./test-database";
+import { fixture } from "./test-firm";
+
+const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+describe("recallAt", () => {
+  it("is the share of the answer key found in the top k", () => {
+    const ranking = [...range(1, 99), 500, 600, 700];
+    expect(recallAt(100, ranking, [5, 50, 500, 600])).toBe(0.75);
+  });
+
+  it("is 1 when every answer-key person is in the top k, in any order", () => {
+    expect(recallAt(100, [9, 3, 7], [7, 9])).toBe(1);
+  });
+
+  it("refuses an empty answer key, where recall means nothing", () => {
+    expect(() => recallAt(100, [1, 2], [])).toThrow("empty answer key");
+  });
+});
+
+describe("precisionAt", () => {
+  it("is the share of the top k that is in the answer key", () => {
+    expect(precisionAt(10, range(1, 40), [2, 4, 6, 8, 30])).toBe(0.4);
+    expect(precisionAt(30, range(1, 40), [2, 4, 6, 8, 30, 31])).toBe(5 / 30);
+  });
+
+  it("counts empty places in a short ranking as misses", () => {
+    expect(precisionAt(10, [1, 2, 3], [1, 2])).toBe(0.2);
+  });
+});
+
+describe("the benchmark harness", () => {
+  let owner: Kysely<Database>;
+  let pipeline: Kysely<PipelineDatabase>;
+  let site: Kysely<SiteDatabase>;
+  let close: () => Promise<void>;
+  beforeEach(async () => {
+    ({ owner, pipeline, site, close } = await openTestDatabases());
+    await writeFirm(owner, fixture, BRIEFS);
+  });
+  afterEach(async () => {
+    await close();
+  });
+
+  const plan = { briefs: BRIEFS, pipelines: ["keyword" as const], commit: "abc123" };
+
+  it("runs every brief through every pipeline and saves the scored run with its settings", async () => {
+    const runId = await runBenchmark({ owner, pipeline }, plan);
+    await publishRun(owner, runId);
+
+    const run = await readPublishedRun(site);
+    expect(run?.id).toBe(runId);
+    expect(run?.settings).toEqual({
+      commit: "abc123",
+      firm: { seed: 0, people: 4 },
+      depth: 100,
+      pipelines: ["keyword"],
+      briefs: [{ id: "T1", set: "test", family: 1, sentence: "Was VP Engineering at a Series B fintech between 2019 and 2022" }],
+    });
+    expect(run?.results).toEqual([
+      {
+        briefId: "T1",
+        pipeline: "keyword",
+        answerKeySize: 1,
+        recallAt100: 1,
+        precisionAt10: 0.1,
+        precisionAt30: 1 / 30,
+        latencyMs: expect.any(Number),
+        costUsd: 0,
+        rankedPersonIds: [3, 2, 1],
+      },
+    ]);
+    expect(run?.results[0]?.latencyMs).toBeGreaterThan(0);
+  });
+
+  it("shows nothing until a run is published", async () => {
+    await runBenchmark({ owner, pipeline }, plan);
+    expect(await readPublishedRun(site)).toBeNull();
+  });
+
+  it("keeps only one run published", async () => {
+    const first = await runBenchmark({ owner, pipeline }, plan);
+    const second = await runBenchmark({ owner, pipeline }, plan);
+
+    await publishRun(owner, first);
+    await publishRun(owner, second);
+
+    expect((await readPublishedRun(site))?.id).toBe(second);
+    await expect(owner.updateTable("bench.run").set({ published: true }).execute()).rejects.toThrow();
+  });
+
+  it("marks a run that stops part way as failed, and refuses to publish it", async () => {
+    const unwritten: Brief = { ...BRIEFS[0], id: "X1" };
+    await expect(runBenchmark({ owner, pipeline }, { ...plan, briefs: [unwritten] })).rejects.toThrow(
+      "Brief X1 has no answer key",
+    );
+    const { rows } = await sql<{ id: number; status: string }>`select id, status from bench.run`.execute(owner);
+    expect(rows).toMatchObject([{ status: "failed" }]);
+
+    await expect(publishRun(owner, rows[0]?.id ?? 0)).rejects.toThrow("is failed, not finished");
+    await expect(publishRun(owner, 999)).rejects.toThrow("Run 999 does not exist");
+  });
+});
