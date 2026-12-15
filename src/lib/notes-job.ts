@@ -6,6 +6,8 @@ import { z } from "zod";
 import type { Database } from "./db";
 import { notePlanProblem, type Firm } from "./firm";
 import { noteChunks, notesInput, notesPrompt, PROMPT_VERSION, saveNotes, type NotesInput, type WrittenNote } from "./notes";
+import { compareReading, NoteReading, readingPrompt } from "./notes-reading";
+import { scanNote } from "./notes-scan";
 import { deepseekCostUsd } from "./prices";
 import { BudgetExceededError, paidCall, type Job } from "./spend";
 
@@ -13,9 +15,14 @@ export const NOTES_MODEL = "deepseek-ai/deepseek-v4.1-flash-1214";
 const HIVE_URL = "https://api-cdn.thehive.ai/api/v3/chat/completions";
 // Four notes of at most 150 words, in json, stay well under this.
 const MAX_REPLY_TOKENS = 2000;
+// Four readings in json stay well under this.
+const MAX_READING_TOKENS = 4000;
 const REQUEST_TIMEOUT_MS = 120_000;
-// Bad replies tried per person and prompt before the person is reported, not retried.
-const MAX_ATTEMPTS = 3;
+// Writes tried per person and prompt, whatever was wrong with them, before the person is
+// reported and not tried again.
+const MAX_ATTEMPTS = 4;
+// Readings tried per write when a reading's reply cannot be used.
+const MAX_READINGS = 2;
 const MAX_RATE_LIMIT_RETRIES = 6;
 const MIN_WORDS = 40;
 const MAX_WORDS = 150;
@@ -53,14 +60,20 @@ export type NotesJobReport = {
   lostReplies: number;
 };
 
-// One paid call for a person. Written to disk before the call is made and again when its reply
-// arrives, so a crash in between leaves a record of a call that may have been billed.
-const Attempt = z.object({
+// One paid call. Written to disk before the call is made and again when its reply arrives, so a
+// crash in between leaves a record of a call that may have been billed.
+const HiveCall = z.object({
   startedAt: z.string(),
-  promptVersion: z.string(),
-  inputHash: z.string(),
   reply: z.object({ status: z.number(), body: z.string(), costUsd: z.number() }).optional(),
   error: z.string().optional(),
+});
+type HiveCall = z.infer<typeof HiveCall>;
+// One write of a person's notes, and the blind readings of it.
+const Attempt = HiveCall.extend({
+  promptVersion: z.string(),
+  inputHash: z.string(),
+  readings: z.array(HiveCall).optional(),
+  // What was wrong with the notes; empty once they are accepted, unset until they are checked.
   problems: z.array(z.string()).optional(),
 });
 export type Attempt = z.infer<typeof Attempt>;
@@ -71,14 +84,20 @@ export class OutOfCreditError extends Error {
   override name = "OutOfCreditError";
 }
 
-// Writes notes for each person, one call per person, resumable at any point:
-// - A person counts as done once a good reply is saved on disk. A rerun never calls for them
-//   again, and only rewrites their note chunks if the database lost them.
-// - Blank, malformed, cut-off or wrong-length replies are retried, up to three per person and
-//   prompt, then reported. Nothing is accepted quietly.
+// Writes notes for each person, resumable at any point:
+// - One call writes all of a person's notes. The word scan then looks for planned companies,
+//   years, pay and cities, and a second call, which sees the notes but not their plan, reads
+//   their facts back; code compares that reading with the plan. Notes are accepted only when
+//   both find nothing, and written again otherwise, up to four times per person and prompt.
+// - A person counts as done once accepted notes are saved on disk. A rerun never calls for them
+//   again, and only rewrites their note chunks if the database lost them. A write whose
+//   reading was never made is read on the next run, without writing again.
+// - Blank, malformed, cut-off or wrong-length replies count as bad writes. Nothing is accepted
+//   quietly: a person who runs out of tries is reported, with what was wrong each time.
 export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions): Promise<NotesJobReport> {
   const { db, firm, rawDir } = deps;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const companies = firm.visible.companies.map((company) => company.name);
   await mkdir(rawDir, { recursive: true });
   const releaseLock = await takeLock(rawDir);
   try {
@@ -108,8 +127,10 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
       if (at > now) await sleep(at - now);
     };
 
-    const ask = async (input: NotesInput, record: RawRecord, attempt: Attempt): Promise<void> => {
-      const prompt = notesPrompt(input);
+    // Makes one paid call into `entry`, recorded in `list` before it is sent. A call that fails
+    // is kept as a possibly billed call with its error; stopping errors, and failures before the
+    // call was made (the ledger or the disk), stop the job.
+    const call = async <T extends HiveCall>(record: RawRecord, list: T[], entry: T, prompt: { system: string; user: string }, maxTokens: number) => {
       const body = {
         model: NOTES_MODEL,
         messages: [
@@ -118,39 +139,65 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
         ],
         response_format: { type: "json_object" },
         reasoning_effort: "none",
-        max_completion_tokens: MAX_REPLY_TOKENS,
+        max_completion_tokens: maxTokens,
       };
       // A token is at least one byte, so the prompt's bytes, plus room for the chat template,
       // bound its tokens. Every prompt token is priced at the full input rate.
       const promptBytes = Buffer.byteLength(prompt.system) + Buffer.byteLength(prompt.user);
-      const maxCostUsd = deepseekCostUsd({ prompt_tokens: promptBytes + 256, completion_tokens: MAX_REPLY_TOKENS });
-      await paidCall(db, deps.job, { provider: "deepseek", model: NOTES_MODEL, maxCostUsd }, async () => {
-        record.attempts.push(attempt);
-        await saveRecord(rawDir, record);
-        for (let retry = 0; ; retry++) {
-          await waitTurn();
-          const response = await deps.fetch(HIVE_URL, {
-            method: "POST",
-            headers: { authorization: `Bearer ${deps.apiKey}`, "content-type": "application/json" },
-            body: JSON.stringify(body),
-            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-          });
-          const text = await response.text();
-          if (response.status === 429 && retry < MAX_RATE_LIMIT_RETRIES) {
-            const seconds = Number(response.headers.get("retry-after"));
-            await sleep(Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 2 ** retry * 1000);
-            continue;
-          }
-          if (response.status === 405) throw new OutOfCreditError("HTTP 405: the Hive account is out of credit; add Organization Credit, then run again");
-          if (response.status === 401 || response.status === 403) throw new OutOfCreditError(`HTTP ${response.status}: the key was rejected; check DEEPSEEK_API_KEY`);
-          const usage = HiveUsage.safeParse(safeJson(text));
-          // Without a usage report the call is counted at its maximum.
-          const costUsd = usage.success ? deepseekCostUsd(usage.data.usage) : maxCostUsd;
-          attempt.reply = { status: response.status, body: text, costUsd };
+      const maxCostUsd = deepseekCostUsd({ prompt_tokens: promptBytes + 256, completion_tokens: maxTokens });
+      try {
+        await paidCall(db, deps.job, { provider: "deepseek", model: NOTES_MODEL, maxCostUsd }, async () => {
+          list.push(entry);
           await saveRecord(rawDir, record);
-          return { value: undefined, costUsd };
+          for (let retry = 0; ; retry++) {
+            await waitTurn();
+            const response = await deps.fetch(HIVE_URL, {
+              method: "POST",
+              headers: { authorization: `Bearer ${deps.apiKey}`, "content-type": "application/json" },
+              body: JSON.stringify(body),
+              signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            });
+            const text = await response.text();
+            if (response.status === 429 && retry < MAX_RATE_LIMIT_RETRIES) {
+              const seconds = Number(response.headers.get("retry-after"));
+              await sleep(Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 2 ** retry * 1000);
+              continue;
+            }
+            if (response.status === 405) throw new OutOfCreditError("HTTP 405: the Hive account is out of credit; add Organization Credit, then run again");
+            if (response.status === 401 || response.status === 403) throw new OutOfCreditError(`HTTP ${response.status}: the key was rejected; check DEEPSEEK_API_KEY`);
+            const usage = HiveUsage.safeParse(safeJson(text));
+            // Without a usage report the call is counted at its maximum.
+            const costUsd = usage.success ? deepseekCostUsd(usage.data.usage) : maxCostUsd;
+            entry.reply = { status: response.status, body: text, costUsd };
+            await saveRecord(rawDir, record);
+            return { value: undefined, costUsd };
+          }
+        });
+      } catch (error) {
+        if (error instanceof OutOfCreditError || error instanceof BudgetExceededError || !list.includes(entry)) throw error;
+        entry.error = error instanceof Error ? error.message : String(error);
+        await saveRecord(rawDir, record);
+      }
+    };
+
+    // What is wrong with a write's notes, reading them back if the word scan finds nothing.
+    const check = async (input: NotesInput, record: RawRecord, attempt: Attempt): Promise<string[]> => {
+      const written = readReply(attempt, input);
+      if (!written.ok) return written.problems;
+      const inNote = (seq: number, finding: { problem: string; kind: string; detail: string }) => `note ${seq}: ${finding.problem} ${finding.kind}: ${finding.detail}`;
+      const scanned = input.notes.flatMap((note) => scanNote(written.notes.find((entry) => entry.seq === note.seq)?.text ?? "", note, companies).map((finding) => inNote(note.seq, finding)));
+      if (scanned.length > 0) return scanned;
+
+      const readings = (attempt.readings ??= []);
+      const toRead = input.notes.map((note) => ({ ...note, text: written.notes.find((entry) => entry.seq === note.seq)?.text ?? "" }));
+      for (;;) {
+        const reads = readings.map((reading) => readReading(reading, input));
+        for (const read of reads) {
+          if (read.ok) return input.notes.flatMap((note) => compareReading(read.readings.get(note.seq) ?? EMPTY_READING, note).map((finding) => inNote(note.seq, finding)));
         }
-      });
+        if (readings.length >= MAX_READINGS) return ["the blind check gave no usable reading", ...reads.flatMap((read) => (read.ok ? [] : read.problems))];
+        await call(record, readings, { startedAt: new Date().toISOString() }, readingPrompt(input.name, toRead), MAX_READING_TOKENS);
+      }
     };
 
     let stopped: unknown = null;
@@ -177,29 +224,27 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
       }
 
       const current = (attempt: Attempt) => attempt.promptVersion === PROMPT_VERSION && attempt.inputHash === inputHash;
-      while (record.attempts.filter(current).length < MAX_ATTEMPTS) {
+      for (;;) {
         if (stopped) return;
-        const attempt: Attempt = { startedAt: new Date().toISOString(), promptVersion: PROMPT_VERSION, inputHash };
-        try {
-          await ask(input, record, attempt);
-        } catch (error) {
-          // Stopping errors, and failures before the call was made (the ledger or the disk), stop
-          // the job. A failed call is kept as a possibly billed attempt and tried again.
-          if (error instanceof OutOfCreditError || error instanceof BudgetExceededError || !record.attempts.includes(attempt)) throw error;
-          attempt.error = error instanceof Error ? error.message : String(error);
-          await saveRecord(rawDir, record);
+        // A write paid for but not yet checked, when an earlier run stopped, is checked first.
+        let attempt = record.attempts.find((entry) => current(entry) && entry.reply !== undefined && entry.problems === undefined);
+        if (!attempt) {
+          if (record.attempts.filter(current).length >= MAX_ATTEMPTS) break;
+          attempt = { startedAt: new Date().toISOString(), promptVersion: PROMPT_VERSION, inputHash };
+          await call(record, record.attempts, attempt, notesPrompt(input), MAX_REPLY_TOKENS);
           if (!attempt.reply) continue;
         }
-        const notes = readReply(attempt, input);
-        attempt.problems = notes.ok ? [] : notes.problems;
+        attempt.problems = await check(input, record, attempt);
         await saveRecord(rawDir, record);
-        if (notes.ok) {
+        if (attempt.problems.length === 0) {
+          const notes = readReply(attempt, input);
+          if (!notes.ok) throw new Error(`Person ${personId}'s accepted reply does not read as notes`);
           await saveNotes(db, firm, personId, notes.notes);
           report.written.push(personId);
           return;
         }
       }
-      report.failed.push({ personId, problems: record.attempts.filter(current).flatMap((attempt) => attempt.problems ?? [attempt.error ?? "no reply was saved"]) });
+      report.failed.push({ personId, problems: record.attempts.filter(current).map((attempt) => (attempt.problems ?? [attempt.error ?? "no reply was saved"]).join("; ")) });
     };
 
     const queue = [...options.personIds];
@@ -220,7 +265,8 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
 
     for (const personId of options.personIds) {
       const record = await readRecord(rawDir, personId);
-      report.lostReplies += record?.attempts.filter((attempt) => !attempt.reply).length ?? 0;
+      const calls = record?.attempts.flatMap((attempt) => [attempt, ...(attempt.readings ?? [])]) ?? [];
+      report.lostReplies += calls.filter((entry) => !entry.reply).length;
     }
     report.failed.sort((a, b) => a.personId - b.personId);
     return report;
@@ -240,25 +286,34 @@ const HiveChoice = z.object({
   choices: z.array(z.object({ message: z.object({ content: z.string().nullable() }), finish_reason: z.string().nullable() })).min(1),
 });
 const NotesReply = z.record(z.string(), z.string());
+const ReadingsReply = z.record(z.string(), z.unknown());
+const EMPTY_READING: NoteReading = { jobs: [], relocation_cities: [], job_search: "not stated", pay_k: [], next_roles: [], company_details: [], past_searches: [], other: [] };
 
-// Reads the notes out of a saved reply, or says what is wrong with it.
-export function readReply(attempt: Attempt, input: NotesInput): { ok: true; notes: WrittenNote[] } | { ok: false; problems: string[] } {
+// The json object a call replied with, or what is wrong with the reply.
+function replyObject(call: HiveCall): { ok: true; value: unknown } | { ok: false; problems: string[] } {
   const fail = (problem: string) => ({ ok: false as const, problems: [problem] });
-  if (!attempt.reply) return fail(attempt.error ?? "no reply was saved");
-  if (attempt.reply.status !== 200) return fail(`HTTP ${attempt.reply.status}: ${attempt.reply.body.slice(0, 200)}`);
-  const envelope = HiveChoice.safeParse(safeJson(attempt.reply.body));
+  if (!call.reply) return fail(call.error ?? "no reply was saved");
+  if (call.reply.status !== 200) return fail(`HTTP ${call.reply.status}: ${call.reply.body.slice(0, 200)}`);
+  const envelope = HiveChoice.safeParse(safeJson(call.reply.body));
   if (!envelope.success) return fail("the response is not a chat completion");
   const choice = envelope.data.choices[0];
   if (choice?.finish_reason === "length") return fail("the reply was cut off at the token limit");
   const content = choice?.message.content?.trim() ?? "";
   if (content === "") return fail("the reply is blank");
-  const parsed = safeJson(content);
-  if (parsed === undefined) return fail("the reply is not valid json");
-  const reply = NotesReply.safeParse(parsed);
-  if (!reply.success) return fail("the reply is not notes json");
+  const value = safeJson(content);
+  if (value === undefined) return fail("the reply is not valid json");
+  return { ok: true, value };
+}
+
+// Reads the notes out of a saved reply, or says what is wrong with it.
+export function readReply(attempt: Attempt, input: NotesInput): { ok: true; notes: WrittenNote[] } | { ok: false; problems: string[] } {
+  const object = replyObject(attempt);
+  if (!object.ok) return object;
+  const reply = NotesReply.safeParse(object.value);
+  if (!reply.success) return { ok: false, problems: ["the reply is not notes json"] };
   const wanted = input.notes.map((note) => `note_${note.seq}`);
   const got = Object.keys(reply.data);
-  if (got.join() !== wanted.join()) return fail(`expected ${wanted.join(", ")}, got ${got.join(", ") || "none"}`);
+  if (got.join() !== wanted.join()) return { ok: false, problems: [`expected ${wanted.join(", ")}, got ${got.join(", ") || "none"}`] };
   const notes = input.notes.map((note) => ({ seq: note.seq, text: (reply.data[`note_${note.seq}`] ?? "").trim() }));
   const problems = notes.flatMap((note) => {
     const count = note.text.split(/\s+/).filter(Boolean).length;
@@ -266,6 +321,21 @@ export function readReply(attempt: Attempt, input: NotesInput): { ok: true; note
   });
   if (problems.length > 0) return { ok: false, problems };
   return { ok: true, notes };
+}
+
+// Reads the blind check's reading of each note out of a saved reply.
+export function readReading(call: HiveCall, input: NotesInput): { ok: true; readings: Map<number, NoteReading> } | { ok: false; problems: string[] } {
+  const object = replyObject(call);
+  if (!object.ok) return object;
+  const reply = ReadingsReply.safeParse(object.value);
+  if (!reply.success) return { ok: false, problems: ["the reading is not a json object"] };
+  const readings = new Map<number, NoteReading>();
+  for (const note of input.notes) {
+    const reading = NoteReading.safeParse(reply.data[`note_${note.seq}`]);
+    if (!reading.success) return { ok: false, problems: [`the reading of note ${note.seq} is not a reading: ${reading.error.issues[0]?.message ?? ""}`] };
+    readings.set(note.seq, reading.data);
+  }
+  return { ok: true, readings };
 }
 
 function safeJson(text: string): unknown {

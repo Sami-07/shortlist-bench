@@ -145,15 +145,15 @@ export const RECRUITERS = [
   },
   {
     name: "Priyanka Rowe",
-    style: "chatty and warm. Full, friendly sentences, the odd exclamation mark, and small talk about family, pets, food or a holiday. Says how the conversation felt",
+    style: "chatty and warm. Full, friendly sentences, the odd exclamation mark, and says how the conversation felt",
   },
   {
     name: "Tom Okafor-Hale",
-    style: "fast and typo-prone. All lowercase, run-on sentences joined with commas, and a few slips in ordinary words (teh, alot, definately, recieve), never in names, titles, numbers or fact words",
+    style: "fast and typo-prone. All lowercase, run-on sentences joined with commas, and a few slips in ordinary words (teh, alot, definately, seperate), never in names, titles, numbers or fact words",
   },
   {
     name: "Margit Sandvik",
-    style: "formal and structured. Short labelled lines such as 'Summary:', 'Current:', 'Status:', 'Comp:', 'Impression:', with a label only for something the note actually says, each line a full sentence or two. British spelling, a line of impressions of the person, no chit-chat beyond that",
+    style: "formal and structured. Short labelled lines such as 'Summary:', 'Current:', 'Comp:', 'Impression:', with a label only for something the note actually says, each line a full sentence or two. British spelling, a line of impressions of the person, and any small talk kept to one short line",
   },
   {
     name: "Jules Carrow",

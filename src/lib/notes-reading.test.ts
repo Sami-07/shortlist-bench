@@ -1,0 +1,121 @@
+import { describe, expect, it } from "vitest";
+import type { FactDetail, NoteInput } from "./notes";
+import { compareReading, NoteReading } from "./notes-reading";
+
+const nothing: NoteReading = {
+  jobs: [],
+  relocation_cities: [],
+  job_search: "not stated",
+  pay_k: [],
+  next_roles: [],
+  company_details: [],
+  past_searches: [],
+  other: [],
+};
+const note = (facts: FactDetail[], smallTalk: string | null): NoteInput => ({
+  seq: 1,
+  writtenOn: "2026-05-04",
+  kind: "call",
+  recruiter: { name: "Dana Whitlock", style: "terse" },
+  facts,
+  smallTalk,
+  manner: "calm",
+});
+const compare = (reading: Partial<NoteReading>, facts: FactDetail[], smallTalk: string | null = null) =>
+  compareReading({ ...nothing, ...reading }, note(facts, smallTalk)).map((finding) => `${finding.problem} ${finding.kind}`);
+
+const say = { say: "indirect" as const, how: "" };
+const seat: FactDetail = { kind: "seat", company: "Kestrelmead Labs", function: "Engineering", level: "VP", startYear: 2021, endYear: null, held: "now", newMove: false, ...say };
+const finalist: FactDetail = {
+  kind: "candidacy",
+  company: "Ashgrove Systems",
+  function: "Sales",
+  level: "C-level",
+  year: 2022,
+  stage: "finalist",
+  reason: "client chose someone else",
+  ...say,
+};
+const pay: FactDetail = { kind: "pay", fromK: 250, topK: 300, ...say };
+const open: FactDetail = { kind: "availability", availability: "open", ...say };
+const settled: FactDetail = { kind: "availability", availability: "settled", ...say };
+const london: FactDetail = { kind: "relocation", cities: ["London"], ...say };
+const publicStage: FactDetail = { kind: "company", company: "Kestrelmead Labs", attribute: "stage", value: "Public", worksThere: true, ...say };
+const wantsCfo: FactDetail = { kind: "next seat", function: "Finance", level: "C-level", ...say };
+
+describe("comparing a blind reading of a note with its plan", () => {
+  it("finds nothing when the reading holds exactly the planned facts", () => {
+    expect(
+      compare(
+        {
+          jobs: [{ company: "Kestrelmead Labs", function: "Engineering", level: "VP", start_year: 2021, end_year: null }],
+          job_search: "open",
+          pay_k: [275],
+          relocation_cities: ["London"],
+          next_roles: [{ function: "Finance", level: "C-level" }],
+          company_details: [{ company: "kestrelmead labs", detail: "ownership", value: "public" }],
+          past_searches: [
+            { client: "Ashgrove Systems", function: "Sales", level: "C-level", year: 2022, furthest_stage: "finalist", placed: false, reason: "client chose someone else" },
+          ],
+          other: [
+            { kind: "place", text: "sister lives in Hackney" },
+            { kind: "time", text: "there since 2021" },
+            { kind: "pay hint", text: "two-seventy-five is her number" },
+          ],
+        },
+        [seat, open, pay, london, wantsCfo, publicStage, finalist],
+      ),
+    ).toEqual([]);
+  });
+
+  it("reports planned facts it lost and facts it read that the plan does not hold", () => {
+    expect(compare({ job_search: "actively looking" }, [open])).toEqual(["lost job search", "added job search"]);
+    expect(compare({ job_search: "open" }, [])).toEqual(["added job search"]);
+    expect(compare({ pay_k: [310] }, [pay])).toEqual(["lost pay"]);
+    expect(compare({ pay_k: [280] }, [])).toEqual(["added pay"]);
+    expect(compare({ relocation_cities: ["London", "somewhere else"] }, [london])).toEqual(["added relocation"]);
+    expect(compare({}, [london])).toEqual(["lost relocation"]);
+    expect(compare({ next_roles: [{ function: "Finance", level: "SVP" }] }, [wantsCfo])).toEqual(["lost next role", "added next role"]);
+    expect(compare({ jobs: [{ company: "Kestrelmead Labs", function: "Engineering", level: "Senior Director", start_year: 2021, end_year: null }] }, [seat])).toEqual([
+      "lost seat",
+      "added job",
+    ]);
+    expect(
+      compare(
+        {
+          past_searches: [
+            { client: "Ashgrove Systems", function: "Sales", level: "C-level", year: 2022, furthest_stage: "shortlisted", placed: false, reason: "client chose someone else" },
+          ],
+        },
+        [finalist],
+      ),
+    ).toEqual(["lost past search", "added past search"]);
+    expect(compare({ company_details: [{ company: "Kestrelmead Labs", detail: "industry", value: "fintech" }] }, [])).toEqual(["added company detail"]);
+  });
+
+  it("counts a hint only where the note has no planned fact of its kind, and a date only where it is not the note's own", () => {
+    expect(compare({ other: [{ kind: "job search hint", text: "keeps an ear to the ground" }] }, [])).toEqual(["added other"]);
+    expect(compare({ job_search: "open", other: [{ kind: "job search hint", text: "would hear us out" }] }, [open])).toEqual([]);
+    expect(compare({ next_roles: [{ function: "Finance", level: "C-level" }], other: [{ kind: "promotion", text: "wants the step up" }] }, [wantsCfo])).toEqual([]);
+    expect(compare({ other: [{ kind: "promotion", text: "wants the step up" }] }, [])).toEqual(["added other"]);
+    expect(compare({ other: [{ kind: "time", text: "a 15-minute call" }] }, [])).toEqual(["added other"]);
+    expect(compare({ other: [{ kind: "time", text: "call on 2026-05-04" }] }, [])).toEqual([]);
+    expect(compare({ other: [{ kind: "place", text: "grew up in Lisbon" }] }, [london])).toEqual(["lost relocation", "added other"]);
+  });
+
+  it("does not count the note's own small talk, an empty item, or a moving hint that restates a planned job search", () => {
+    expect(compare({ other: [{ kind: "place", text: "Crosswords came up, does them daily" }] }, [], "crossword puzzles")).toEqual([]);
+    expect(compare({ other: [{ kind: "place", text: "sings in a choir" }] }, [], "singing in a choir")).toEqual([]);
+    expect(compare({ other: [{ kind: "place", text: "grew up in Lisbon" }] }, [], "singing in a choir")).toEqual(["added other"]);
+    expect(compare({ other: [{ kind: "place", text: " " }] }, [])).toEqual([]);
+    expect(compare({ job_search: "settled", other: [{ kind: "moving hint", text: "no plans to leave the current job" }] }, [settled])).toEqual([]);
+    expect(compare({ other: [{ kind: "moving hint", text: "might look at Lisbon" }] }, [])).toEqual(["added other"]);
+  });
+});
+
+describe("reading a reply", () => {
+  it("keeps the other kinds it knows and drops ones a reader made up", () => {
+    const reply = { ...nothing, other: [{ kind: "time", text: "a 15-minute call" }, { kind: "search hint", text: "worth a follow-up" }] };
+    expect(NoteReading.parse(reply).other).toEqual([{ kind: "time", text: "a 15-minute call" }]);
+  });
+});

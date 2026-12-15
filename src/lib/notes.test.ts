@@ -4,7 +4,7 @@ import { answerKey, BRIEFS } from "./briefs";
 import type { Database } from "./db";
 import { FULL_SIZE, generateFirm, writeFirm } from "./firm";
 import { CITIES } from "./facts";
-import { notesInput, notesPrompt, notesSample, saveNotes } from "./notes";
+import { CITY_POINTERS, notesInput, notesPrompt, notesSample, saveNotes } from "./notes";
 import { openTestDatabase } from "./test-database";
 
 const firm = generateFirm({ seed: 1, size: 40, briefs: BRIEFS });
@@ -99,7 +99,7 @@ describe("the notes prompt", () => {
     expect(prompt).toMatch(/Director of Customer Success.*Rowanleigh Track.*2024/);
     expect(prompt).toContain("2024");
     expect(prompt).toContain("not looking");
-    expect(prompt).toContain("$200k");
+    expect(prompt).toMatch(/Expected pay\. .*(\$2[0-4][05]k|two-[a-z-]+|two hundred|\b2[0-4][05]\b)/);
     expect(prompt).toContain("Senior Director of Customer Success");
   });
 
@@ -120,6 +120,54 @@ describe("the notes prompt", () => {
         ]),
       );
       for (const year of prompt.user.match(/\b(19|20)\d\d\b/g) ?? []) expect(years, `person ${person.id}`).toContain(year);
+    }
+  });
+});
+
+describe("how notes word their facts", () => {
+  const full = generateFirm({ seed: 1, size: 3000, briefs: BRIEFS });
+  const inputs = full.people.map((person) => notesInput(full, person.id));
+  const notes = inputs.flatMap((input) => input.notes);
+  const facts = notes.flatMap((note) => note.facts);
+
+  it("says about a third of facts plainly and the rest in other words, each with its own instruction", () => {
+    const plain = facts.filter((fact) => fact.say === "plain").length / facts.length;
+    expect(plain).toBeGreaterThan(0.3);
+    expect(plain).toBeLessThan(0.37);
+    const indirect = facts.filter((fact) => fact.say === "indirect");
+    expect(new Set(indirect.filter((fact) => fact.kind === "availability").map((fact) => fact.how)).size).toBeGreaterThanOrEqual(6);
+    expect(new Set(indirect.filter((fact) => fact.kind === "relocation").map((fact) => fact.how)).size).toBeGreaterThan(20);
+  });
+
+  it("decides the wording the same way every time, from the seed alone", () => {
+    const again = generateFirm({ seed: 1, size: 40, briefs: BRIEFS });
+    expect(notesInput(again, 17)).toEqual(inputs[16]);
+    const other = generateFirm({ seed: 2, size: 40, briefs: BRIEFS });
+    const says = (firmToRead: typeof full) =>
+      firmToRead.people.flatMap((person) => notesInput(firmToRead, person.id).notes.flatMap((note) => note.facts.map((fact) => fact.say)));
+    expect(says(other)).not.toEqual(says(again));
+  });
+
+  it("gives each note its own small-talk topic or none, and no topic reaches 5% of notes", () => {
+    const topics = new Map<string, number>();
+    for (const note of notes) topics.set(note.smallTalk ?? "none", (topics.get(note.smallTalk ?? "none") ?? 0) + 1);
+    const none = topics.get("none") ?? 0;
+    topics.delete("none");
+    expect(none / notes.length).toBeGreaterThan(0.15);
+    expect(Math.max(...topics.values()) / notes.length).toBeLessThan(0.05);
+  });
+
+  it("points at a relocation city by a name that no other city shares", () => {
+    for (const city of CITIES) {
+      for (const pointer of CITY_POINTERS[city]) {
+        const others = CITIES.filter((other) => other !== city).flatMap((other) => [other, ...CITY_POINTERS[other]]);
+        expect(others.filter((other) => other.toLowerCase().includes(pointer.replace(/^the /, "").toLowerCase())), `${city}: ${pointer}`).toEqual([]);
+      }
+    }
+    const indirect = facts.filter((fact) => fact.kind === "relocation" && fact.say === "indirect");
+    for (const fact of indirect) {
+      if (fact.kind !== "relocation") continue;
+      for (const city of CITIES) if (!fact.cities.includes(city)) expect(fact.how).not.toContain(city);
     }
   });
 });

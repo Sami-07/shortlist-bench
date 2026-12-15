@@ -1,0 +1,239 @@
+import { z } from "zod";
+import { CITIES, FUNCTIONS, LEVELS, OWNERSHIPS, REASONS, REVENUE_BANDS, SEARCH_STAGES, STAGES, type City } from "./facts";
+import { CITY_POINTERS, type FactDetail, type NoteInput } from "./notes";
+
+// A blind reading of one note: the tested facts it states, read without its plan, in the same
+// closed vocabulary as the hidden facts, so code can compare it with the plan exactly. The notes
+// job asks the notes model for one per note as a quality gate, and the spot check asks Claude
+// Haiku, a different model family, on a sample.
+
+const NOT_STATED = "not stated";
+const JOB_SEARCH = [NOT_STATED, "settled", "open", "actively looking"] as const;
+const DETAILS = ["funding stage", "ownership", "revenue", "industry", "size", "other"] as const;
+const OTHER_KINDS = ["place", "time", "number", "promotion", "job search hint", "moving hint", "pay hint", "next role hint"] as const;
+const ELSEWHERE = "somewhere else";
+
+const Job = z.object({
+  company: z.string(),
+  function: z.enum([...FUNCTIONS, NOT_STATED]),
+  level: z.enum([...LEVELS, NOT_STATED]),
+  start_year: z.number().nullable(),
+  end_year: z.number().nullable(),
+});
+export const NoteReading = z.object({
+  jobs: z.array(Job),
+  relocation_cities: z.array(z.enum([...CITIES, ELSEWHERE])),
+  job_search: z.enum(JOB_SEARCH),
+  pay_k: z.array(z.number()),
+  next_roles: z.array(z.object({ function: z.enum([...FUNCTIONS, NOT_STATED]), level: z.enum([...LEVELS, NOT_STATED]) })),
+  company_details: z.array(z.object({ company: z.string(), detail: z.enum(DETAILS), value: z.string() })),
+  past_searches: z.array(
+    z.object({
+      client: z.string(),
+      function: z.enum([...FUNCTIONS, NOT_STATED]),
+      level: z.enum([...LEVELS, NOT_STATED]),
+      year: z.number().nullable(),
+      furthest_stage: z.enum(SEARCH_STAGES),
+      placed: z.boolean(),
+      reason: z.enum(REASONS).nullable(),
+    }),
+  ),
+  // A reader sometimes invents a kind outside the list; the fields above still hold every fact.
+  other: z
+    .array(z.object({ kind: z.string(), text: z.string() }))
+    .transform((items) => items.flatMap((item) => OTHER_KINDS.filter((kind) => kind === item.kind).map((kind) => ({ kind, text: item.text })))),
+});
+export type NoteReading = z.infer<typeof NoteReading>;
+
+const list = (items: readonly string[]) => items.join(", ");
+
+export const READING_INSTRUCTIONS = `You read notes from the CRM of an executive search firm and list, as structured data, the facts each note states about the person. Report what the note says or plainly means, including facts said in other words: "already interviewing elsewhere" is actively looking, "two-eighty is her number" is pay of 280, "happy to move to the UK, sister lives in Hackney" is a move to London. Never guess and never fill in from general knowledge.
+
+Fields:
+- jobs: every job the person holds or held: the company as written; the function, one of ${list(FUNCTIONS)} or "${NOT_STATED}"; the level, one of ${list(LEVELS)} or "${NOT_STATED}"; start_year and end_year as numbers, or null when not given or still held. "Head of" and "Vice President" are VP, "Senior Vice President" is SVP, any "Chief ... Officer" title is C-level, "Sr. Director" is Senior Director. Chief titles give the function too: CTO is Engineering, CPO Product, CRO or Chief Sales Officer Sales, CMO Marketing, CFO Finance, CCO or Chief Customer Officer Customer Success.
+- relocation_cities: the cities the note says the person would move to, each one of ${list(CITIES)}, or "${ELSEWHERE}" for any other place. A part of a city, its nickname, or a country or state with only one city in that list counts as that city.
+- job_search: "settled" (not looking, staying, not going anywhere), "open" (not hunting, but would listen or take a call for the right thing), "actively looking" (looking, interviewing elsewhere, leaving, wants out), or "${NOT_STATED}". Starting a new job is not a job-search status.
+- pay_k: the pay the person expects or wants, in thousands of dollars, both ends of a range. Spoken forms count: "two-seventy-five" is 275, "wants 280" is 280.
+- next_roles: the roles the note says the person wants next, with function and level as for jobs. "The top finance job" is C-level Finance.
+- company_details: what the note says about a company itself. detail is one of ${list(DETAILS)}. The value is, for a funding stage, one of ${list(STAGES)}; for ownership, one of ${list(OWNERSHIPS)} (money from venture capital investors is venture-backed ownership, not a funding stage); for revenue, one of ${list(REVENUE_BANDS)}; otherwise as written.
+- past_searches: hiring searches the person was in, with this firm or anyone else, including any offer: the client company as written, the role's function and level, the year or null, the furthest stage, whether they were placed, and why not (${list(REASONS)}), or null if placed or not given. Stages, in order: contacted (approached only), screened (a call with the firm, never met the client), interviewed (met the client), shortlisted (on the client's short list after interviews), finalist (final round, last two or three), placed (took the job through the firm).
+- other: only things of these kinds that no field above holds: place (where the person lives, comes from or travels; family in a city they would move to is part of that move), time (a date, season or length of time the note states, other than a year given in a job or search above), number (any other number), promotion (a promotion or step up the person has had), job search hint, moving hint, pay hint, next role hint (a hint, guess or denial about those, such as being in no hurry).
+
+Leave out the note's own date given above it, how the person came across, small talk with any times or numbers in it, and the recruiter's own plans or opinions, such as following up, keeping the person warm or on file, or rating them. A hiring search or an offer, even one only hinted at, goes in past_searches. Each list is empty when the note says nothing of that kind; most notes have no "other".`;
+
+// Every field filled in, so the model keeps their exact names. It shows the form only.
+const EXAMPLE: NoteReading = {
+  jobs: [{ company: "Example Labs", function: "Sales", level: "VP", start_year: 2021, end_year: null }],
+  relocation_cities: ["Boston"],
+  job_search: "open",
+  pay_k: [275],
+  next_roles: [{ function: "Sales", level: "C-level" }],
+  company_details: [{ company: "Example Labs", detail: "ownership", value: "private-equity-backed" }],
+  past_searches: [{ client: "Other Example Co", function: "Sales", level: "VP", year: 2019, furthest_stage: "shortlisted", placed: false, reason: "timing" }],
+  other: [{ kind: "time", text: "a two-hour call" }],
+};
+
+export type NoteToRead = { seq: number; writtenOn: string; kind: "note" | "call"; text: string };
+const kindText = (kind: "note" | "call") => (kind === "call" ? "a summary of a phone call" : "a note");
+
+// The blind check's request: all of one person's notes, nothing about their plan.
+export function readingPrompt(name: string, notes: NoteToRead[]): { system: string; user: string } {
+  const system = `${READING_INSTRUCTIONS}
+
+Reply with json only: one object with a key per note, named as given, each holding that note's facts with exactly these field names, in this form (the values only show the form):
+${JSON.stringify({ note_1: EXAMPLE })}`;
+  const user = [`Notes about ${name}:`, ...notes.map((note) => `note_${note.seq} (${kindText(note.kind)}, written on ${note.writtenOn}):\n${note.text}`)].join("\n\n");
+  return { system, user };
+}
+
+// The reading as a JSON schema, for structured outputs.
+const strings = (values: readonly string[]) => ({ type: "string", enum: [...values] });
+const nullable = (schema: Record<string, unknown>) => ({ anyOf: [schema, { type: "null" }] });
+const object = (properties: Record<string, unknown>) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
+const array = (items: Record<string, unknown>) => ({ type: "array", items });
+const seat = { function: strings([...FUNCTIONS, NOT_STATED]), level: strings([...LEVELS, NOT_STATED]) };
+export const READING_SCHEMA = object({
+  jobs: array(object({ company: { type: "string" }, ...seat, start_year: nullable({ type: "integer" }), end_year: nullable({ type: "integer" }) })),
+  relocation_cities: array(strings([...CITIES, ELSEWHERE])),
+  job_search: strings(JOB_SEARCH),
+  pay_k: array({ type: "number" }),
+  next_roles: array(object(seat)),
+  company_details: array(object({ company: { type: "string" }, detail: strings(DETAILS), value: { type: "string" } })),
+  past_searches: array(
+    object({
+      client: { type: "string" },
+      ...seat,
+      year: nullable({ type: "integer" }),
+      furthest_stage: strings(SEARCH_STAGES),
+      placed: { type: "boolean" },
+      reason: nullable(strings(REASONS)),
+    }),
+  ),
+  other: array(object({ kind: strings(OTHER_KINDS), text: { type: "string" } })),
+});
+
+export type Finding = { problem: "added" | "lost"; kind: string; detail: string };
+
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const DETAIL_OF: Record<string, (typeof DETAILS)[number]> = { stage: "funding stage", ownership: "ownership", revenue: "revenue" };
+// A listed company is both a funding stage and an ownership, so either reading carries either fact.
+const isPublic = (value: string) => same(value, "public");
+
+// Compares a reading with the note's plan: planned facts the reading lacks are lost, and facts it
+// holds that the plan does not are added.
+export function compareReading(reading: NoteReading, note: NoteInput): Finding[] {
+  const findings: Finding[] = [];
+  const add = (kind: string, detail: string) => findings.push({ problem: "added", kind, detail });
+  const lose = (kind: string, detail: string) => findings.push({ problem: "lost", kind, detail });
+  const facts = note.facts;
+  const planned = (kind: FactDetail["kind"]) => facts.some((fact) => fact.kind === kind);
+
+  const jobs = [...reading.jobs];
+  for (const fact of facts) {
+    if (fact.kind !== "seat") continue;
+    const match = jobs.findIndex(
+      (job) =>
+        same(job.company, fact.company) &&
+        job.function === fact.function &&
+        job.level === fact.level &&
+        job.start_year === fact.startYear &&
+        (fact.held === "now" || job.end_year === fact.endYear),
+    );
+    if (match === -1) lose("seat", `${fact.level} ${fact.function} at ${fact.company}`);
+    else jobs.splice(match, 1);
+  }
+  // Working at a company whose details a note gives, or the seat a placement led to, belongs to
+  // those facts.
+  const partOfPlan = (job: (typeof jobs)[number]) =>
+    facts.some(
+      (fact) =>
+        (fact.kind === "company" && fact.worksThere && same(job.company, fact.company) && job.level === NOT_STATED) ||
+        (fact.kind === "candidacy" && fact.reason === null && same(job.company, fact.company) && job.level === fact.level),
+    );
+  for (const job of jobs) if (!partOfPlan(job)) add("job", `${job.level} ${job.function} at ${job.company}`);
+
+  const cities: City[] = facts.flatMap((fact) => (fact.kind === "relocation" ? fact.cities : []));
+  for (const city of cities) if (!reading.relocation_cities.includes(city)) lose("relocation", city);
+  for (const city of reading.relocation_cities) if (!cities.some((planned) => planned === city)) add("relocation", city);
+
+  const availability = facts.find((fact) => fact.kind === "availability");
+  const wanted = availability?.availability ?? NOT_STATED;
+  if (reading.job_search !== wanted) {
+    if (wanted !== NOT_STATED) lose("job search", wanted);
+    if (reading.job_search !== NOT_STATED) add("job search", reading.job_search);
+  }
+
+  const pay = facts.find((fact) => fact.kind === "pay");
+  if (pay) {
+    const inBand = (k: number) => k >= pay.fromK && (pay.topK === null || k < pay.topK);
+    if (reading.pay_k.length === 0 || !reading.pay_k.every(inBand)) lose("pay", `${reading.pay_k.join(", ") || "none"} for ${pay.fromK}k to under ${pay.topK ?? "any"}k`);
+  } else if (reading.pay_k.length > 0) {
+    add("pay", reading.pay_k.map((k) => `${k}k`).join(", "));
+  }
+
+  const nextRoles = [...reading.next_roles];
+  for (const fact of facts) {
+    if (fact.kind !== "next seat") continue;
+    const match = nextRoles.findIndex((role) => role.function === fact.function && role.level === fact.level);
+    if (match === -1) lose("next role", `${fact.level} ${fact.function}`);
+    else nextRoles.splice(match, 1);
+  }
+  for (const role of nextRoles) add("next role", `${role.level} ${role.function}`);
+
+  const companyFacts = facts.filter((fact) => fact.kind === "company");
+  const carries = (detail: NoteReading["company_details"][number], fact: (typeof companyFacts)[number]) =>
+    same(detail.company, fact.company) &&
+    ((detail.detail === DETAIL_OF[fact.attribute] && same(detail.value, fact.value)) ||
+      (isPublic(fact.value) && isPublic(detail.value) && (detail.detail === "funding stage" || detail.detail === "ownership")));
+  for (const fact of companyFacts) {
+    if (!reading.company_details.some((detail) => carries(detail, fact))) lose("company detail", `${fact.company} ${fact.attribute} ${fact.value}`);
+  }
+  for (const detail of reading.company_details) {
+    if (!companyFacts.some((fact) => carries(detail, fact))) add("company detail", `${detail.company} ${detail.detail} ${detail.value}`);
+  }
+
+  const searches = [...reading.past_searches];
+  for (const fact of facts) {
+    if (fact.kind !== "candidacy") continue;
+    const match = searches.findIndex(
+      (search) =>
+        same(search.client, fact.company) &&
+        search.function === fact.function &&
+        search.level === fact.level &&
+        search.year === fact.year &&
+        search.furthest_stage === fact.stage &&
+        search.placed === (fact.reason === null) &&
+        (fact.reason === null || search.reason === fact.reason),
+    );
+    if (match === -1) lose("past search", `${fact.company} ${fact.year} ${fact.stage}${fact.reason ? `, ${fact.reason}` : ""}`);
+    else searches.splice(match, 1);
+  }
+  for (const search of searches) add("past search", `${search.level} ${search.function} at ${search.client}, ${search.furthest_stage}${search.reason ? `, ${search.reason}` : ""}`);
+
+  // A hint restates a planned fact when the note plans one of its kind. Numbers and dates count
+  // only when the plan does not give them.
+  const hintOf: Partial<Record<(typeof OTHER_KINDS)[number], boolean>> = {
+    "job search hint": planned("availability"),
+    "moving hint": planned("relocation") || planned("availability"),
+    "pay hint": planned("pay") || facts.some((fact) => fact.kind === "candidacy" && fact.reason === "compensation"),
+    "next role hint": planned("next seat"),
+    promotion: planned("seat") || planned("next seat"),
+  };
+  const plannedNumbers = facts.flatMap((fact) =>
+    fact.kind === "seat" ? [fact.startYear, fact.endYear ?? fact.startYear] : fact.kind === "candidacy" ? [fact.year] : fact.kind === "pay" ? reading.pay_k : [],
+  );
+  const plannedPlaces = cities.flatMap((city) => [city, ...CITY_POINTERS[city]].map((name) => name.replace(/^the /, "").toLowerCase()));
+  // The note's small-talk topic is planned colour, so a place, time or number inside it is not a fact.
+  const topicWords = note.smallTalk?.toLowerCase().match(/[a-z]{5,}/g) ?? [];
+  for (const other of reading.other) {
+    if (hintOf[other.kind] || other.text.trim() === "") continue;
+    if (other.kind !== "promotion" && !other.kind.endsWith("hint") && topicWords.some((word) => other.text.toLowerCase().includes(word))) continue;
+    // Readers sometimes repeat the date the note was written on, which is given to them above it.
+    if (other.kind === "time" && (other.text.includes(note.writtenOn) || /\bwritten on\b/i.test(other.text))) continue;
+    const numbers = (other.text.match(/\d[\d,.]*/g) ?? []).map((number) => Number(number.replace(/,/g, "")));
+    if ((other.kind === "time" || other.kind === "number") && numbers.length > 0 && numbers.every((number) => plannedNumbers.includes(number))) continue;
+    if (other.kind === "place" && plannedPlaces.some((place) => other.text.toLowerCase().includes(place))) continue;
+    add("other", `${other.kind}: ${other.text}`);
+  }
+  return findings;
+}
