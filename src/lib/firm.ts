@@ -1,6 +1,17 @@
-import { createHash } from "node:crypto";
 import { sql, type Kysely } from "kysely";
-import { answerKey, companyMatches, matchesRule, nearMisses, seatInWhen, type Brief, type CompanyCondition, type Rule } from "./briefs";
+import {
+  answerKey,
+  companyMatches,
+  matchesRule,
+  nearMisses,
+  seatInWhen,
+  type Brief,
+  type CandidacyCondition,
+  type CompanyCondition,
+  type NearMiss,
+  type NearMissCondition,
+  type Rule,
+} from "./briefs";
 import type { Database } from "./db";
 import {
   CITIES,
@@ -9,7 +20,6 @@ import {
   INDUSTRIES,
   LEVELS,
   PAY_BANDS_K,
-  payBandTopK,
   REASONS,
   REVENUE_BANDS,
   SEARCH_STAGES,
@@ -22,6 +32,7 @@ import {
   type JobFunction,
   type Level,
   type Ownership,
+  type PayBandK,
   type PersonFacts,
   type Reason,
   type RevenueBand,
@@ -29,14 +40,22 @@ import {
   type SearchStage,
   type Stage,
 } from "./facts";
-import { COMPANY_SUFFIXES, COMPANY_WORDS, FIRST_NAMES, LAST_NAMES, REAL_COMPANY_BLOCKLIST, RECRUITERS } from "./firm-lists";
+import { companyNames, visibleCompany, visiblePerson, type VisibleCompany, type VisiblePerson } from "./firm-visible";
+import { factCode, planNotes, type PlannedNote } from "./note-plan";
+import { randomFor, zip, type Random } from "./random";
 
-// Companies and past searches are fixed universes, the same at every firm size, so a person's
-// employers and the firm's history never depend on how many people are generated.
+// The generator works in three passes, all over the full firm whatever size is asked for, so that
+// person N is the same at every size:
+// 1. Past searches. Each one filled a real seat: its placed person is drawn from the full firm's
+//    ids, and their career is fixed there and then.
+// 2. People, in id order. Each career takes only seats that are still free, so nobody shares a
+//    C-level seat and no company fills up with leaders. Some people are planted for a brief.
+// 3. Slates. Each past search contacts more people than it places, and narrows at every stage.
+
+// Companies and past searches are fixed universes, the same at every firm size.
 const COMPANY_COUNT = 3000;
 const SEARCH_COUNT = 300;
-// The size of the full firm. Each past search's placed person is drawn from these ids, so a
-// smaller firm simply holds fewer of them.
+// The size of the full firm. A smaller firm is its first people.
 export const FULL_SIZE = 20_000;
 const FIRST_SEARCH_YEAR = 2014;
 const EARLIEST_SEAT_YEAR = 1998;
@@ -61,7 +80,7 @@ const INDUSTRY_WEIGHTS: Record<Industry, number> = {
   proptech: 9,
   insurtech: 9,
 };
-// Where companies of an industry cluster. A hub city is three times as likely as its base weight.
+// Where companies of an industry cluster: a hub city is HUB_WEIGHT times as likely as its base weight.
 const INDUSTRY_HUBS: Partial<Record<Industry, City>> = {
   fintech: "New York",
   healthtech: "Boston",
@@ -72,6 +91,7 @@ const INDUSTRY_HUBS: Partial<Record<Industry, City>> = {
   "HR tech": "Austin",
   logistics: "Chicago",
 };
+const HUB_WEIGHT = 3;
 const CITY_WEIGHTS: Record<City, number> = {
   "San Francisco": 16,
   "New York": 15,
@@ -153,10 +173,17 @@ const HEADCOUNT_WEIGHTS: Record<RevenueBand, number[]> = {
   "$100-500M": [0, 0, 20, 45, 35, 0],
   "over $500M": [0, 0, 0, 10, 60, 30],
 };
-// Shares of company records whose funding stage, ownership or revenue band the CRM is missing.
-const MISSING_STAGE_RATE = 0.2;
-const MISSING_OWNERSHIP_RATE = 0.1;
-const MISSING_REVENUE_RATE = 0.25;
+// How many of the firm's people can hold one level of one function at a company in the same year,
+// by the company's head count. A company has one C-level seat per function, and small companies
+// have no SVPs.
+const SEATS_PER_LEVEL: Record<HeadcountBand, Record<Level, number>> = {
+  "under 50": { Director: 2, "Senior Director": 1, VP: 1, SVP: 0, "C-level": 1 },
+  "50 to 199": { Director: 3, "Senior Director": 2, VP: 1, SVP: 0, "C-level": 1 },
+  "200 to 500": { Director: 4, "Senior Director": 3, VP: 1, SVP: 1, "C-level": 1 },
+  "501 to 1,000": { Director: 6, "Senior Director": 4, VP: 2, SVP: 1, "C-level": 1 },
+  "1,001 to 5,000": { Director: 10, "Senior Director": 6, VP: 2, SVP: 1, "C-level": 1 },
+  "over 5,000": { Director: 15, "Senior Director": 10, VP: 3, SVP: 2, "C-level": 1 },
+};
 
 const FUNCTION_WEIGHTS: [JobFunction, number][] = [
   ["Engineering", 20],
@@ -200,21 +227,65 @@ const PAST_TENURE_WEIGHTS: [number, number][] = [
   [7, 8],
 ];
 // Going back one seat, the chance it was one level lower. Careers never step down.
-const STEP_UP_RATE = 0.5;
+const PROMOTION_RATE = 0.75;
+// Nobody holds one level for longer than this. Going back past it, the earlier seat was a level
+// lower or, below the lowest level, the recorded career begins.
+const MAX_YEARS_AT_LEVEL = 7;
+// The chance a career that would begin at C-level keeps it; otherwise its first seat was SVP.
+const FIRST_SEAT_C_LEVEL_RATE = 0.1;
 // The chance a person's next seat stays in the industry of their last one.
 const INDUSTRY_STICKINESS = 0.6;
+// Random companies tried for a seat before searching the whole list for one with room.
+const QUICK_COMPANY_DRAWS = 20;
+
 // The chance a person lives where their company is headquartered; the rest work remotely.
 const LIVES_AT_HQ_RATE = 0.8;
-// Relocation preferences are recorded for few people, and London is one of 17 cities.
+// Relocation preferences are recorded for few people, and some of them name a second city.
 const RELOCATION_RATE = 0.03;
-const PAY_WEIGHTS: Record<Level, number[]> = {
-  // Weights over PAY_BANDS_K: 150, 200, 250, 300, 350, 400, 500, 650.
-  Director: [25, 45, 25, 5, 0, 0, 0, 0],
-  "Senior Director": [0, 25, 45, 25, 5, 0, 0, 0],
-  VP: [0, 0, 10, 37, 33, 20, 0, 0],
-  SVP: [0, 0, 0, 0, 25, 50, 25, 0],
-  "C-level": [0, 0, 0, 0, 0, 30, 45, 25],
+const SECOND_CITY_RATE = 0.3;
+// Someone who started their seat in the last year is rarely looking.
+const NEW_SEAT_AVAILABILITY: [Availability, number][] = [
+  ["settled", 70],
+  ["open", 24],
+  ["actively looking", 6],
+];
+const AVAILABILITY_WEIGHTS: [Availability, number][] = [
+  ["settled", 48],
+  ["open", 37],
+  ["actively looking", 15],
+];
+// Expected yearly pay in thousands of US dollars: the going rate for the level in San Francisco,
+// scaled by the city the person lives in and the size of their company, then up to PAY_SPREAD
+// above or below it for the person.
+const SAN_FRANCISCO_PAY_K: Record<Level, number> = { Director: 230, "Senior Director": 285, VP: 400, SVP: 480, "C-level": 600 };
+const CITY_PAY: Record<City, number> = {
+  "San Francisco": 1,
+  "New York": 1,
+  Boston: 0.92,
+  Austin: 0.86,
+  Seattle: 0.95,
+  Chicago: 0.86,
+  Denver: 0.84,
+  "Los Angeles": 0.92,
+  Atlanta: 0.82,
+  Toronto: 0.72,
+  London: 0.78,
+  Berlin: 0.62,
+  Amsterdam: 0.66,
+  Paris: 0.64,
+  Dublin: 0.68,
+  "Tel Aviv": 0.72,
+  Singapore: 0.78,
 };
+const HEADCOUNT_PAY: Record<HeadcountBand, number> = {
+  "under 50": 0.88,
+  "50 to 199": 0.94,
+  "200 to 500": 1,
+  "501 to 1,000": 1.05,
+  "1,001 to 5,000": 1.1,
+  "over 5,000": 1.15,
+};
+const PAY_SPREAD = 0.1;
 // The seat wanted next: the same level, one up or two up, in the same function.
 const NEXT_STEP_WEIGHTS: [number, number][] = [
   [0, 48],
@@ -223,10 +294,27 @@ const NEXT_STEP_WEIGHTS: [number, number][] = [
 ];
 
 // Past searches are mostly for leaders: a director seat is less likely to come from a search.
-const SEARCH_LEVEL_ACCEPT: Record<Level, number> = { Director: 0.05, "Senior Director": 0.1, VP: 1, SVP: 0.8, "C-level": 1 };
-// The chance an eligible person was a candidate in a search, by the search's level. Fewer people
-// are eligible for senior searches, so each is likelier to be approached.
-const CANDIDACY_RATE: Record<Level, number> = { Director: 0.0012, "Senior Director": 0.0018, VP: 0.0024, SVP: 0.005, "C-level": 0.01 };
+const SEARCH_LEVEL_ACCEPT: Record<Level, number> = { Director: 0.02, "Senior Director": 0.05, VP: 1, SVP: 0.8, "C-level": 1 };
+// Draws of a person for a past search before giving up.
+const MAX_PLACEMENT_DRAWS = 10_000;
+// A past search's slate narrows at every stage. Its finalists, the placed person included, number
+// FINALISTS_PER_SEARCH; each earlier stage was reached by a few more people, and the whole slate is
+// at least CONTACTED_PER_SEARCH people.
+const FINALISTS_PER_SEARCH: [number, number][] = [
+  [2, 20],
+  [3, 45],
+  [4, 35],
+];
+const MORE_REACHED: Record<"shortlisted" | "interviewed" | "screened", [number, number]> = {
+  shortlisted: [1, 2],
+  interviewed: [1, 2],
+  screened: [1, 4],
+};
+const CONTACTED_PER_SEARCH: [number, number] = [8, 16];
+// How much likelier a slate is to take someone already in another past search: the firm goes back
+// to people it knows.
+const KNOWN_CANDIDATE_WEIGHT = 4;
+// How far a planted candidacy goes, among the stages its brief allows.
 const STAGE_WEIGHTS: [SearchStage, number][] = [
   ["contacted", 38],
   ["screened", 26],
@@ -237,11 +325,11 @@ const STAGE_WEIGHTS: [SearchStage, number][] = [
 // Weights over REASONS (compensation, location, timing, client chose someone else, candidate
 // withdrew) by the stage a candidacy reached.
 const REASON_WEIGHTS: Record<Exclude<SearchStage, "placed">, number[]> = {
-  contacted: [15, 12, 50, 0, 23],
-  screened: [25, 15, 25, 10, 25],
-  interviewed: [20, 10, 10, 40, 20],
-  shortlisted: [20, 8, 7, 50, 15],
-  finalist: [20, 8, 7, 50, 15],
+  contacted: [8, 8, 50, 0, 34],
+  screened: [15, 10, 30, 10, 35],
+  interviewed: [15, 8, 12, 45, 20],
+  shortlisted: [15, 6, 9, 55, 15],
+  finalist: [15, 6, 9, 55, 15],
 };
 
 // Share of people given planted facts for one brief: a true match or a near-miss that fails
@@ -249,53 +337,13 @@ const REASON_WEIGHTS: Record<Exclude<SearchStage, "placed">, number[]> = {
 // by running the rule over the finished hidden facts.
 const PLANT_RATE = 0.1;
 const PLANT_MATCH_RATE = 0.4;
-
-const TITLE_VARIANT_RATE = 0.5;
-// A profile is stale when the person's newest seat is missing from it. A recent move is far more
-// likely to be missing, so the chance is high for a seat started since STALE_RECENT_FROM.
-const STALE_RECENT_RATE = 0.32;
-const STALE_OLDER_RATE = 0.03;
-const STALE_RECENT_FROM = FIRM_YEAR - 2;
-
-export type VisibleCompany = {
-  id: number;
-  name: string;
-  industry: Industry;
-  stage: Stage | null;
-  ownership: Ownership | null;
-  revenue: RevenueBand | null;
-  headcount: HeadcountBand;
-  hq: City;
-};
-export type WorkRow = { companyId: number; title: string; startYear: number; endYear: number | null };
-// One short line per candidacy, as a CRM's past-search entry would read, dated by the search's year.
-export type PastSearchEntry = { searchId: number; year: number; text: string };
-export type VisiblePerson = {
-  id: number;
-  name: string;
-  headline: string;
-  location: City;
-  workHistory: WorkRow[];
-  pastSearches: PastSearchEntry[];
-};
-
-// A hidden fact a note will carry. Seats are numbered from 1 in the person's hidden seats.
-export type NoteFact =
-  | { kind: "seat"; seat: number }
-  | { kind: "relocation" }
-  | { kind: "availability" }
-  | { kind: "pay" }
-  | { kind: "next seat" }
-  | { kind: "company"; companyId: number; attribute: "stage" | "ownership" | "revenue" }
-  | { kind: "candidacy"; searchId: number };
-
-// The plan for one note: when a recruiter wrote it, whether it is a note or a call summary, which
-// recruiter (an index into RECRUITERS) and which hidden facts it carries. No text is written here.
-export type PlannedNote = { seq: number; writtenOn: string; kind: "note" | "call"; recruiter: number; facts: NoteFact[] };
+// A planted person is drawn like anyone else, again and again, until one fits the plant; after
+// this many tries the person stays as they naturally were.
+const PLANT_ATTEMPTS = 2000;
 
 // Which brief a planted person was built for, and the one condition a near-miss was built to
 // fail (null for a planted match). Kept for measuring the firm, never written to the database.
-export type Plant = { personId: number; briefId: string; broken: string | null };
+export type Plant = { personId: number; briefId: string; broken: NearMissCondition | null };
 
 export type Firm = {
   seed: number;
@@ -324,12 +372,20 @@ type Context = {
   companyById: Map<number, CompanyFacts>;
   searches: SearchFacts[];
   searchById: Map<number, SearchFacts>;
-  placements: Map<number, number>;
+  // Each placed person's past search and the career fixed when it was drawn.
+  placements: Map<number, { searchId: number; career: Career }>;
+  // For each past search, how many people its slate holds at each stage, and how many it has so far.
+  slates: Map<number, Record<SearchStage, number>>;
+  filled: Map<number, Record<SearchStage, number>>;
+  // How many of the firm's people hold a company's function and level, by year from EARLIEST_SEAT_YEAR.
+  occupied: Map<string, number[]>;
   briefs: Brief[];
+  nearMisses: Map<string, NearMiss[]>;
   pools: Map<string, CompanyFacts[]>;
 };
 
 export function generateFirm({ seed, size, briefs }: { seed: number; size: number; briefs: Brief[] }): Firm {
+  if (size > FULL_SIZE) throw new Error(`The firm holds at most ${FULL_SIZE} people`);
   const companies: CompanyFacts[] = [];
   const founded = new Map<number, number>();
   for (let id = 1; id <= COMPANY_COUNT; id++) {
@@ -351,7 +407,11 @@ export function generateFirm({ seed, size, briefs }: { seed: number; size: numbe
     searches: [],
     searchById: new Map(),
     placements: new Map(),
+    slates: new Map(),
+    filled: new Map(),
+    occupied: new Map(),
     briefs,
+    nearMisses: new Map(briefs.map((brief) => [brief.id, nearMisses(brief.rule)])),
     pools: new Map(),
   };
   for (const brief of briefs) {
@@ -361,28 +421,37 @@ export function generateFirm({ seed, size, briefs }: { seed: number; size: numbe
   }
   generateSearches(context);
 
+  const careers: Career[] = [];
   const people: PersonFacts[] = [];
   const plants: Plant[] = [];
-  for (let id = 1; id <= size; id++) {
-    const { person, plant } = generatePerson(context, id);
+  for (let id = 1; id <= FULL_SIZE; id++) {
+    const { career, person, plant } = generatePerson(context, id);
+    if (!context.placements.has(id)) occupy(context, career);
+    careers.push(career);
     people.push(person);
     if (plant) plants.push(plant);
   }
+  fillSlates(context, people, careers, new Map(plants.map((plant) => [plant.personId, plant])));
+  for (const person of people) person.candidacies.sort((a, b) => a.searchId - b.searchId);
 
-  const names = companyNames(seed);
-  const visibleCompanies = companies.map((company, index) => visibleCompany(seed, company, names[index] ?? ""));
-  const companyById = new Map(visibleCompanies.map((company) => [company.id, company]));
-  const searchById = new Map(context.searches.map((search) => [search.id, search]));
-  const visiblePeople = people.map((person) => visiblePerson(seed, person, companyById, searchById));
-  const notePlans = people.map((person, i) => planNotes(seed, person, visiblePeople[i], companies, visibleCompanies, searchById));
+  const kept = people.slice(0, size);
+  const names = companyNames(seed, COMPANY_COUNT);
+  const visibleCompanies = companies.map((company, i) => {
+    const name = names[i];
+    if (name === undefined) throw new Error(`Company ${company.id} has no name`);
+    return visibleCompany(seed, company, name);
+  });
+  const visibleById = new Map(visibleCompanies.map((company) => [company.id, company]));
+  const visiblePeople = kept.map((person) => visiblePerson(seed, person, visibleById, context.searchById));
+  const notePlans = kept.map((person, i) => planNotes(seed, person, visiblePeople[i], companies, visibleCompanies, context.searchById));
   return {
     seed,
     companies,
     searches: context.searches,
-    people,
+    people: kept,
     notePlans,
     visible: { companies: visibleCompanies, people: visiblePeople },
-    plants,
+    plants: plants.filter((plant) => plant.personId <= size),
   };
 }
 
@@ -401,21 +470,23 @@ function generateCompany(seed: number, id: number): { company: CompanyFacts; fou
   const headcount = randomFor(seed, "company", id, "headcount").weighted(zip(HEADCOUNT_BANDS, HEADCOUNT_WEIGHTS[revenue]));
   const hub = INDUSTRY_HUBS[industry];
   const hq = randomFor(seed, "company", id, "hq").weighted(
-    CITIES.map((city): [City, number] => [city, CITY_WEIGHTS[city] * (city === hub ? 3 : 1)]),
+    CITIES.map((city): [City, number] => [city, CITY_WEIGHTS[city] * (city === hub ? HUB_WEIGHT : 1)]),
   );
   const [from, to] = FOUNDED[kind];
   const foundedYear = randomFor(seed, "company", id, "founded").int(young ? Math.max(from, YOUNG_FOUNDED_FROM) : from, Math.max(to, YOUNG_FOUNDED_FROM));
   return { company: { id, industry, stage, ownership, revenue, headcount, hq }, foundedYear };
 }
 
-// Each past search is the search that filled one real seat: its placed person is drawn from the
-// full firm's ids, and the search is that person's seat, so a placement always agrees with the
-// person's seats. Directors are rarely placed through a search.
+// Each past search filled one real seat: its placed person is drawn from the full firm's ids, and
+// the search is one of that person's seats, so a placement always agrees with the person's seats.
+// Directors are rarely placed through a search.
 function generateSearches(context: Context): void {
   const taken = new Set<number>();
   for (let id = 1; id <= SEARCH_COUNT; id++) {
     const random = randomFor(context.seed, "search", id);
-    for (;;) {
+    let search: SearchFacts | undefined;
+    for (let draw = 0; !search; draw++) {
+      if (draw === MAX_PLACEMENT_DRAWS) throw new Error(`Past search ${id} found nobody to place in ${MAX_PLACEMENT_DRAWS} draws`);
       const personId = random.int(1, FULL_SIZE);
       if (taken.has(personId)) continue;
       const career = naturalCareer(context, personId);
@@ -425,47 +496,108 @@ function generateSearches(context: Context): void {
       const level = LEVELS[seat.level];
       if (!random.chance(SEARCH_LEVEL_ACCEPT[level])) continue;
       taken.add(personId);
-      context.placements.set(personId, id);
-      const search = { id, function: career.function, level, companyId: seat.companyId, year: seat.startYear };
-      context.searches.push(search);
-      context.searchById.set(id, search);
-      break;
+      occupy(context, career);
+      context.placements.set(personId, { searchId: id, career });
+      search = { id, function: career.function, level, companyId: seat.companyId, year: seat.startYear };
     }
+    context.searches.push(search);
+    context.searchById.set(id, search);
+
+    const slate = randomFor(context.seed, "search", id, "slate-size");
+    const finalists = slate.weighted(FINALISTS_PER_SEARCH);
+    const shortlisted = finalists + slate.int(...MORE_REACHED.shortlisted);
+    const interviewed = shortlisted + slate.int(...MORE_REACHED.interviewed);
+    const screened = interviewed + slate.int(...MORE_REACHED.screened);
+    const contacted = Math.max(screened + 1, slate.int(...CONTACTED_PER_SEARCH));
+    context.slates.set(id, {
+      placed: 1,
+      finalist: finalists - 1,
+      shortlisted: shortlisted - finalists,
+      interviewed: interviewed - shortlisted,
+      screened: screened - interviewed,
+      contacted: contacted - screened,
+    });
+    context.filled.set(id, { placed: 1, finalist: 0, shortlisted: 0, interviewed: 0, screened: 0, contacted: 0 });
   }
 }
 
-// A person's career before any planting: one function, seats built from today backwards, each
-// one a step up or level with the one before.
-function naturalCareer(context: Context, id: number): Career {
-  const random = randomFor(context.seed, "person", id, "career");
-  const jobFunction = random.weighted(FUNCTION_WEIGHTS);
-  const seatCount = random.weighted(SEAT_COUNT_WEIGHTS);
+// The levels and years of a career, built from today backwards. Going back, each seat was at the
+// same level or one lower, and nobody stays at one level longer than MAX_YEARS_AT_LEVEL.
+function drawSeats(random: Random): DraftSeat[] {
   let level = random.weighted(CURRENT_LEVEL_WEIGHTS);
+  const seatCount = random.weighted(SEAT_COUNT_WEIGHTS);
   let startYear = FIRM_YEAR - random.weighted(CURRENT_TENURE_WEIGHTS);
+  // The last year the person held the level of the seat being added.
+  let levelEnd = FIRM_YEAR;
   const seats: DraftSeat[] = [{ level, companyId: 0, startYear, endYear: null }];
   while (seats.length < seatCount) {
     const endYear = startYear;
     startYear = endYear - random.weighted(PAST_TENURE_WEIGHTS);
     if (startYear < EARLIEST_SEAT_YEAR) break;
-    if (random.chance(STEP_UP_RATE)) level = Math.max(0, level - 1);
+    if (levelEnd - startYear > MAX_YEARS_AT_LEVEL || (level > 0 && random.chance(PROMOTION_RATE))) {
+      if (level === 0) break;
+      level -= 1;
+      levelEnd = endYear;
+    }
     seats.unshift({ level, companyId: 0, startYear, endYear });
   }
+  const first = seats[0];
+  if (seats.length > 1 && first.level === LEVELS.length - 1 && !random.chance(FIRST_SEAT_C_LEVEL_RATE)) first.level -= 1;
+  return seats;
+}
 
-  // Each seat is at a company that existed when it began, so young sectors hold few older seats.
-  // A move mostly stays in the industry of the last seat.
-  seats.forEach((seat, i) => {
-    const previous = seats[i - 1]?.companyId;
-    const previousIndustry = previous === undefined ? undefined : context.companies[previous - 1]?.industry;
-    const sameIndustry = previousIndustry && random.chance(INDUSTRY_STICKINESS) ? context.byIndustry.get(previousIndustry) : undefined;
-    const sticky = sameIndustry && openCount(sameIndustry, seat.startYear) > 1 ? sameIndustry : undefined;
-    const list = sticky ?? context.byFounding;
-    const open = Math.max(2, openCount(list, seat.startYear));
-    let company = list.companies[random.int(0, open - 1)];
-    while (company?.id === previous) company = list.companies[random.int(0, open - 1)];
-    if (!company) throw new Error(`No company for a seat starting in ${seat.startYear}`);
+// A person's career before any planting: one function, and seats at companies with room for them.
+function naturalCareer(context: Context, id: number): Career {
+  const random = randomFor(context.seed, "person", id, "career");
+  const career = { function: random.weighted(FUNCTION_WEIGHTS), seats: drawSeats(random) };
+  if (!assignCompanies(context, career, random, null)) throw new Error(`No company has room for person ${id}'s career`);
+  return career;
+}
+
+// Gives each seat a company that existed when the seat began, has room for it, and differs from
+// the seats either side. A move mostly stays in the industry of the seat before it. With `pinned`,
+// that seat's company comes from its pool first, and the seats before it are filled going back,
+// each mostly in the industry of the seat after it. False if some seat finds no company.
+function assignCompanies(context: Context, career: Career, random: Random, pinned: { index: number; pool: CompanyFacts[] } | null): boolean {
+  const { seats } = career;
+  const indexes = seats.map((_, i) => i);
+  const order = pinned
+    ? [pinned.index, ...indexes.filter((i) => i > pinned.index), ...indexes.filter((i) => i < pinned.index).reverse()]
+    : indexes;
+  for (const i of order) {
+    const seat = seats[i];
+    const neighbours = [seats[i - 1]?.companyId, seats[i + 1]?.companyId].filter((id): id is number => id !== undefined && id !== 0);
+    let company: CompanyFacts | undefined;
+    if (pinned && i === pinned.index) {
+      const fitting = pinned.pool.filter(
+        (candidate) => (context.founded.get(candidate.id) ?? FIRM_YEAR) <= seat.startYear && hasRoom(context, career.function, seat, candidate),
+      );
+      company = fitting.length > 0 ? random.pick(fitting) : undefined;
+    } else {
+      const anchorId = pinned && i < pinned.index ? seats[i + 1]?.companyId : seats[i - 1]?.companyId;
+      const anchor = anchorId === undefined ? undefined : context.companyById.get(anchorId);
+      const sameIndustry = anchor && random.chance(INDUSTRY_STICKINESS) ? context.byIndustry.get(anchor.industry) : undefined;
+      company =
+        (sameIndustry && pickOpen(context, sameIndustry, career.function, seat, neighbours, random)) ??
+        pickOpen(context, context.byFounding, career.function, seat, neighbours, random);
+    }
+    if (!company) return false;
     seat.companyId = company.id;
-  });
-  return { function: jobFunction, seats };
+  }
+  return true;
+}
+
+// A company of the list that existed when the seat began, has room for it and is not one to avoid.
+function pickOpen(context: Context, list: ByFounding, jobFunction: JobFunction, seat: DraftSeat, avoid: number[], random: Random) {
+  const open = openCount(list, seat.startYear);
+  const fits = (company: CompanyFacts) => !avoid.includes(company.id) && hasRoom(context, jobFunction, seat, company);
+  if (open === 0) return undefined;
+  for (let draw = 0; draw < QUICK_COMPANY_DRAWS; draw++) {
+    const company = list.companies[random.int(0, open - 1)];
+    if (fits(company)) return company;
+  }
+  const fitting = list.companies.slice(0, open).filter(fits);
+  return fitting.length > 0 ? random.pick(fitting) : undefined;
 }
 
 // How many companies of the list were founded by the year.
@@ -480,211 +612,240 @@ function openCount(list: ByFounding, year: number): number {
   return low;
 }
 
-function generatePerson(context: Context, id: number): { person: PersonFacts; plant: Plant | null } {
+// A seat holds the years from its start up to, not including, its end: the year of a move belongs
+// to the new seat.
+function heldYears(seat: DraftSeat): number[] {
+  return Array.from({ length: (seat.endYear ?? FIRM_YEAR + 1) - seat.startYear }, (_, i) => seat.startYear + i);
+}
+
+const occupancyKey = (companyId: number, jobFunction: JobFunction, level: number) => `${companyId} ${jobFunction} ${level}`;
+
+function hasRoom(context: Context, jobFunction: JobFunction, seat: DraftSeat, company: CompanyFacts): boolean {
+  const room = SEATS_PER_LEVEL[company.headcount][LEVELS[seat.level]];
+  const held = context.occupied.get(occupancyKey(company.id, jobFunction, seat.level));
+  return heldYears(seat).every((year) => (held?.[year - EARLIEST_SEAT_YEAR] ?? 0) < room);
+}
+
+function occupy(context: Context, career: Career): void {
+  for (const seat of career.seats) {
+    const key = occupancyKey(seat.companyId, career.function, seat.level);
+    const held = context.occupied.get(key) ?? Array<number>(FIRM_YEAR - EARLIEST_SEAT_YEAR + 1).fill(0);
+    for (const year of heldYears(seat)) held[year - EARLIEST_SEAT_YEAR] += 1;
+    context.occupied.set(key, held);
+  }
+}
+
+function generatePerson(context: Context, id: number): { career: Career; person: PersonFacts; plant: Plant | null } {
   const { seed } = context;
-  const natural = naturalCareer(context, id);
-  const placedIn = context.placements.get(id);
-  const unplanted = { person: buildPerson(context, id, natural, placedIn, null), plant: null };
+  const named = (purpose: string) => randomFor(seed, "person", id, purpose);
+  const placement = context.placements.get(id);
+  if (placement) {
+    const person = drawFacts(context, id, placement.career, named);
+    person.candidacies.push({ searchId: placement.searchId, stage: "placed", reason: null });
+    return { career: placement.career, person, plant: null };
+  }
+  const career = naturalCareer(context, id);
+  const unplanted = { career, person: drawFacts(context, id, career, named), plant: null };
 
   // Planting. A placed person is never planted, so their seats keep agreeing with their placement.
   const random = randomFor(seed, "person", id, "plant");
-  if (placedIn !== undefined || context.briefs.length === 0 || !random.chance(PLANT_RATE)) return unplanted;
+  if (context.briefs.length === 0 || !random.chance(PLANT_RATE)) return unplanted;
   const brief = random.pick(context.briefs);
   // A near-miss breaks one condition, chosen evenly among the brief's conditions, then one of that
   // condition's neighbouring values. Being placed cannot be planted: placements come only from
   // past searches.
-  const neighbours = nearMisses(brief.rule).filter((neighbour) => neighbour.condition !== "placed");
+  const neighbours = (context.nearMisses.get(brief.id) ?? []).filter((neighbour) => neighbour.condition !== "placed");
   const conditions = [...new Set(neighbours.map((neighbour) => neighbour.condition))];
   const condition = random.chance(PLANT_MATCH_RATE) ? null : random.pick(conditions);
-  const broken = condition === null ? null : random.pick(neighbours.filter((neighbour) => neighbour.condition === condition));
-  const target = broken ? broken.rule : brief.rule;
-  const planted = plantCareer(context, natural, target, broken ? brief.rule : null, condition, random);
-  if (!planted) return unplanted;
-  const person = buildPerson(context, id, planted.career, placedIn, { target, random, candidacies: planted.candidacies });
-
-  // A plant is kept only if it came out as intended: a match matches, and a near-miss fails the
-  // brief while matching the neighbour, so it fails for exactly the one reason. Otherwise the
-  // person stays as they naturally were.
-  const index = { companies: context.companyById, searches: context.searchById };
-  const intended = broken
-    ? !matchesRule(brief.rule, person, index) && matchesRule(broken.rule, person, index)
-    : matchesRule(brief.rule, person, index);
-  return intended ? { person, plant: { personId: id, briefId: brief.id, broken: condition } } : unplanted;
+  const neighbour = condition === null ? null : random.pick(neighbours.filter((candidate) => candidate.condition === condition));
+  const planted = plantPerson(context, id, career, brief.rule, neighbour, random);
+  return planted ? { ...planted, plant: { personId: id, briefId: brief.id, broken: condition } } : unplanted;
 }
 
-// The person's hidden facts from their career: where they live and would move, their
-// availability, expected pay and the seat they want next, drawn for the career's current seat,
-// then their candidacies. A plant then sets the facts its target rule names.
-function buildPerson(
+// Draws the person again and again, exactly as anyone else is drawn, until they satisfy the
+// target: the brief's rule for a match, or one near-miss neighbour of it. Only the city a
+// relocation plant names is set rather than drawn. The plant is kept only if it came out as
+// intended: a match matches, and a near-miss fails the brief while matching the neighbour, so it
+// fails for exactly the one reason.
+function plantPerson(
   context: Context,
   id: number,
-  career: Career,
-  placedIn: number | undefined,
-  plant: { target: Rule; random: Random; candidacies: Candidacy[] } | null,
-): PersonFacts {
-  const { seed } = context;
-  const seats = career.seats.map((seat) => ({
-    function: career.function,
-    level: LEVELS[seat.level],
-    companyId: seat.companyId,
-    startYear: seat.startYear,
-    endYear: seat.endYear,
-  }));
-  const current = career.seats[career.seats.length - 1];
-  const currentCompany = context.companies[current.companyId - 1];
-
-  let location = randomFor(seed, "person", id, "location").chance(LIVES_AT_HQ_RATE)
-    ? currentCompany.hq
-    : randomFor(seed, "person", id, "remote-city").weighted(CITIES.map((city) => [city, CITY_WEIGHTS[city]]));
-  const relocation = randomFor(seed, "person", id, "relocation");
-  let relocatesTo: City[] = [];
-  if (relocation.chance(RELOCATION_RATE)) {
-    const options = CITIES.filter((city) => city !== location);
-    const first = relocation.pick(options);
-    relocatesTo = relocation.chance(0.3) ? [first, relocation.pick(options.filter((city) => city !== first))] : [first];
-  }
-  // Someone who started their seat in the last year is rarely looking.
-  const tenure = FIRM_YEAR - current.startYear;
-  let availability = randomFor(seed, "person", id, "availability").weighted<Availability>(
-    tenure <= 1
-      ? [
-          ["settled", 70],
-          ["open", 24],
-          ["actively looking", 6],
-        ]
-      : [
-          ["settled", 48],
-          ["open", 37],
-          ["actively looking", 15],
-        ],
-  );
-  let payFromK = randomFor(seed, "person", id, "pay").weighted(zip(PAY_BANDS_K, PAY_WEIGHTS[LEVELS[current.level]]));
-  const step = randomFor(seed, "person", id, "next-seat").weighted(NEXT_STEP_WEIGHTS);
-  let wantsNext = { function: career.function, level: LEVELS[Math.min(LEVELS.length - 1, current.level + step)] };
-
-  if (plant) {
-    const { target, random } = plant;
+  natural: Career,
+  brief: Rule,
+  neighbour: NearMiss | null,
+  random: Random,
+): { career: Career; person: PersonFacts } | null {
+  const target = neighbour?.rule ?? brief;
+  const nearMiss = neighbour && { brief, condition: neighbour.condition };
+  const index = { companies: context.companyById, searches: context.searchById };
+  for (let attempt = 0; attempt < PLANT_ATTEMPTS; attempt++) {
+    const career = target.seat || target.candidacy ? plantedCareer(context, natural, target, nearMiss, random) : natural;
+    if (!career) continue;
+    const candidacies = target.candidacy ? plantedCandidacies(context, career, target.candidacy, nearMiss, random) : [];
+    if (!candidacies) continue;
+    const person = drawFacts(context, id, career, () => random);
+    person.candidacies = candidacies;
     if (target.relocatesTo) {
-      const city = target.relocatesTo;
-      relocatesTo = [city];
-      if (location === city) location = random.pick(CITIES.filter((other) => other !== city));
+      if (person.location === target.relocatesTo) continue;
+      person.relocatesTo = relocationList(random, target.relocatesTo, person.location);
     }
-    if (target.availability) availability = target.availability;
-    if (target.wantsNext) wantsNext = target.wantsNext;
-    if (target.payUnderK !== undefined) {
-      // The highest band under the limit: for a near-miss neighbour, the band just over the brief's.
-      const limit = target.payUnderK;
-      const band = PAY_BANDS_K.filter((edge) => (payBandTopK(edge) ?? Infinity) <= limit).at(-1);
-      if (band === undefined) throw new Error(`No pay band is under ${limit}k`);
-      payFromK = band;
+    const intended = neighbour ? !matchesRule(brief, person, index) && matchesRule(neighbour.rule, person, index) : matchesRule(brief, person, index);
+    if (!intended) continue;
+    for (const candidacy of candidacies) {
+      const filled = context.filled.get(candidacy.searchId);
+      if (!filled) throw new Error(`Unknown past search ${candidacy.searchId}`);
+      filled[candidacy.stage] += 1;
     }
+    return { career, person };
   }
-
-  // Candidacies: every past search the person suits at the time may have approached them.
-  const candidacies: Candidacy[] = [];
-  const approach = randomFor(seed, "person", id, "candidacies");
-  for (const search of context.searches) {
-    if (search.id === placedIn) {
-      candidacies.push({ searchId: search.id, stage: "placed", reason: null });
-      continue;
-    }
-    if (!suits(career, search) || !approach.chance(CANDIDACY_RATE[search.level])) continue;
-    const stage = approach.weighted(STAGE_WEIGHTS);
-    candidacies.push({ searchId: search.id, stage, reason: reasonFor(approach, stage) });
-  }
-  for (const planted of plant?.candidacies ?? []) {
-    const existing = candidacies.findIndex((candidacy) => candidacy.searchId === planted.searchId);
-    if (existing >= 0) candidacies[existing] = planted;
-    else candidacies.push(planted);
-  }
-  candidacies.sort((a, b) => a.searchId - b.searchId);
-
-  return { id, seats, location, relocatesTo, availability, payFromK, wantsNext, candidacies };
+  return null;
 }
 
-type PlantedCareer = { career: Career; candidacies: Candidacy[] };
-
-// Rebuilds a natural career so it satisfies `target`, a brief's rule or one of its near-miss
-// neighbours. For a near-miss, `original` is the brief's rule: the seat chosen for a broken time
-// condition must then fail the original one. Returns null when this career cannot carry the plant.
-function plantCareer(
+// A career drawn like anyone's in the target's function, kept only if one of its seats can be the
+// seat the target asks for. A near-miss in the wrong years takes a seat outside the brief's window.
+function plantedCareer(
   context: Context,
   natural: Career,
   target: Rule,
-  original: Rule | null,
-  broken: string | null,
+  nearMiss: { brief: Rule; condition: NearMissCondition } | null,
   random: Random,
-): PlantedCareer | null {
-  const career: Career = { function: natural.function, seats: natural.seats.map((seat) => ({ ...seat })) };
-  const { seat, candidacy } = target;
-  if (seat) {
-    if (seat.function) career.function = seat.function;
-    const avoid = broken === "years" || broken === "current" ? original?.seat?.when : undefined;
-    const options = career.seats.flatMap((held, i) => (seatInWhen(seat.when, held) && !(avoid && seatInWhen(avoid, held)) ? [i] : []));
-    if (options.length === 0) return null;
-    const pinned = random.pick(options);
-    if (seat.levels) pinLevel(career, pinned, LEVELS.indexOf(random.pick(seat.levels)), random);
-    if (seat.company) {
-      const held = career.seats[pinned];
-      const neighbours = [career.seats[pinned - 1]?.companyId, career.seats[pinned + 1]?.companyId];
-      const pool = companyPool(context, seat.company).filter(
-        (company) => (context.founded.get(company.id) ?? FIRM_YEAR) <= held.startYear && !neighbours.includes(company.id),
-      );
-      if (pool.length === 0) return null;
-      held.companyId = random.pick(pool).id;
-    }
-  }
-
-  const candidacies: Candidacy[] = [];
-  if (candidacy) {
-    if (candidacy.search.function) career.function = candidacy.search.function;
-    // Without a seat condition the person's levels may move to suit the search, as a planted seat's
-    // would; with one, only searches the planted career already suits are used.
-    const adjustable = !seat;
-    const options = context.searches.filter(
-      (search) =>
-        (candidacy.search.function === undefined || search.function === candidacy.search.function) &&
-        (candidacy.search.level === undefined || search.level === candidacy.search.level) &&
-        (adjustable ? search.function === career.function && seatIndexAt(career, search.year) >= 0 : suits(career, search)),
-    );
-    const chosen: SearchFacts[] = [];
-    for (let n = candidacy.searches ?? 1; n > 0; n--) {
-      const remaining = options.filter((search) => !chosen.includes(search));
-      if (remaining.length === 0) return null;
-      chosen.push(random.pick(remaining));
-    }
-    for (const search of chosen) {
-      const i = seatIndexAt(career, search.year);
-      const level = LEVELS.indexOf(search.level);
-      const held = career.seats[i];
-      if (held.level > level) pinLevel(career, i, level, random);
-      else if (held.level < level - 2) pinLevel(career, i, level - 2, random);
-    }
-    if (!chosen.every((search) => suits(career, search))) return null;
-    for (const search of chosen) {
-      const stage: SearchStage =
-        broken === "stage reached"
-          ? candidacy.reached
-          : random.weighted(STAGE_WEIGHTS.filter(([stage]) => SEARCH_STAGES.indexOf(stage) >= SEARCH_STAGES.indexOf(candidacy.reached)));
-      candidacies.push({ searchId: search.id, stage, reason: candidacy.reason ?? reasonFor(random, stage) });
-    }
-  }
-  return { career, candidacies };
+): Career | null {
+  const career: Career = {
+    function: target.seat?.function ?? target.candidacy?.search.function ?? natural.function,
+    seats: drawSeats(random),
+  };
+  const { seat } = target;
+  if (!seat) return assignCompanies(context, career, random, null) ? career : null;
+  const avoid = nearMiss?.condition === "years" || nearMiss?.condition === "current" ? nearMiss.brief.seat?.when : undefined;
+  const options = career.seats.flatMap((held, i) =>
+    seatInWhen(seat.when, held) && (!seat.levels || seat.levels.includes(LEVELS[held.level])) && !(avoid && seatInWhen(avoid, held)) ? [i] : [],
+  );
+  if (options.length === 0) return null;
+  const index = random.pick(options);
+  const pinned = seat.company ? { index, pool: companyPool(context, seat.company) } : null;
+  return assignCompanies(context, career, random, pinned) ? career : null;
 }
 
-// Sets one seat's level and redraws the levels around it with the same steps natural careers take
-// (level or one up per move), so a planted career has the same shape as anyone else's.
-function pinLevel(career: Career, pinned: number, level: number, random: Random): void {
-  const { seats } = career;
-  if (seats[pinned]?.level === level) return;
-  seats.forEach((seat, i) => {
-    if (i === pinned) seat.level = level;
-  });
-  for (let i = pinned - 1; i >= 0; i--) {
-    seats[i].level = Math.max(0, seats[i + 1].level - (random.chance(STEP_UP_RATE) ? 1 : 0));
+// Candidacies in past searches the target asks for, each at a stage the career fits and the
+// search's slate still has room for. A near-miss one stage short stops exactly at that stage.
+function plantedCandidacies(
+  context: Context,
+  career: Career,
+  condition: CandidacyCondition,
+  nearMiss: { condition: NearMissCondition } | null,
+  random: Random,
+): Candidacy[] | null {
+  const reached = SEARCH_STAGES.indexOf(condition.reached);
+  const stagesFor = (search: SearchFacts) =>
+    STAGE_WEIGHTS.filter(([stage]) => {
+      const i = SEARCH_STAGES.indexOf(stage);
+      return (nearMiss?.condition === "stage reached" ? i === reached : i >= reached) && fits(career, search, stage) && hasSlot(context, search.id, stage);
+    });
+  const options = context.searches.filter(
+    (search) =>
+      (condition.search.function === undefined || search.function === condition.search.function) &&
+      (condition.search.level === undefined || search.level === condition.search.level) &&
+      stagesFor(search).length > 0,
+  );
+  const chosen: SearchFacts[] = [];
+  while (chosen.length < (condition.searches ?? 1)) {
+    const remaining = options.filter((search) => !chosen.includes(search));
+    if (remaining.length === 0) return null;
+    chosen.push(random.pick(remaining));
   }
-  for (let i = pinned + 1; i < seats.length; i++) {
-    seats[i].level = Math.min(LEVELS.length - 1, seats[i - 1].level + (random.chance(STEP_UP_RATE) ? 1 : 0));
+  return chosen.map((search) => {
+    const stage = random.weighted(stagesFor(search));
+    return { searchId: search.id, stage, reason: condition.reason ?? reasonFor(random, stage) };
+  });
+}
+
+function hasSlot(context: Context, searchId: number, stage: SearchStage): boolean {
+  return (context.filled.get(searchId)?.[stage] ?? Infinity) < (context.slates.get(searchId)?.[stage] ?? 0);
+}
+
+// Where the person lives and would move, how open they are to a move, the pay they expect and the
+// seat they want next, each drawn from the stream `random` gives for its purpose.
+function drawFacts(context: Context, id: number, career: Career, random: (purpose: string) => Random): PersonFacts {
+  const current = career.seats.at(-1);
+  if (!current) throw new Error(`Person ${id} has no seats`);
+  const company = context.companyById.get(current.companyId);
+  if (!company) throw new Error(`Person ${id} works at unknown company ${current.companyId}`);
+  const level = LEVELS[current.level];
+  const location = random("location").chance(LIVES_AT_HQ_RATE)
+    ? company.hq
+    : random("remote-city").weighted(CITIES.map((city) => [city, CITY_WEIGHTS[city]]));
+  const relocation = random("relocation");
+  const relocatesTo = relocation.chance(RELOCATION_RATE)
+    ? relocationList(relocation, relocation.pick(CITIES.filter((city) => city !== location)), location)
+    : [];
+  const availability = random("availability").weighted(FIRM_YEAR - current.startYear <= 1 ? NEW_SEAT_AVAILABILITY : AVAILABILITY_WEIGHTS);
+  const pay = SAN_FRANCISCO_PAY_K[level] * CITY_PAY[location] * HEADCOUNT_PAY[company.headcount] * (1 + PAY_SPREAD * (2 * random("pay").next() - 1));
+  const payFromK: PayBandK = PAY_BANDS_K.findLast((edge) => edge <= pay) ?? PAY_BANDS_K[0];
+  const step = random("next-seat").weighted(NEXT_STEP_WEIGHTS);
+  return {
+    id,
+    seats: career.seats.map((seat) => ({
+      function: career.function,
+      level: LEVELS[seat.level],
+      companyId: seat.companyId,
+      startYear: seat.startYear,
+      endYear: seat.endYear,
+    })),
+    location,
+    relocatesTo,
+    availability,
+    payFromK,
+    wantsNext: { function: career.function, level: LEVELS[Math.min(LEVELS.length - 1, current.level + step)] },
+    candidacies: [],
+  };
+}
+
+function relocationList(random: Random, first: City, location: City): City[] {
+  return random.chance(SECOND_CITY_RATE) ? [first, random.pick(CITIES.filter((city) => city !== first && city !== location))] : [first];
+}
+
+// Fills each past search's slate, oldest search first and from the finalists down, with people who
+// fit the search at that stage, preferring people the firm already knows from another search. A
+// planted person joins a slate only if they still fail or match their brief as planted.
+function fillSlates(context: Context, people: PersonFacts[], careers: Career[], plants: Map<number, Plant>): void {
+  const index = { companies: context.companyById, searches: context.searchById };
+  const briefs = new Map(context.briefs.map((brief) => [brief.id, brief]));
+  const plantHolds = (plant: Plant, person: PersonFacts) => {
+    const brief = briefs.get(plant.briefId);
+    if (!brief) throw new Error(`Unknown brief ${plant.briefId}`);
+    if (plant.broken === null) return matchesRule(brief.rule, person, index);
+    const neighbours = (context.nearMisses.get(brief.id) ?? []).filter((neighbour) => neighbour.condition === plant.broken);
+    return !matchesRule(brief.rule, person, index) && neighbours.some((neighbour) => matchesRule(neighbour.rule, person, index));
+  };
+  const careerOf = (person: PersonFacts) => {
+    const career = careers[person.id - 1];
+    if (!career) throw new Error(`Person ${person.id} has no career`);
+    return career;
+  };
+
+  for (const search of context.searches.toSorted((a, b) => a.year - b.year || a.id - b.id)) {
+    const random = randomFor(context.seed, "search", search.id, "slate");
+    const slate = context.slates.get(search.id);
+    const filled = context.filled.get(search.id);
+    if (!slate || !filled) throw new Error(`Past search ${search.id} has no slate`);
+    const candidates = people
+      .filter((person) => !person.candidacies.some((candidacy) => candidacy.searchId === search.id) && fits(careerOf(person), search, "contacted"))
+      .map((person) => ({ person, order: random.next() ** (1 / (person.candidacies.length > 0 ? KNOWN_CANDIDATE_WEIGHT : 1)) }))
+      .sort((a, b) => b.order - a.order)
+      .map(({ person }) => person);
+    for (const stage of SEARCH_STAGES.filter((stage) => stage !== "placed").toReversed()) {
+      for (let i = 0; i < candidates.length && filled[stage] < slate[stage]; i++) {
+        const person = candidates[i];
+        if (!fits(careerOf(person), search, stage)) continue;
+        const candidacy = { searchId: search.id, stage, reason: reasonFor(random, stage) };
+        const plant = plants.get(person.id);
+        if (plant && !plantHolds(plant, { ...person, candidacies: [...person.candidacies, candidacy] })) continue;
+        person.candidacies.push(candidacy);
+        filled[stage] += 1;
+        candidates.splice(i, 1);
+        i -= 1;
+      }
+    }
   }
 }
 
@@ -694,16 +855,17 @@ function seatIndexAt(career: Career, year: number): number {
   return career.seats.findLastIndex((seat) => seat.startYear <= year);
 }
 
-// Whether a past search could have approached this person: same function, at the search's level
-// or up to two below at the time, not working at the client (a client's staff are off limits),
-// and not someone who joined the client that year, which would read as a placement.
-function suits(career: Career, search: SearchFacts): boolean {
+// Whether a past search could have taken this person to the stage: same function, at the search's
+// level or up to two below at the time to be contacted or screened, and at most one below to go
+// further; not working at the client (a client's staff are off limits), and not someone who joined
+// the client that year, which would read as a placement.
+function fits(career: Career, search: SearchFacts, stage: SearchStage): boolean {
   if (career.function !== search.function) return false;
-  const i = seatIndexAt(career, search.year);
-  const held = career.seats[i];
+  const held = career.seats[seatIndexAt(career, search.year)];
   if (!held) return false;
   const level = LEVELS.indexOf(search.level);
-  if (held.level > level || held.level < level - 2) return false;
+  const lowest = SEARCH_STAGES.indexOf(stage) >= SEARCH_STAGES.indexOf("interviewed") ? level - 1 : level - 2;
+  if (held.level > level || held.level < lowest) return false;
   if (held.companyId === search.companyId) return false;
   return !career.seats.some((seat) => seat.companyId === search.companyId && seat.startYear === search.year);
 }
@@ -721,188 +883,6 @@ function companyPool(context: Context, condition: CompanyCondition): CompanyFact
     context.pools.set(key, pool);
   }
   return pool;
-}
-
-function visibleCompany(seed: number, company: CompanyFacts, name: string): VisibleCompany {
-  const missing = (attribute: string, rate: number) => randomFor(seed, "company", company.id, "visible", attribute).chance(rate);
-  return {
-    id: company.id,
-    name,
-    industry: company.industry,
-    stage: company.stage === null || missing("stage", MISSING_STAGE_RATE) ? null : company.stage,
-    ownership: missing("ownership", MISSING_OWNERSHIP_RATE) ? null : company.ownership,
-    revenue: missing("revenue", MISSING_REVENUE_RATE) ? null : company.revenue,
-    headcount: company.headcount,
-    hq: company.hq,
-  };
-}
-
-// Whether the person's profile is stale: their newest seat is missing from it, so their old seat
-// still reads as current. The newest seat is then carried by a note.
-export function isStale(seed: number, person: PersonFacts): boolean {
-  const current = person.seats.at(-1);
-  if (!current || person.seats.length < 2) return false;
-  const rate = current.startYear >= STALE_RECENT_FROM ? STALE_RECENT_RATE : STALE_OLDER_RATE;
-  return randomFor(seed, "person", person.id, "stale").chance(rate);
-}
-
-function visiblePerson(
-  seed: number,
-  person: PersonFacts,
-  companies: Map<number, VisibleCompany>,
-  searches: Map<number, SearchFacts>,
-): VisiblePerson {
-  const firstName = randomFor(seed, "person", person.id, "first-name").pick(FIRST_NAMES);
-  const lastName = randomFor(seed, "person", person.id, "last-name").pick(LAST_NAMES);
-  const shown = isStale(seed, person) ? person.seats.slice(0, -1) : person.seats;
-  const workHistory = shown.map((seat, i): WorkRow => {
-    const variants = titleVariants(seat.function, seat.level);
-    const titles = randomFor(seed, "person", person.id, "title", i);
-    const title = titles.chance(TITLE_VARIANT_RATE) ? titles.pick(variants.slice(1)) : variants[0];
-    return { companyId: seat.companyId, title, startYear: seat.startYear, endYear: i === shown.length - 1 ? null : seat.endYear };
-  });
-  const current = workHistory.at(-1);
-  if (!current) throw new Error(`Person ${person.id} has no seats`);
-  const headline = `${current.title} at ${companies.get(current.companyId)?.name}`;
-  const pastSearches = person.candidacies.map((candidacy): PastSearchEntry => {
-    const search = searches.get(candidacy.searchId);
-    if (!search) throw new Error(`Person ${person.id} has a candidacy in unknown search ${candidacy.searchId}`);
-    const client = companies.get(search.companyId)?.name ?? "";
-    return { searchId: search.id, year: search.year, text: pastSearchLine(seed, person.id, search, client, candidacy) };
-  });
-  return { id: person.id, name: `${firstName} ${lastName}`, headline, location: person.location, workHistory, pastSearches };
-}
-
-// The words a recruiter uses in a past-search entry. Every phrase names exactly one stage or one
-// reason, so the line always holds the stage reached, the outcome and the reason.
-export const STAGE_PHRASES: Record<SearchStage, string[]> = {
-  contacted: ["contacted", "reached out", "initial outreach"],
-  screened: ["screened", "phone screen done", "screening call"],
-  interviewed: ["interviewed", "interviewed with client", "client interviews"],
-  shortlisted: ["shortlisted", "made the shortlist", "on client shortlist"],
-  finalist: ["finalist", "final round", "final two"],
-  placed: ["placed", "PLACED", "placed, accepted offer"],
-};
-export const REASON_PHRASES: Record<Reason, string[]> = {
-  compensation: ["comp", "compensation gap", "salary expectations too high"],
-  location: ["location", "wouldn't relocate", "location didn't work"],
-  timing: ["timing", "bad timing", "timing wasn't right"],
-  "client chose someone else": ["client chose another candidate", "client went with someone else", "client picked another candidate"],
-  "candidate withdrew": ["withdrew", "candidate pulled out", "candidate withdrew"],
-};
-
-function pastSearchLine(seed: number, personId: number, search: SearchFacts, client: string, candidacy: Candidacy): string {
-  const random = randomFor(seed, "person", personId, "past-search", search.id);
-  const role = random.pick(titleVariants(search.function, search.level));
-  const stage = random.pick(STAGE_PHRASES[candidacy.stage]);
-  const outcome = candidacy.reason
-    ? random.pick([
-        (reason: string) => `, not placed: ${reason}`,
-        (reason: string) => ` (not placed, ${reason})`,
-        (reason: string) => ` / ${reason}, not placed`,
-      ])(random.pick(REASON_PHRASES[candidacy.reason]))
-    : "";
-  return random.pick([
-    () => `${search.year} · ${role} search for ${client} · ${stage}${outcome}`,
-    () => `${client} – ${role} (${search.year}): ${stage}${outcome}`,
-    () => `${role}, ${client}, ${search.year}. ${stage}${outcome}`,
-  ])();
-}
-
-// Notes are dated up to the end of November in the firm's year.
-const LAST_NOTE_MONTH = 11;
-
-// Decides, for each of a person's 2 to 4 notes, its date and the hidden facts it carries:
-// - Facts about now go in recent notes, dated in the last two years and not before the current
-//   seat began: availability, expected pay, the seat wanted next, relocation if any, the newest
-//   seat when the profile is stale, and any company attribute the CRM is missing for a company the
-//   person worked at.
-// - Any remaining notes are older ones, each carrying one fact from its own year: a past search
-//   the person was part of, or a seat they held then.
-function planNotes(
-  seed: number,
-  person: PersonFacts,
-  visible: VisiblePerson | undefined,
-  companies: CompanyFacts[],
-  visibleCompanies: VisibleCompany[],
-  searches: Map<number, SearchFacts>,
-): PlannedNote[] {
-  if (!visible) throw new Error(`Person ${person.id} has no visible record`);
-  const random = randomFor(seed, "person", person.id, "notes");
-  const current = person.seats.at(-1);
-  if (!current) throw new Error(`Person ${person.id} has no seats`);
-
-  const recent: NoteFact[] = [{ kind: "availability" }, { kind: "pay" }, { kind: "next seat" }];
-  if (person.relocatesTo.length > 0) recent.push({ kind: "relocation" });
-  if (visible.workHistory.length < person.seats.length) recent.push({ kind: "seat", seat: person.seats.length });
-  for (const companyId of new Set(person.seats.map((seat) => seat.companyId))) {
-    const truth = companies[companyId - 1];
-    const shown = visibleCompanies[companyId - 1];
-    if (truth.stage !== null && shown.stage === null) recent.push({ kind: "company", companyId, attribute: "stage" });
-    if (shown.ownership === null) recent.push({ kind: "company", companyId, attribute: "ownership" });
-    if (shown.revenue === null) recent.push({ kind: "company", companyId, attribute: "revenue" });
-  }
-  shuffle(random, recent);
-
-  const older: { fact: NoteFact; year: number }[] = [
-    ...person.candidacies.map((candidacy) => ({
-      fact: { kind: "candidacy", searchId: candidacy.searchId } as const,
-      year: searches.get(candidacy.searchId)?.year ?? FIRM_YEAR,
-    })),
-    ...person.seats.slice(0, -1).map((seat, i) => ({
-      fact: { kind: "seat", seat: i + 1 } as const,
-      year: random.int(seat.startYear, (seat.endYear ?? FIRM_YEAR) - 1),
-    })),
-  ];
-  shuffle(random, older);
-
-  const recentCount = Math.min(4, Math.ceil(recent.length / 3));
-  const noteCount = Math.max(recentCount, random.int(2, 4));
-  const olderCount = Math.min(noteCount - recentCount, older.length);
-  const recentNotes = Math.max(recentCount, noteCount - olderCount);
-  const firstRecentYear = Math.max(FIRM_YEAR - 1, current.startYear);
-
-  const notes: Omit<PlannedNote, "seq">[] = [];
-  for (let i = 0; i < recentNotes; i++) {
-    notes.push({
-      writtenOn: noteDate(random, random.int(firstRecentYear, FIRM_YEAR)),
-      kind: random.pick(["note", "call"] as const),
-      recruiter: random.int(0, RECRUITERS.length - 1),
-      facts: recent.filter((_, j) => j % recentNotes === i),
-    });
-  }
-  for (const { fact, year } of older.slice(0, olderCount)) {
-    notes.push({
-      writtenOn: noteDate(random, year),
-      kind: random.pick(["note", "call"] as const),
-      recruiter: random.int(0, RECRUITERS.length - 1),
-      facts: [fact],
-    });
-  }
-  return notes.sort((a, b) => a.writtenOn.localeCompare(b.writtenOn)).map((note, i) => ({ seq: i + 1, ...note }));
-}
-
-function noteDate(random: Random, year: number): string {
-  const month = random.int(1, year === FIRM_YEAR ? LAST_NOTE_MONTH : 12);
-  const day = random.int(1, 28);
-  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-}
-
-// How a note fact is stored: "availability", "pay", "next_seat", "relocation", "seat:<n>",
-// "company:<company id>:<stage|ownership|revenue>" or "candidacy:<search id>".
-export function factCode(fact: NoteFact): string {
-  switch (fact.kind) {
-    case "seat":
-      return `seat:${fact.seat}`;
-    case "company":
-      return `company:${fact.companyId}:${fact.attribute}`;
-    case "candidacy":
-      return `candidacy:${fact.searchId}`;
-    case "next seat":
-      return "next_seat";
-    default:
-      return fact.kind;
-  }
 }
 
 // Replaces the firm in the database: hidden facts, note plan, visible record and answer keys
@@ -1029,120 +1009,4 @@ function profileChunk(person: VisiblePerson, companies: Map<number, VisibleCompa
 
 function* batches<T>(rows: T[], size = 1000): Generator<T[]> {
   for (let i = 0; i < rows.length; i += size) yield rows.slice(i, i + size);
-}
-
-const SHORT_FUNCTION: Record<JobFunction, string> = {
-  Engineering: "Eng",
-  Product: "Product",
-  Sales: "Sales",
-  Marketing: "Mktg",
-  Finance: "Finance",
-  "Customer Success": "CS",
-};
-
-const CHIEF_TITLES: Record<JobFunction, string[]> = {
-  Engineering: ["CTO", "Chief Technology Officer"],
-  Product: ["CPO", "Chief Product Officer"],
-  Sales: ["CRO", "Chief Revenue Officer", "Chief Sales Officer"],
-  Marketing: ["CMO", "Chief Marketing Officer"],
-  Finance: ["CFO", "Chief Financial Officer"],
-  "Customer Success": ["CCO", "Chief Customer Officer"],
-};
-
-// The plain form comes first; the rest are the variants a real CRM collects for the same seat.
-// Every title names exactly one function and level: "Head of" is written only for VPs.
-export function titleVariants(jobFunction: JobFunction, level: Level): string[] {
-  const f = jobFunction;
-  switch (level) {
-    case "Director":
-      return [`Director of ${f}`, `${f} Director`, `Director, ${f}`];
-    case "Senior Director":
-      return [`Senior Director of ${f}`, `Sr. Director, ${f}`, `Senior ${f} Director`];
-    case "VP":
-      return [`VP ${f}`, `VP of ${f}`, `Vice President, ${f}`, `Head of ${f}`, `VP, ${SHORT_FUNCTION[f]}`];
-    case "SVP":
-      return [`SVP ${f}`, `SVP of ${f}`, `Senior Vice President, ${f}`];
-    case "C-level":
-      return CHIEF_TITLES[f];
-  }
-}
-
-const normalise = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
-const BLOCKED = new Set(REAL_COMPANY_BLOCKLIST.map(normalise));
-
-export function isBlockedCompanyName(name: string): boolean {
-  return BLOCKED.has(normalise(name)) || name.split(/\s+/).some((word) => BLOCKED.has(normalise(word)));
-}
-
-function companyNames(seed: number): string[] {
-  const names = COMPANY_WORDS.flatMap((word) => COMPANY_SUFFIXES.map((suffix) => `${word} ${suffix}`)).filter(
-    (name) => !isBlockedCompanyName(name),
-  );
-  if (names.length < COMPANY_COUNT) throw new Error(`Only ${names.length} company names for ${COMPANY_COUNT} companies`);
-  const random = randomFor(seed, "company-names");
-  return names
-    .map((name) => ({ name, order: random.next() }))
-    .sort((x, y) => x.order - y.order)
-    .slice(0, COMPANY_COUNT)
-    .map(({ name }) => name);
-}
-
-const zip = <T>(values: readonly T[], weights: number[]): [T, number][] => values.map((value, i) => [value, weights[i] ?? 0]);
-
-function shuffle<T>(random: Random, items: T[]): void {
-  for (let i = items.length - 1; i > 0; i--) {
-    const j = random.int(0, i);
-    [items[i], items[j]] = [items[j], items[i]];
-  }
-}
-
-type Random = {
-  next: () => number;
-  int: (min: number, max: number) => number;
-  chance: (probability: number) => boolean;
-  pick: <T>(items: readonly T[]) => T;
-  weighted: <T>(entries: readonly (readonly [T, number])[]) => T;
-};
-
-// Every random choice draws from its own stream, keyed by the seed, the person, company or search,
-// and the purpose. Adding people, companies or new kinds of facts therefore never shifts the
-// choices already made for anything else.
-function randomFor(seed: number, ...key: (string | number)[]): Random {
-  const hash = createHash("sha256").update(JSON.stringify([seed, ...key])).digest();
-  let a = hash.readUInt32LE(0);
-  let b = hash.readUInt32LE(4);
-  let c = hash.readUInt32LE(8);
-  let d = hash.readUInt32LE(12);
-  // sfc32, the small fast generator from the PractRand test suite.
-  const next = () => {
-    a |= 0;
-    b |= 0;
-    c |= 0;
-    d |= 0;
-    const t = (((a + b) | 0) + d) | 0;
-    d = (d + 1) | 0;
-    a = b ^ (b >>> 9);
-    b = (c + (c << 3)) | 0;
-    c = (c << 21) | (c >>> 11);
-    c = (c + t) | 0;
-    return (t >>> 0) / 4294967296;
-  };
-  const int = (min: number, max: number) => min + Math.floor(next() * (max - min + 1));
-  const pick = <T>(items: readonly T[]): T => {
-    const item = items[int(0, items.length - 1)];
-    if (item === undefined) throw new Error("Cannot pick from an empty list");
-    return item;
-  };
-  const weighted = <T>(entries: readonly (readonly [T, number])[]): T => {
-    let roll = next() * entries.reduce((sum, [, weight]) => sum + weight, 0);
-    for (const [value, weight] of entries) {
-      if (weight <= 0) continue;
-      roll -= weight;
-      if (roll < 0) return value;
-    }
-    const last = entries.findLast(([, weight]) => weight > 0);
-    if (!last) throw new Error("Cannot pick from an empty list");
-    return last[0];
-  };
-  return { next, int, chance: (probability) => next() < probability, pick, weighted };
 }

@@ -334,9 +334,33 @@ function lookup<T>(map: Map<number, T>, id: number, what: string): T {
 // condition, one notch away. Someone outside the answer key who matches a neighbour fails the brief
 // for exactly that one reason: the right seat in the wrong years, the right company type in another
 // function, a relocation to a different city, one stage short in a past search, and so on.
-export function nearMisses(rule: Rule): { condition: string; rule: Rule }[] {
-  const found: { condition: string; rule: Rule }[] = [];
-  const add = (condition: string, changed: Rule) => found.push({ condition, rule: changed });
+export type NearMissCondition =
+  | "years"
+  | "current"
+  | "function"
+  | "level"
+  | "industry"
+  | "stage"
+  | "ownership"
+  | "revenue"
+  | "headcount"
+  | "headquarters"
+  | "relocation"
+  | "availability"
+  | "pay"
+  | "next seat"
+  | "search function"
+  | "search level"
+  | "stage reached"
+  | "placed"
+  | "reason"
+  | "number of searches";
+
+export type NearMiss = { condition: NearMissCondition; rule: Rule };
+
+export function nearMisses(rule: Rule): NearMiss[] {
+  const found: NearMiss[] = [];
+  const add = (condition: NearMissCondition, changed: Rule) => found.push({ condition, rule: changed });
   const { seat, candidacy } = rule;
   if (seat) {
     const withSeat = (changes: Partial<SeatCondition>) => ({ ...rule, seat: { ...seat, ...changes } });
