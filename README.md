@@ -38,8 +38,8 @@ copy the Secret Key. Hive has no free endpoint for checking a key, so `pnpm chec
 | `pnpm db:migrate` | Brings the database schema up to date |
 | `pnpm db:logins` | Gives the `bench_pipeline` and `bench_site` roles a login with a random password and writes `PIPELINE_DATABASE_URL` and `SITE_DATABASE_URL` to `.env.local`, without printing them. A login whose variable is already set is only checked |
 | `pnpm generate --size N [--seed S]` | Replaces the fictional firm in the database with N people from seed S (default 1), and stores each brief's answer key |
-| `pnpm notes (--sample \| --all \| --people 3,5,8) --budget D [--rewrite]` | Writes the planned recruiter notes with DeepSeek V4.1 Flash on Hive, one call per person, and stores them as chunks. `D` is the most the notes job may spend in total. Safe to stop and run again (see below) |
-| `pnpm notes:check (--sample \| --people 3,5,8) --budget D --out page.html [--picks picks.json]` | Checks stored notes with the rule-based scan and the Haiku spot check, measures their tokens and cost, and writes a page for reading them |
+| `pnpm notes (--sample \| --all \| --people 3,5,8) --budget D [--rewrite]` | Writes the planned recruiter notes with DeepSeek V4.1 Flash on Hive, checks each person's notes with a word scan and a blind reading by the same model, writes again any that fail, and stores them as chunks. `D` is the most the notes job may spend in total. Safe to stop and run again (see below) |
+| `pnpm notes:check (--sample \| --people 3,5,8) --budget D --out page.html [--picks picks.json]` | Checks stored notes with the word scan and the Haiku spot check, reports how often people were written again and why, measures tokens and cost, and writes a page for reading them |
 | `pnpm bench` | Runs every brief through every pipeline, scores each against its answer key and saves the run with its settings, results, latency and cost |
 | `pnpm bench:publish <run id>` | Makes a finished run the published run, the only one the Results page shows |
 
@@ -82,35 +82,48 @@ from them to prove it.
 
 **Notes are written by a model, and only from their plan.** `pnpm notes` makes one call per person to DeepSeek V4.1
 Flash on Hive (thinking off, JSON mode) and gets back all of that person's notes, each 40 to 150 words. The prompt
-holds only the facts each note must carry, as data with the exact words that must carry them, each note's date, kind
-and recruiter style, and a rule against adding any fact of a kind a brief can test (jobs, companies, dates, places,
-relocation, pay, availability, wishes, past searches and company details). Small talk and impressions are welcome.
-It never holds the briefs, the answer keys, who was planted, or any fact the plan does not give that note. `--sample`
-writes 200 people chosen to cover every development brief's matches and near-misses (`notesSample` in
-`src/lib/notes.ts`); nothing in the database records who was chosen or why.
+holds only the facts each note must carry, each with how to word it, each note's date, kind, recruiter (one of six
+voices) and how the person came across, at most one small-talk topic, and a rule against adding any fact of a kind a
+brief can test (jobs, companies, dates, places, relocation, pay, availability, wishes, past searches and company
+details), even as a hint. About a third of facts are worded plainly, in the words a search would use; the rest are
+said another way that a careful reader still takes in exactly one way: a district, nickname or relative pointing at one
+listed city, "has told her boss she is leaving" for actively looking, pay said aloud, "the top finance job, reporting
+to the CEO". Company names, years, pay inside its band and the level of a title are always exact. The wording, topic
+and manner are drawn from the seed for each person, fact and note, so they are reproducible and leave the firm
+unchanged; no topic is in more than about 5% of notes, and about a fifth have none. The prompt never holds the briefs,
+the answer keys, who was planted, or any fact the plan does not give that note. `--sample` writes 200 people chosen to
+cover every development brief's matches and near-misses (`notesSample` in `src/lib/notes.ts`); nothing in the
+database records who was chosen or why.
 
-Each note is stored once, as a `note` chunk: a context line (name, current title, kind, date), then the note. The raw
-responses are kept out of the database and out of git, in `.notes/seed-<seed>/`, one file per person with every call
-made for them. A person counts as done once a good reply is saved there, so the job can be stopped at any point and
-run again: it never calls again for a done person, and rebuilds their chunks from the saved reply if the database lost
-them, at no cost. Each call is written to that file before it is sent, so a crash between paying and saving is still
-counted, at its maximum cost, and toward the person's three tries. A blank, malformed, cut-off or wrong-length reply
-is retried up to three times and then reported. A 429 waits and retries, and a 405 (out of credit) stops the job.
-Only one notes job runs at a time. Notes written by an older prompt stay until `--rewrite` asks for them again; notes
-whose facts have changed are reported and never kept silently.
+Each note is stored once, as a `note` chunk: a context line (name, current title, kind, date), then the note.
+
+**Every reply is checked before it is kept.** First its shape and length, then a word scan (`src/lib/notes-scan.ts`)
+for what fixed words find reliably: a planned company, year, pay figure or relocation city missing, or an unplanned
+company, year, pay figure or place present. Then a blind reading (`src/lib/notes-reading.ts`): a second call to the
+same model, which sees only the notes, never the plan, and lists every fact they state as structured data, including
+hints about job search, moving, pay or the next role. Code compares that list with the plan, both ways. A person whose
+notes lose, add or change a fact is written again, up to four writes (each read at most twice), and then reported.
+
+The raw responses are kept out of the database and out of git, in `.notes/seed-<seed>/`, one file per person with
+every write and reading made for them. A person counts as done once an accepted reply is saved there, so the job can
+be stopped at any point and run again: it never calls again for a done person, rebuilds their chunks from the saved
+reply if the database lost them, at no cost, and a reply saved before its reading only has the reading made. Each call
+is written to that file before it is sent, so a crash between paying and saving is still counted, at its maximum
+cost. A 429 waits and retries, and a 405 (out of credit) stops the job. Only one notes job runs at a time. Notes written
+by an older prompt stay until `--rewrite` asks for them again; notes whose facts have changed are reported and never
+kept silently.
 
 Notes cost money, so `pnpm generate` keeps them: it replaces every other table the generator owns but leaves note
 chunks and the people they belong to, and refuses to run if the new firm would make any stored note wrong (another
 seed, a size without those people, or a changed plan). To drop notes on purpose, delete their chunks; the raw
 responses stay on disk and rebuild them.
 
-**Two leak checks.** `pnpm notes:check` reads every stored note twice. The rule-based scan (`src/lib/notes-scan.ts`)
-looks with fixed word lists for facts of a tested kind the plan does not give (other companies, places, relocation,
-pay, availability words, levels, years, past-search words, company details, stray numbers) and for planned facts that
-are missing or blurred (a company not in full, a title or year missing, pay outside its band, "open" and "actively
-looking" mixed up). The spot check (`src/lib/notes-spot-check.ts`) has Claude Haiku 5.5, a different model family from
-the writer, read each note without its plan and list its facts as structured output; code then compares that list
-with the plan, both ways. Readings are kept on disk by the note's text, so a rerun pays only for notes it has not read.
+**A second opinion on a sample.** `pnpm notes:check` reads every stored note of the people asked for twice more: the
+same word scan, and a spot check (`src/lib/notes-spot-check.ts`) in which Claude Haiku 5.5, a different model family
+from the writer, reads each note without its plan, with the same instructions and comparison as the blind reading.
+Readings are kept on disk by the note's text, so a rerun pays only for notes it has not read. It also reports how
+often people were written again and why, the cost per person including readings, and a projection to 20,000 people,
+and writes a page that shows each note next to its planned facts, each marked plain or indirect.
 
 **Pipelines cannot read the hidden facts, and the database enforces it.** Hidden facts live in the `hidden` schema, the
 visible record in `visible`, and stored runs in `bench`. There are three logins:
