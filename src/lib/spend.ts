@@ -15,7 +15,7 @@ export class BudgetExceededError extends Error {
   override name = "BudgetExceededError";
 }
 
-const usd = (amount: number) => `$${amount.toFixed(6)}`;
+export const usd = (amount: number) => `$${amount.toFixed(6)}`;
 const budget = (amount: number) => `$${amount.toFixed(2)}`;
 
 // Reserves the call's maximum cost before making it, so a job stops before a call that could

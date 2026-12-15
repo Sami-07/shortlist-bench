@@ -1,3 +1,5 @@
+import { PGlite } from "@electric-sql/pglite";
+import { vector } from "@electric-sql/pglite-pgvector";
 import { Kysely, PGliteDialect, sql } from "kysely";
 import { describe, expect, it } from "vitest";
 import { runCheck } from "./check";
@@ -238,8 +240,6 @@ describe("runCheck", () => {
   });
 
   it("tells the owner to migrate when the spend ledger table is missing", async () => {
-    const { PGlite } = await import("@electric-sql/pglite");
-    const { vector } = await import("@electric-sql/pglite-pgvector");
     const empty = new Kysely<Database>({
       dialect: new PGliteDialect({ pglite: await PGlite.create({ extensions: { vector } }) }),
     });

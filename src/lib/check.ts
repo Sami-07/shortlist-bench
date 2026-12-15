@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Database } from "./db";
 import { PROVIDER_VARIABLE, readProviderEnv, type Provider } from "./env";
 import { anthropicCostUsd, deepseekCostUsd, isDeepSeekOffPeak, voyageCostUsd } from "./prices";
-import { PROVIDER_CAP_USD, paidCall, spentUsd, type Job, type PaidCallSpec } from "./spend";
+import { PROVIDER_CAP_USD, paidCall, spentUsd, usd, type Job, type PaidCallSpec } from "./spend";
 
 export type CheckDeps = {
   env: Record<string, string | undefined>;
@@ -22,8 +22,6 @@ const REQUEST_TIMEOUT_MS = 20_000;
 // The test prompts are a few tokens long; these bounds cap what one test call can be billed.
 const TEST_PROMPT_MAX_TOKENS = 200;
 const TEST_REPLY_MAX_TOKENS = 16;
-
-const usd = (amount: number) => `$${amount.toFixed(6)}`;
 
 // Checks each provider independently: one failing never stops the others being checked.
 // Paid test calls go through the spend ledger, so they count toward the budgets.
@@ -219,7 +217,7 @@ async function checkAnthropic(http: Http, key: string, ledger: Kysely<Database> 
     const info = await http(`https://api.anthropic.com/v1/models/${model}`, { method: "GET", headers }).then(
       (body) => parse(AnthropicModel, body, model),
       (error: unknown) => {
-        throw new Error(`${model}: ${describe(error)}`);
+        throw new Error(model, { cause: error });
       },
     );
     if (info.lifecycle !== "active") return { ok: false, detail: `${model} is ${info.lifecycle}` };
@@ -306,7 +304,7 @@ async function attempt(probe: () => Promise<Outcome>): Promise<Outcome> {
 
 function describe(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
-  return error.cause instanceof Error ? `${error.message} (${error.cause.message})` : error.message;
+  return error.cause instanceof Error ? `${error.message}: ${describe(error.cause)}` : error.message;
 }
 
 // Belt and braces: provider error messages are printed, so strip any secret they echo back.
