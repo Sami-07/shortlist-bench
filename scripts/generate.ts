@@ -28,4 +28,11 @@ try {
   await db.destroy();
 }
 console.log(`Wrote a firm of ${size} people and ${firm.companies.length} companies from seed ${seed}.`);
-for (const brief of BRIEFS) console.log(`${brief.id}: answer key of ${answerKey(brief.rule, firm).length} people`);
+for (const brief of BRIEFS) {
+  const plants = firm.plants.filter((plant) => plant.briefId === brief.id);
+  const nearMisses = plants.filter((plant) => plant.broken !== null).length;
+  console.log(
+    `${brief.id}: answer key of ${answerKey(brief.rule, firm).length} people, ` +
+      `${plants.length - nearMisses} planted matches, ${nearMisses} planted near-misses`,
+  );
+}

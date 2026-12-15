@@ -23,7 +23,16 @@ describe("pipelines", () => {
   it("cannot read hidden facts or answer keys through the connection they search with", async () => {
     await writeFirm(owner, generateFirm({ seed: 1, size: 20, briefs: BRIEFS }), BRIEFS);
 
-    for (const table of ["hidden.seat", "hidden.company", "hidden.answer_key", "hidden.firm"]) {
+    for (const table of [
+      "hidden.seat",
+      "hidden.company",
+      "hidden.answer_key",
+      "hidden.firm",
+      "hidden.person",
+      "hidden.search",
+      "hidden.candidacy",
+      "hidden.note_plan",
+    ]) {
       await expect(sql`select * from ${sql.table(table)}`.execute(pipeline)).rejects.toMatchObject({ code: "42501" });
     }
     const visible = await sql<{ count: number }>`select count(*)::int as count from visible.person`.execute(pipeline);

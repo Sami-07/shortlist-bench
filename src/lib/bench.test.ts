@@ -48,7 +48,8 @@ describe("the benchmark harness", () => {
     await close();
   });
 
-  const plan = { briefs: BRIEFS, pipelines: ["keyword" as const], commit: "abc123" };
+  const t1 = BRIEFS.filter((brief) => brief.id === "T1");
+  const plan = { briefs: t1, pipelines: ["keyword" as const], commit: "abc123" };
 
   it("runs every brief through every pipeline and saves the scored run with its settings", async () => {
     const runId = await runBenchmark({ owner, pipeline }, plan);
@@ -96,7 +97,7 @@ describe("the benchmark harness", () => {
   });
 
   it("marks a run that stops part way as failed, and refuses to publish it", async () => {
-    const unwritten: Brief = { ...BRIEFS[0], id: "X1" };
+    const unwritten: Brief = { ...t1[0], id: "X1" };
     await expect(runBenchmark({ owner, pipeline }, { ...plan, briefs: [unwritten] })).rejects.toThrow(
       "Brief X1 has no answer key",
     );

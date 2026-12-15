@@ -7,7 +7,34 @@ import { readDatabaseUrl } from "./env";
 // scorer read these, through the owner login (DATABASE_URL).
 interface HiddenTables {
   "hidden.firm": { seed: number; people: number };
-  "hidden.company": { id: number; industry: string; stage: string };
+  "hidden.company": {
+    id: number;
+    industry: string;
+    stage: string | null;
+    ownership: string;
+    revenue: string;
+    headcount: string;
+    hq: string;
+  };
+  "hidden.search": { id: number; function: string; level: string; company_id: number; year: number };
+  "hidden.person": {
+    id: number;
+    location: string;
+    relocates_to: string[];
+    availability: string;
+    pay_from_k: number;
+    next_function: string;
+    next_level: string;
+  };
+  "hidden.candidacy": { person_id: number; search_id: number; stage: string; reason: string | null };
+  "hidden.note_plan": {
+    person_id: number;
+    seq: number;
+    written_on: ColumnType<Date, string, never>;
+    kind: "note" | "call";
+    recruiter: number;
+    facts: string[];
+  };
   "hidden.seat": {
     person_id: number;
     seq: number;
@@ -22,8 +49,17 @@ interface HiddenTables {
 
 // The visible record: what a CRM holds. Pipelines read only this.
 interface VisibleTables {
-  "visible.company": { id: number; name: string; industry: string; stage: string | null };
-  "visible.person": { id: number; name: string; headline: string };
+  "visible.company": {
+    id: number;
+    name: string;
+    industry: string;
+    stage: string | null;
+    ownership: string | null;
+    revenue: string | null;
+    headcount: string;
+    hq: string;
+  };
+  "visible.person": { id: number; name: string; headline: string; location: string };
   "visible.work_history": {
     person_id: number;
     seq: number;
@@ -277,6 +313,78 @@ const migrations: Record<string, Migration> = {
   "0004_no_default_pipeline_execute": {
     async up(db) {
       await sql`alter default privileges in schema visible revoke execute on functions from bench_pipeline`.execute(db);
+    },
+  },
+  // The full firm: every company attribute, past searches and candidacies, the person facts only
+  // notes carry, and the plan of which facts each note will carry. The new columns cannot be filled
+  // for a firm that already exists, so this deletes the firm the generator wrote; pnpm generate
+  // writes it again. Nothing else is touched.
+  "0005_full_firm": {
+    async up(db) {
+      for (const table of [
+        "hidden.answer_key",
+        "hidden.seat",
+        "hidden.company",
+        "hidden.firm",
+        "visible.chunk",
+        "visible.work_history",
+        "visible.person",
+        "visible.company",
+      ]) {
+        await sql`delete from ${sql.table(table)}`.execute(db);
+      }
+      await sql`
+        alter table hidden.company
+          alter column stage drop not null,
+          add column ownership text not null,
+          add column revenue text not null,
+          add column headcount text not null,
+          add column hq text not null`.execute(db);
+      await sql`
+        create table hidden.search (
+          id smallint primary key,
+          function text not null,
+          level text not null,
+          company_id integer not null references hidden.company,
+          year smallint not null
+        )`.execute(db);
+      await sql`
+        create table hidden.person (
+          id integer primary key,
+          location text not null,
+          relocates_to text[] not null,
+          availability text not null,
+          pay_from_k smallint not null,
+          next_function text not null,
+          next_level text not null
+        )`.execute(db);
+      await sql`alter table hidden.seat add foreign key (person_id) references hidden.person`.execute(db);
+      await sql`
+        create table hidden.candidacy (
+          person_id integer not null references hidden.person,
+          search_id smallint not null references hidden.search,
+          stage text not null,
+          reason text,
+          primary key (person_id, search_id),
+          check ((stage = 'placed') = (reason is null))
+        )`.execute(db);
+      await sql`
+        create table hidden.note_plan (
+          person_id integer not null references hidden.person,
+          seq smallint not null,
+          written_on date not null,
+          kind text not null check (kind in ('note', 'call')),
+          recruiter smallint not null,
+          facts text[] not null,
+          primary key (person_id, seq)
+        )`.execute(db);
+      await sql`
+        alter table visible.company
+          add column ownership text,
+          add column revenue text,
+          add column headcount text not null,
+          add column hq text not null`.execute(db);
+      await sql`alter table visible.person add column location text not null`.execute(db);
     },
   },
 };
