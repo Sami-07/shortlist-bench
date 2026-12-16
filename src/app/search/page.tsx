@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import { cookies } from "next/headers";
 import { ExampleSearches } from "@/components/example-searches";
+import { LiveSearch } from "@/components/live-search";
 import { siteDatabase } from "@/lib/db";
 import { readExamples } from "@/lib/examples";
+import { ACCESS_COOKIE } from "@/lib/live-search";
 
 export const metadata: Metadata = {
   title: "Search · Shortlist Bench",
@@ -22,7 +25,10 @@ export default function SearchPage({ searchParams }: PageProps<"/search">) {
           has an LLM check each person against every criterion and quote the evidence.
         </p>
       </header>
-      <SearchBox />
+      {/* Without an access link's cookie, the box stays as it is drawn ahead of time. */}
+      <Suspense fallback={<SearchBox linkRefused={false} />}>
+        <SearchBoxForVisitor searchParams={searchParams} />
+      </Suspense>
       {/* The fallback fills the screen so the footer stays out of view while the examples load. */}
       <Suspense fallback={<p className="mt-12 min-h-svh text-muted-foreground">Loading the example searches…</p>}>
         <Examples searchParams={searchParams} />
@@ -31,7 +37,16 @@ export default function SearchPage({ searchParams }: PageProps<"/search">) {
   );
 }
 
-function SearchBox() {
+// A visitor whose access link set the cookie gets live search. The server checks the key again on
+// every search, so the cookie only decides which box is drawn. An access link that did not work
+// comes back here with ?link=invalid.
+async function SearchBoxForVisitor({ searchParams }: { searchParams: PageProps<"/search">["searchParams"] }) {
+  if ((await cookies()).has(ACCESS_COOKIE)) return <LiveSearch />;
+  const { link } = await searchParams;
+  return <SearchBox linkRefused={link === "invalid"} />;
+}
+
+function SearchBox({ linkRefused }: { linkRefused: boolean }) {
   return (
     <form role="search" className="mt-10 max-w-2xl">
       <label htmlFor="query" className="text-sm font-medium">
@@ -50,6 +65,11 @@ function SearchBox() {
           Search
         </button>
       </div>
+      {linkRefused && (
+        <p role="alert" className="mt-2 text-sm font-medium">
+          This link does not work. Ask the sender for a new one.
+        </p>
+      )}
       <p id="live-search-note" className="mt-2 text-sm text-muted-foreground">
         Live search needs an invite link. The examples below were run ahead of time and work for everyone.
       </p>

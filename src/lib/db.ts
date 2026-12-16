@@ -235,6 +235,30 @@ export function siteDatabase(): Kysely<SiteDatabase> {
   return site;
 }
 
+let livePipeline: Kysely<PipelineDatabase> | undefined;
+let live: Kysely<LiveDatabase> | undefined;
+
+// The two logins a live search uses on the site, also through the transaction pooler: the
+// pipeline's, to search the visible record, and live search's own, to check keys, log searches and
+// use the spend ledger's functions.
+export function livePipelineDatabase(): Kysely<PipelineDatabase> {
+  if (!livePipeline) {
+    const url = readDatabaseUrl("PIPELINE_DATABASE_URL", process.env);
+    if (!url.ok) throw new Error(url.problem);
+    livePipeline = connectDatabase<PipelineDatabase>(url.value, { max: 3, idleTimeoutMillis: 5_000 });
+  }
+  return livePipeline;
+}
+
+export function liveDatabase(): Kysely<LiveDatabase> {
+  if (!live) {
+    const url = readDatabaseUrl("LIVE_DATABASE_URL", process.env);
+    if (!url.ok) throw new Error(url.problem);
+    live = connectDatabase<LiveDatabase>(url.value, { max: 3, idleTimeoutMillis: 5_000 });
+  }
+  return live;
+}
+
 const migrations: Record<string, Migration> = {
   "0001_spend": {
     async up(db) {

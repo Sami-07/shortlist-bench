@@ -1,0 +1,53 @@
+import type { NextRequest } from "next/server";
+import { liveDatabase, livePipelineDatabase } from "@/lib/db";
+import { readProviderEnv } from "@/lib/env";
+import { ACCESS_COOKIE, openLiveSearch, runLiveSearch } from "@/lib/live-search";
+
+// Vercel's Hobby plan allows a function up to 300 seconds (checked 2026-12-17). A search takes 10
+// to 35 seconds and starts no paid call after 90 (SEARCH_TIME_LIMIT_MS); this leaves calls still
+// in flight then time to finish and the search time to be logged.
+export const maxDuration = 150;
+
+// Runs one live search for the visitor whose access link set the cookie, and streams its stages
+// back as lines of JSON (see LiveEvent), so the page can draw each as it ends. A plain streamed
+// response is the simplest way to send several parts of one answer from a Vercel function.
+export async function POST(request: NextRequest) {
+  // A form on another site cannot send JSON without the browser asking this site first, which it
+  // never allows, so this keeps other sites from searching with a visitor's cookie.
+  if (request.headers.get("content-type") !== "application/json") {
+    return Response.json({ message: "Send the search as JSON." }, { status: 415 });
+  }
+  const anthropicKey = readProviderEnv("anthropic", process.env);
+  const voyageKey = readProviderEnv("voyage", process.env);
+  if (!anthropicKey.ok || !voyageKey.ok) throw new Error("Live search needs ANTHROPIC_API_KEY and VOYAGE_API_KEY");
+
+  const body: unknown = await request.json().catch(() => null);
+  const query = typeof body === "object" && body !== null && "query" in body ? body.query : undefined;
+  const opened = await openLiveSearch(liveDatabase(), request.cookies.get(ACCESS_COOKIE)?.value, query);
+  if (!opened.ok) return Response.json({ message: opened.message }, { status: opened.status, headers: { "Cache-Control": "no-store" } });
+
+  const deps = { pipeline: livePipelineDatabase(), live: liveDatabase(), fetch, anthropicKey: anthropicKey.value, voyageKey: voyageKey.value };
+  // The visitor has left when the request is aborted or the page stops reading the stream.
+  const streamCancelled = new AbortController();
+  const visitorLeft = AbortSignal.any([request.signal, streamCancelled.signal]);
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (event: object) => {
+        if (!visitorLeft.aborted) controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+      };
+      try {
+        await runLiveSearch(deps, opened.search, send, visitorLeft);
+        if (!visitorLeft.aborted) controller.close();
+      } catch (error) {
+        // Only writing the log can fail here. The page sees the stream break and says so.
+        console.error(`Live search ${opened.search.id} could not be logged:`, error);
+        controller.error(error);
+      }
+    },
+    cancel() {
+      streamCancelled.abort();
+    },
+  });
+  return new Response(stream, { headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" } });
+}
