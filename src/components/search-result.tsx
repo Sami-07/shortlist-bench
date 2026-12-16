@@ -182,8 +182,10 @@ function Evidence({ answer }: { answer: CriterionResult }) {
 function PersonRecord({ person, results }: { person: ShownPerson; results: CriterionResult[] }) {
   const marks = quoteMarks(person, results);
   return (
-    <section aria-label={`Full record of ${person.name}`} className="mt-4 space-y-4 rounded-md bg-muted/60 p-4">
-      <h5 className="sr-only">Full record of {person.name}</h5>
+    <section aria-labelledby={`record-${person.personId}`} className="mt-4 space-y-4 rounded-md bg-muted/60 p-4">
+      <h5 id={`record-${person.personId}`} className="sr-only">
+        Full record of {person.name}
+      </h5>
       {person.parts.map((part) => (
         <div key={part.id}>
           <h6 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{sourceWords(part.evidence)}</h6>

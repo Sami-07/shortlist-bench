@@ -166,6 +166,16 @@ describe("an opened record", () => {
   });
 });
 
+describe("an opened record", () => {
+  it("is named once for a screen reader", () => {
+    const html = renderToStaticMarkup(<RankedPeople criteria={criteria} checked={[checked(7, 1, {})]} people={[person(7, "Amara Okafor")]} />);
+    const labels = [...html.matchAll(/aria-label="([^"]*)"/g)].map((match) => match[1]);
+    const spoken = [text(html), ...labels].join(" ");
+
+    expect(spoken.match(/Full record of Amara Okafor/g)).toHaveLength(1);
+  });
+});
+
 describe("an opened record with two quotes that share words", () => {
   it("marks them as one stretch of the text, with nothing repeated or lost", () => {
     const html = renderToStaticMarkup(
