@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
+import type { City } from "./facts";
 import type { FactDetail, NoteInput } from "./notes";
 import { compareReading, NoteReading } from "./notes-reading";
 
 const nothing: NoteReading = {
   jobs: [],
-  relocation_cities: [],
+  relocation_places: [],
   job_search: "not stated",
   pay_k: [],
   next_roles: [],
@@ -56,7 +57,7 @@ describe("comparing a blind reading of a note with its plan", () => {
           jobs: [{ company: "Kestrelmead Labs", function: "Engineering", level: "VP", start_year: 2021, end_year: null, current: true }],
           job_search: "open",
           pay_k: [275],
-          relocation_cities: ["London"],
+          relocation_places: ["London"],
           next_roles: [{ function: "Finance", level: "C-level" }],
           company_details: [{ company: "kestrelmead labs", detail: "ownership", value: "public" }],
           past_searches: [
@@ -78,7 +79,7 @@ describe("comparing a blind reading of a note with its plan", () => {
     expect(compare({ job_search: "open" }, [])).toEqual(["added job search"]);
     expect(compare({ pay_k: [310] }, [pay])).toEqual(["lost pay"]);
     expect(compare({ pay_k: [280] }, [])).toEqual(["added pay"]);
-    expect(compare({ relocation_cities: ["London", "somewhere else"] }, [london])).toEqual(["added relocation"]);
+    expect(compare({ relocation_places: ["London", "Lisbon"] }, [london])).toEqual(["added relocation"]);
     expect(compare({}, [london])).toEqual(["lost relocation"]);
     expect(compare({ next_roles: [{ function: "Finance", level: "SVP" }] }, [wantsCfo])).toEqual(["lost next role", "added next role"]);
     expect(compare({ jobs: [{ company: "Kestrelmead Labs", function: "Engineering", level: "Senior Director", start_year: 2021, end_year: null, current: true }] }, [seat])).toEqual([
@@ -120,8 +121,20 @@ describe("comparing a blind reading of a note with its plan", () => {
 
   it("counts an unclear level, function, city or job-search status as a failure", () => {
     expect(compare({ next_roles: [{ function: "Finance", level: "unclear" }] }, [wantsCfo])).toEqual(["lost next role", "added next role", "added unclear"]);
-    expect(compare({ relocation_cities: ["unclear"] }, [london])).toEqual(["lost relocation", "added relocation", "added unclear"]);
+    expect(compare({ relocation_places: ["unclear"] }, [london])).toEqual(["lost relocation", "added relocation", "added unclear"]);
     expect(compare({ job_search: "unclear" }, [open])).toEqual(["lost job search", "added job search", "added unclear"]);
+  });
+
+  it("takes a place as the note writes it to the one city its district, nickname or name points at", () => {
+    const toward = (cities: City[]): FactDetail => ({ kind: "relocation", cities, ...say });
+    expect(compare({ relocation_places: ["Hackney, in the UK"] }, [london])).toEqual([]);
+    expect(compare({ relocation_places: ["Rathmines in Ireland", "Buckhead, Georgia"] }, [toward(["Dublin", "Atlanta"])])).toEqual([]);
+    expect(compare({ relocation_places: ["Neve Tzedek, in Israel"] }, [toward(["Tel Aviv"])])).toEqual([]);
+    expect(compare({ relocation_places: ["the Lion City"] }, [toward(["Singapore"])])).toEqual([]);
+    expect(compare({ relocation_places: ["Kreuzberg, Germany"] }, [london])).toEqual(["lost relocation", "added relocation"]);
+    expect(compare({ relocation_places: ["Shoreditch"] }, [london])).toEqual(["lost relocation", "added relocation"]);
+    expect(compare({ relocation_places: ["the UK"] }, [london])).toEqual(["lost relocation", "added relocation"]);
+    expect(compare({ relocation_places: ["Hackney, Ireland"] }, [london])).toEqual(["lost relocation", "added relocation", "added unclear"]);
   });
 
   it("rejects a step up, a first at a level or an implied earlier job, unless the note tells of the climb itself", () => {
@@ -139,7 +152,7 @@ describe("comparing a blind reading of a note with its plan", () => {
     expect(compare({ other: [{ kind: "place", text: "sings in a choir" }] }, [], "singing in a choir")).toEqual([]);
     expect(compare({ other: [{ kind: "place", text: "grew up in Lisbon" }] }, [], "singing in a choir")).toEqual(["added other"]);
     expect(compare({ other: [{ kind: "place", text: " " }] }, [])).toEqual([]);
-    expect(compare({ relocation_cities: ["London"], other: [{ kind: "moving hint", text: "sister in Hackney" }] }, [london])).toEqual([]);
+    expect(compare({ relocation_places: ["London"], other: [{ kind: "moving hint", text: "sister in Hackney" }] }, [london])).toEqual([]);
     expect(compare({ job_search: "settled", other: [{ kind: "moving hint", text: "would never move house" }] }, [settled])).toEqual(["added other"]);
     expect(compare({ other: [{ kind: "moving hint", text: "might look at Lisbon" }] }, [])).toEqual(["added other"]);
   });

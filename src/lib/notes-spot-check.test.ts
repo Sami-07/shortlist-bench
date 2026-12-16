@@ -11,7 +11,7 @@ import { openTestDatabase } from "./test-database";
 
 const nothing: NoteReading = {
   jobs: [],
-  relocation_cities: [],
+  relocation_places: [],
   job_search: "not stated",
   pay_k: [],
   next_roles: [],

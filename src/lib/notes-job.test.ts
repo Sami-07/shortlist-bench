@@ -48,13 +48,13 @@ const goodNotes = (personId: number): Record<string, string> =>
   Object.fromEntries(inputFor(personId).notes.map((note) => [`note_${note.seq}`, faithfulText(note, personId)]));
 
 // What a careful reader takes from a faithful note: exactly its planned facts.
-const nothing: NoteReading = { jobs: [], relocation_cities: [], job_search: "not stated", pay_k: [], next_roles: [], company_details: [], past_searches: [], step_up: [], implied_jobs: [], other: [], unclear_sentences: [] };
+const nothing: NoteReading = { jobs: [], relocation_places: [], job_search: "not stated", pay_k: [], next_roles: [], company_details: [], past_searches: [], step_up: [], implied_jobs: [], other: [], unclear_sentences: [] };
 const DETAIL = { stage: "funding stage", ownership: "ownership", revenue: "revenue" } as const;
 function faithfulReading(note: NoteInput): NoteReading {
   const reading = structuredClone(nothing);
   for (const fact of note.facts) {
     if (fact.kind === "seat") reading.jobs.push({ company: fact.company, function: fact.function, level: fact.level, start_year: fact.startYear, end_year: fact.endYear, current: fact.held === "now" });
-    if (fact.kind === "relocation") reading.relocation_cities.push(...fact.cities);
+    if (fact.kind === "relocation") reading.relocation_places.push(...fact.cities);
     if (fact.kind === "availability") reading.job_search = fact.availability;
     if (fact.kind === "pay") reading.pay_k.push(fact.fromK);
     if (fact.kind === "next seat") reading.next_roles.push({ function: fact.function, level: fact.level });
@@ -192,7 +192,7 @@ describe("the notes job", () => {
   });
 
   it("writes a person again when the reading adds or loses a fact, and keeps only notes that read back exactly", async () => {
-    const lostFirst = (reading: NoteReading): NoteReading => ({ ...reading, jobs: [], past_searches: [], company_details: [], job_search: "not stated", pay_k: [], next_roles: [], relocation_cities: [] });
+    const lostFirst = (reading: NoteReading): NoteReading => ({ ...reading, jobs: [], past_searches: [], company_details: [], job_search: "not stated", pay_k: [], next_roles: [], relocation_places: [] });
     const hive = fakeHive(
       { 5: [hiveReply(JSON.stringify(Object.fromEntries(Object.entries(goodNotes(5)).map(([key, text]) => [key, `${text} first`]))))] },
       { 5: [hiveReply(readings(5, addsAFact))], 8: [hiveReply(readings(8, lostFirst))] },

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CITIES, FUNCTIONS, LEVELS, OWNERSHIPS, REASONS, REVENUE_BANDS, SEARCH_STAGES, STAGES, type City } from "./facts";
-import { cityNames, type FactDetail, type NoteInput } from "./notes";
+import { CITY_POINTERS, cityNames, type FactDetail, type NoteInput } from "./notes";
+import { mentions } from "./notes-scan";
 
 // A blind reading of one note: the tested facts it states, read without its plan, in the same
 // closed vocabulary as the hidden facts, so code can compare it with the plan exactly. The notes
@@ -14,7 +15,6 @@ const UNCLEAR = "unclear";
 const JOB_SEARCH = [NOT_STATED, "settled", "open", "actively looking", UNCLEAR] as const;
 const DETAILS = ["funding stage", "ownership", "revenue", "industry", "size", "other"] as const;
 const OTHER_KINDS = ["place", "time", "number", "job search hint", "moving hint", "pay hint", "next role hint"] as const;
-const ELSEWHERE = "somewhere else";
 const FUNCTION = z.enum([...FUNCTIONS, NOT_STATED, UNCLEAR]);
 const LEVEL = z.enum([...LEVELS, NOT_STATED, UNCLEAR]);
 
@@ -35,7 +35,7 @@ const Job = z.object({
 });
 export const NoteReading = z.object({
   jobs: items(Job),
-  relocation_cities: items(z.enum([...CITIES, ELSEWHERE, UNCLEAR])),
+  relocation_places: items(z.string()),
   job_search: z.enum(JOB_SEARCH),
   pay_k: items(z.number()),
   next_roles: items(z.object({ function: FUNCTION, level: LEVEL })),
@@ -60,7 +60,7 @@ export const NoteReading = z.object({
 export type NoteReading = z.infer<typeof NoteReading>;
 export const EMPTY_READING: NoteReading = {
   jobs: [],
-  relocation_cities: [],
+  relocation_places: [],
   job_search: NOT_STATED,
   pay_k: [],
   next_roles: [],
@@ -76,12 +76,12 @@ const list = (items: readonly string[]) => items.join(", ");
 
 // Definitions only: the reader is never shown the writer's wordings, so it is not primed to
 // recognise exactly the phrases the writer was told to use.
-export const READING_INSTRUCTIONS = `You read notes from the CRM of an executive search firm and list, as structured data, the facts each note states about the person. Report what the note says or plainly means, in whatever words it uses. Never guess, never pick the nearest value, and never fill in from general knowledge. Where the note points at a level, function, city or job-search status without making exactly one of them clear, write "${UNCLEAR}".
+export const READING_INSTRUCTIONS = `You read notes from the CRM of an executive search firm and list, as structured data, the facts each note states about the person. Report what the note says or plainly means, in whatever words it uses. Never guess, never pick the nearest value, and never fill in from general knowledge. Where the note points at a level, function or job-search status without making exactly one of them clear, write "${UNCLEAR}".
 
 Fields:
 - unclear_sentences: read each sentence on its own and list, word for word, every one an ordinary reader cannot follow on a first read: words missing so the meaning is lost; words in an order that makes no sense; a phrase joined to a sentence it does not fit, so the whole no longer makes sense; a sentence that stops before its point; a word that is neither English nor a common abbreviation, or a slip that turns it into another word; or a reference to something this note does not say, such as "same view as before", "unchanged" or "no, that was before". Recruiter shorthand is not unclear: dropped subjects, fragments, arrows, run-on sentences, missing apostrophes, small typos, and abbreviations such as cand, conv, w/, re, tbh, imo, fwiw, btw, prob, def, gd, v, f/u, q's or thru, wherever the meaning is still clear.
 - jobs: every job the person holds or held, including one the note gives without a company name or an exact title: the company as written, or as the note describes it; the function, one of ${list(FUNCTIONS)}; the level, one of ${list(LEVELS)}; start_year and end_year as numbers, or null when the note does not give them; current, true when the note says the person holds the job on the note's date and false when it says the job ended. Titles map to levels exactly: "Head of" and "Vice President" are VP, "Senior Vice President" is SVP, any "Chief ... Officer" title is C-level, "Sr. Director" is Senior Director, a plain "Director" is Director. Chief titles give the function too: CTO is Engineering, CPO Product, CRO or Chief Sales Officer Sales, CMO Marketing, CFO Finance, CCO or Chief Customer Officer Customer Success. Use "${NOT_STATED}" when the note gives no level or no function at all, and "${UNCLEAR}" when it gives words that do not name exactly one: "senior", "leadership", "a senior role", "more senior" or "the top of the function" name no level.
-- relocation_cities: the cities the note clearly says the person would move to, each one of ${list(CITIES)}, or "${ELSEWHERE}" for any other place. A district, nickname, state or country counts as a city of the list only when it leaves no doubt which one city is meant. Write "${UNCLEAR}" for a move the note mentions without clearly saying the person would make it, such as one it only calls possible, welcome or pleasant, and for a place that could mean more than one city, or that is a separate town next to a listed city rather than part of it.
+- relocation_places: each place the note clearly says the person would move to, one entry per place, in the note's own words: its name exactly as the note writes it, together in the same entry with any state or country and any district the note gives for it, such as where family there lives. Never put a city in place of a district, nickname, state or country the note uses. Write "${UNCLEAR}" for a move the note mentions without clearly saying the person would make it, such as one it only calls possible, welcome or pleasant.
 - job_search: "settled" (not looking and would not consider a move now), "open" (not looking, but willing to consider the right role), "actively looking" (looking for a job now: searching, applying, interviewing elsewhere, or leaving), "${NOT_STATED}", or "${UNCLEAR}". Starting a new job is not a job-search status.
 - pay_k: the pay the person expects or wants, in thousands of dollars, both ends of a range, however the figure is written, in digits or words, but only where the note says in words that the figure is pay, such as pay, salary, comp, compensation, package, base or what the person expects to earn. A figure the note does not call pay, such as one given only as "her number", "a figure" or "the numbers", is not pay: list it in other as a number.
 - next_roles: the roles the note says the person wants next, with function and level as for jobs. The most senior job in a function, reporting to the chief executive, is C-level.
@@ -97,7 +97,7 @@ Leave out the note's own date given above it, the call itself (whether it was sh
 const EXAMPLE: NoteReading = {
   unclear_sentences: [],
   jobs: [{ company: "Example Labs", function: "Sales", level: "VP", start_year: 2021, end_year: null, current: true }],
-  relocation_cities: ["Boston"],
+  relocation_places: ["Boston"],
   job_search: "open",
   pay_k: [275],
   next_roles: [{ function: "Sales", level: "C-level" }],
@@ -130,7 +130,7 @@ const seat = { function: strings([...FUNCTIONS, NOT_STATED, UNCLEAR]), level: st
 export const READING_SCHEMA = object({
   unclear_sentences: array({ type: "string" }),
   jobs: array(object({ company: { type: "string" }, ...seat, start_year: nullable({ type: "integer" }), end_year: nullable({ type: "integer" }), current: { type: "boolean" } })),
-  relocation_cities: array(strings([...CITIES, ELSEWHERE, UNCLEAR])),
+  relocation_places: array({ type: "string" }),
   job_search: strings(JOB_SEARCH),
   pay_k: array({ type: "number" }),
   next_roles: array(object(seat)),
@@ -156,6 +156,26 @@ const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLow
 const DETAIL_OF: Record<string, (typeof DETAILS)[number]> = { stage: "funding stage", ownership: "ownership", revenue: "revenue" };
 // A listed company is both a funding stage and an ownership, so either reading carries either fact.
 const isPublic = (value: string) => same(value, "public");
+
+// The city a place, as the note writes it, points at: the one city of the list whose own name,
+// district or nickname it names, with any state or country beside it belonging to that city. The
+// code maps it, so the reader needs no geography. A place pointing at none is null; one pointing
+// at several, or that the reader found unclear, is unclear.
+function relocationCity(place: string): City | typeof UNCLEAR | null {
+  if (same(place, UNCLEAR)) return UNCLEAR;
+  const names = (place: string, name: string) => mentions(place, name.replace(/^the /, ""));
+  const pointed = CITIES.filter((city) => {
+    const { districts, nickname } = CITY_POINTERS[city];
+    return [city, ...districts, ...(nickname ? [nickname] : [])].some((name) => names(place, name));
+  });
+  const regions = CITIES.filter((city) => {
+    const { region } = CITY_POINTERS[city];
+    return region !== null && names(place, region);
+  });
+  const [city] = pointed;
+  if (city === undefined) return null;
+  return pointed.length === 1 && regions.every((other) => other === city) ? city : UNCLEAR;
+}
 
 // Compares a reading with the note's plan: planned facts the reading lacks are lost, and facts it
 // holds that the plan does not are added.
@@ -192,8 +212,9 @@ export function compareReading(reading: NoteReading, note: NoteInput): Finding[]
   for (const job of jobs) if (!partOfPlan(job)) add("job", `${job.level} ${job.function} at ${job.company}`);
 
   const cities: City[] = facts.flatMap((fact) => (fact.kind === "relocation" ? fact.cities : []));
-  for (const city of cities) if (!reading.relocation_cities.includes(city)) lose("relocation", city);
-  for (const city of reading.relocation_cities) if (!cities.some((planned) => planned === city)) add("relocation", city);
+  const moves = reading.relocation_places.map((place) => ({ place, city: relocationCity(place) }));
+  for (const city of cities) if (!moves.some((move) => move.city === city)) lose("relocation", city);
+  for (const move of moves) if (!cities.some((planned) => planned === move.city)) add("relocation", move.place);
 
   const availability = facts.find((fact) => fact.kind === "availability");
   const wanted = availability?.availability ?? NOT_STATED;
@@ -252,7 +273,7 @@ export function compareReading(reading: NoteReading, note: NoteInput): Finding[]
 
   const unclear = [
     ...[...reading.jobs, ...reading.next_roles, ...reading.past_searches].flatMap((item) => [item.function, item.level]),
-    ...reading.relocation_cities,
+    ...moves.map((move) => move.city),
     reading.job_search,
   ].filter((value) => value === UNCLEAR);
   if (unclear.length > 0) add("unclear", `${unclear.length} level, function, city or job-search status not clearly one value`);
