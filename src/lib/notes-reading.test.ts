@@ -48,6 +48,15 @@ const settled: FactDetail = { kind: "availability", availability: "settled", ...
 const london: FactDetail = { kind: "relocation", cities: ["London"], ...say };
 const publicStage: FactDetail = { kind: "company", company: "Kestrelmead Labs", attribute: "stage", value: "Public", worksThere: true, ...say };
 const wantsCfo: FactDetail = { kind: "next seat", function: "Finance", level: "C-level", ...say };
+const lostFinal: NoteReading["past_searches"][number] = {
+  client: "Ashgrove Systems",
+  function: "Sales",
+  level: "C-level",
+  year: 2022,
+  furthest_stage: "finalist",
+  placed: false,
+  reason: "client chose someone else",
+};
 
 describe("comparing a blind reading of a note with its plan", () => {
   it("finds nothing when the reading holds exactly the planned facts", () => {
@@ -118,6 +127,25 @@ describe("comparing a blind reading of a note with its plan", () => {
     const job = { company: "not stated", start_year: null, end_year: null, current: true };
     expect(compare({ job_search: "settled", jobs: [{ ...job, function: "not stated", level: "not stated" }] }, [settled])).toEqual([]);
     expect(compare({ job_search: "settled", jobs: [{ ...job, function: "Finance", level: "not stated" }] }, [settled])).toEqual(["added job"]);
+  });
+
+  it("counts a job read with no function and no level at a named company, or one that is not the job held on the note's date", () => {
+    const empty = { function: "not stated" as const, level: "not stated" as const };
+    const joinedClient = { ...empty, company: "Ashgrove Systems", start_year: 2022, end_year: null, current: true };
+    const stillAtFormer = { ...empty, company: "Garnet Works", start_year: null, end_year: null, current: true };
+    expect(compare({ past_searches: [lostFinal], jobs: [joinedClient] }, [finalist])).toEqual(["added job"]);
+    expect(compare({ jobs: [stillAtFormer] }, [])).toEqual(["added job"]);
+    expect(compare({ jobs: [{ ...stillAtFormer, company: "her current employer (not named)" }] }, [])).toEqual([]);
+
+    const heldThen = { company: "Kestrelmead Labs", function: "Engineering" as const, level: "VP" as const, startYear: 2021 };
+    const read = (jobs: NoteReading["jobs"], facts: FactDetail[] = [], reading: Partial<NoteReading> = {}) =>
+      compareReading({ ...nothing, ...reading, jobs }, note(facts, null), "Mina Okafor", { text: "Mina is happy where she is.", heldThen }).map((finding) => `${finding.problem} ${finding.kind}`);
+    expect(read([joinedClient], [finalist], { past_searches: [lostFinal] })).toEqual(["added job"]);
+    expect(read([stillAtFormer])).toEqual(["added job"]);
+    expect(read([{ ...empty, company: "not stated", start_year: null, end_year: 2019, current: false }])).toEqual(["added job"]);
+    expect(read([{ ...empty, company: "not stated", start_year: 2018, end_year: null, current: true }])).toEqual(["added job"]);
+    expect(read([{ ...empty, company: "not stated", start_year: null, end_year: null, current: true }])).toEqual([]);
+    expect(read([{ ...empty, company: "Kestrelmead Labs", start_year: 2021, end_year: null, current: true }])).toEqual([]);
   });
 
   it("takes the job held on the note's date, filled in from another note, as no fact only when the note names neither its company nor its title", () => {

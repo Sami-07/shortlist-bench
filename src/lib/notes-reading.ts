@@ -196,12 +196,9 @@ function relocationCity(place: string): City | typeof UNCLEAR | null {
 export type ReadAlongside = { text: string; heldThen: { company: string; function: JobFunction; level: Level; startYear: number } | null };
 
 // Compares a reading with the note's plan: planned facts the reading lacks are lost, and facts it
-// holds that the plan does not are added. A job read with no function and no level, such as "her
-// current job", states no fact; a company name that should not be there is the word scan's to
-// find. A reader of all of a person's notes at once fills such a job in from another note, so the
-// job the person held on the note's date counts as no fact either when the note names neither its
-// company nor any level outside the wanted role: whatever the note says of it is then true on its
-// date.
+// holds that the plan does not are added. "Her current job" states no fact, but a reader of all of
+// a person's notes fills it in from another note, so a job that can only be the one held on the
+// note's date counts as no fact when the note names neither its company nor any level.
 export function compareReading(reading: NoteReading, note: NoteInput, name: string, alongside?: ReadAlongside): Finding[] {
   const findings: Finding[] = [];
   const add = (kind: string, detail: string) => findings.push({ problem: "added", kind, detail });
@@ -209,7 +206,7 @@ export function compareReading(reading: NoteReading, note: NoteInput, name: stri
   const facts = note.facts;
   const planned = (kind: FactDetail["kind"]) => facts.some((fact) => fact.kind === kind);
 
-  const held = alongside?.heldThen;
+  const held = alongside?.heldThen ?? null;
   // The wanted role's titles and the writer's own words for it may name a level; any other level
   // word is the note's own.
   const wantedWords = facts.flatMap((fact) =>
@@ -217,15 +214,18 @@ export function compareReading(reading: NoteReading, note: NoteInput, name: stri
   );
   const rest = alongside && wantedWords.reduce((text, words) => text.replace(new RegExp(escape(words), "gi"), " "), alongside.text);
   const unnamed = held && alongside && rest !== undefined && !mentions(alongside.text, held.company) && !LEVEL_WORDS.test(rest);
-  const filledIn = (job: NoteReading["jobs"][number]) =>
-    unnamed &&
+  // Readers describe a company the note does not name in lower case, as in "her current employer".
+  const namesNoCompany = (job: NoteReading["jobs"][number]) => same(job.company, NOT_STATED) || !/^[A-Z0-9]/.test(job.company.trim());
+  const heldThen = (job: NoteReading["jobs"][number]) =>
+    held !== null &&
     job.current &&
     job.end_year === null &&
     [held.startYear, null].includes(job.start_year) &&
-    [held.company, NOT_STATED].some((company) => same(job.company, company)) &&
-    [held.function, NOT_STATED].includes(job.function) &&
-    [held.level, NOT_STATED].includes(job.level);
-  const jobs = reading.jobs.filter((job) => (job.function !== NOT_STATED || job.level !== NOT_STATED) && !filledIn(job));
+    (namesNoCompany(job) || same(job.company, held.company));
+  const empty = (job: NoteReading["jobs"][number]) => job.function === NOT_STATED && job.level === NOT_STATED;
+  const filledIn = (job: NoteReading["jobs"][number]) =>
+    unnamed && heldThen(job) && [held.function, NOT_STATED].includes(job.function) && [held.level, NOT_STATED].includes(job.level);
+  const jobs = reading.jobs.filter((job) => !(empty(job) && (held ? heldThen(job) : namesNoCompany(job))) && !filledIn(job));
   for (const fact of facts) {
     if (fact.kind !== "seat") continue;
     const match = jobs.findIndex(
