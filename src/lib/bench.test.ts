@@ -137,6 +137,23 @@ describe("the benchmark harness", () => {
     ]);
   });
 
+  it("refuses, before any paid call or saving anything, a run using vectors while a chunk of the people in play has no embedding", async () => {
+    const fake = fakeVoyage();
+    const voyage = voyageClient({ fetch: fake.fetch, apiKey: "k", ledger: owner, job: { name: "bench", budgetUsd: 1, log: () => {} }, tier: "1" });
+    await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: [3] });
+    const sent = fake.requests.length;
+
+    for (const name of ["vector", "hybrid", "hybrid_rerank"] as const) {
+      await expect(runBenchmark({ owner, pipeline, voyage }, { ...plan, pipelines: ["keyword", name] })).rejects.toThrow(
+        "3 chunk texts of the people in play have no embedding: run pnpm embed",
+      );
+    }
+    expect(fake.requests).toHaveLength(sent);
+    expect(await owner.selectFrom("bench.run").select("id").execute()).toEqual([]);
+
+    await runBenchmark({ owner, pipeline, voyage }, { ...plan, pipelines: ["vector"], people: [3] });
+  });
+
   it("refuses, before saving anything, a limited run with a brief that has nobody among the people given", async () => {
     const t2 = BRIEFS.filter((brief) => brief.id === "T2");
 

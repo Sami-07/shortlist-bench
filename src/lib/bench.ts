@@ -73,6 +73,21 @@ export async function runBenchmark(
       throw new Error(`${empty.join(", ")} ${empty.length === 1 ? "has" : "have"} no answer-key person among the ${plan.people.length} people in play: leave them out of the run`);
     }
   }
+  // vector_people joins each chunk to its embedding, so a chunk with none would drop out of Vector
+  // and Hybrid silently and lower their scores.
+  if (plan.pipelines.some((name) => name !== "keyword")) {
+    const { missing } = await owner
+      .selectFrom("visible.chunk as chunk")
+      .select(sql<number>`count(distinct chunk.body)::int`.as("missing"))
+      .where(sql<boolean>`(${plan.people}::integer[] is null or chunk.person_id = any(${plan.people}::integer[]))`)
+      .where(sql<boolean>`not exists (
+        select from visible.chunk_embedding as embedding where embedding.body_hash = sha256(convert_to(chunk.body, 'UTF8'))
+      )`)
+      .executeTakeFirstOrThrow();
+    if (missing > 0) {
+      throw new Error(`${missing} chunk ${missing === 1 ? "text" : "texts"} of the people in play ${missing === 1 ? "has" : "have"} no embedding: run pnpm embed for them first`);
+    }
+  }
   const settings: RunSettings = {
     commit: plan.commit,
     firm,
