@@ -107,7 +107,8 @@ export function LiveSearch({ dailySearches }: { dailySearches: number }) {
         </div>
         <p id="live-search-note" className="mt-2 text-sm text-muted-foreground">
           Live searches are logged: the search, when it ran, how long it took, what it cost and which invite link ran it, and when
-          the link was opened. This link allows {dailySearches} searches a day, counted from midnight UTC.
+          the link was opened. This link allows {dailySearches} searches a day, counted from midnight UTC; a search that fails on
+          the site&apos;s side does not count.
         </p>
       </form>
       {search && <LiveResult search={search} />}

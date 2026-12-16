@@ -171,28 +171,28 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
     emit({ stage: "done", detail: result.detail, shown, latencyMs: result.latencyMs, usage: result.usage.calls });
     outcome = "done";
   } catch (error) {
+    // Only a search that ended through the visitor, by leaving or by a query that could not be
+    // read, counts toward their link's searches for the day (counted in live.search).
+    const notCounted = "It does not count toward this link's searches.";
     if (error instanceof BudgetExceededError) {
       outcome = "budget";
       // live.start_search leaves room for every running search, so this comes only from a search
       // that reserved more than search_usd in live.limits(), or from other jobs spending up to
       // Anthropic's cap meanwhile.
-      emit({ stage: "failed", message: "Live search reached its spending limit while this search ran, so it stopped. The examples below still work." });
+      emit({ stage: "failed", message: `Live search reached its spending limit while this search ran, so it stopped. ${notCounted}` });
     } else if (timeLimit.aborted) {
-      outcome = "stopped";
-      emit({ stage: "failed", message: "The search took too long, so it was stopped. Try again in a minute." });
+      outcome = "timed_out";
+      emit({ stage: "failed", message: `The search took too long, so it was stopped. ${notCounted} Try again in a minute.` });
     } else if (visitorLeft.aborted) {
-      outcome = "stopped";
+      outcome = "left";
+    } else if (error instanceof QueryParseError) {
+      outcome = "unreadable";
+      emit({ stage: "failed", message: "The search could not be read into criteria. Try putting it another way." });
     } else {
       outcome = "failed";
-      console.error(`Live search ${opened.id} failed: ${errorKind(error)}`);
-      emit({
-        stage: "failed",
-        message:
-          error instanceof QueryParseError
-            ? "The search could not be read into criteria. Try putting it another way."
-            : "A service the search relies on failed, so the search stopped. Try again in a minute.",
-      });
+      emit({ stage: "failed", message: `A service the search relies on failed, so the search stopped. ${notCounted} Try again in a minute.` });
     }
+    if (outcome !== "left") console.error(`Live search ${opened.id} ended ${outcome}: ${errorKind(error)}`);
   }
   await sql`select live.finish_search(${opened.id}, ${outcome}, ${performance.now() - started}, ${countedUsd})`.execute(deps.live);
 }

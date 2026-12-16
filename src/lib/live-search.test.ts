@@ -204,6 +204,27 @@ describe("opening a live search", () => {
   });
 });
 
+describe("a link's searches for the day", () => {
+  it("count a search the visitor ran or left, but not one that failed on the site's side", async () => {
+    let failing = true;
+    const voyageAnswer = (url: string) => (failing && url.endsWith("/rerank") ? new Response("upstream down", { status: 400 }) : null);
+    const { owner, live, key, deps, close } = await setUp({ voyageAnswer });
+    await owner.updateTable("live.access_key").set({ daily_limit: 1 }).execute();
+
+    expect((await search(deps, key)).at(-1)?.stage).toBe("failed");
+    expect((await search(deps, key)).at(-1)?.stage).toBe("failed");
+    failing = false;
+    const visitor = new AbortController();
+    const opened = await openLiveSearch(live, key, QUERY);
+    if (!opened.ok) throw new Error(opened.message);
+    await runLiveSearch(deps, opened.search, (event) => event.stage === "criteria" && visitor.abort(), visitor.signal);
+
+    expect(await openLiveSearch(live, key, QUERY)).toEqual({ ok: false, ...REFUSALS.link_day });
+    expect((await searchLog(owner)).map((row) => row.outcome)).toEqual(["failed", "failed", "left"]);
+    await close();
+  });
+});
+
 describe("live search's budgets", () => {
   it("starts a search only if a whole search fits in today's budget, and says so before anything is spent", async () => {
     const { owner, live, key, requests, close } = await setUp();
@@ -296,7 +317,7 @@ describe("running a live search", () => {
     await runLiveSearch(deps, opened.search, (event) => events.push(event), new AbortController().signal);
 
     expect(events).toEqual([
-      { stage: "failed", message: "Live search reached its spending limit while this search ran, so it stopped. The examples below still work." },
+      { stage: "failed", message: "Live search reached its spending limit while this search ran, so it stopped. It does not count toward this link's searches." },
     ]);
     expect(requests.length).toBe(before);
     expect((await searchLog(owner)).map((row) => [row.outcome, row.cost_usd])).toEqual([["budget", 0]]);
@@ -310,7 +331,10 @@ describe("running a live search", () => {
     const events = await search(deps, key);
 
     expect(events.map((event) => event.stage)).toEqual(["criteria", "failed"]);
-    expect(events[1]).toEqual({ stage: "failed", message: "A service the search relies on failed, so the search stopped. Try again in a minute." });
+    expect(events[1]).toEqual({
+      stage: "failed",
+      message: "A service the search relies on failed, so the search stopped. It does not count toward this link's searches. Try again in a minute.",
+    });
     expect(JSON.stringify(events)).not.toContain("secret detail");
     const [logged] = await searchLog(owner);
     expect(logged?.outcome).toBe("failed");
@@ -340,7 +364,7 @@ describe("running a live search", () => {
       await rerankFails.close();
     }
 
-    expect(lines).toEqual([expect.stringMatching(/^Live search \d+ failed: QueryParseError$/), expect.stringMatching(/^Live search \d+ failed: Error$/)]);
+    expect(lines).toEqual([expect.stringMatching(/^Live search \d+ ended unreadable: QueryParseError$/), expect.stringMatching(/^Live search \d+ ended failed: Error$/)]);
   });
 
   it("shows a person whose check got no answer as not checked, and finishes the search", async () => {
@@ -378,7 +402,7 @@ describe("running a live search", () => {
     );
 
     expect(requests.length).toBe(checksAsked);
-    expect((await searchLog(owner)).map((row) => row.outcome)).toEqual(["stopped"]);
+    expect((await searchLog(owner)).map((row) => row.outcome)).toEqual(["left"]);
     await close();
   });
 });

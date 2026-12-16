@@ -68,7 +68,7 @@ try {
         "key.first_opened_at",
         "key.last_opened_at",
         sql<number>`(count(search.id) filter (
-          where search.started_at >= (date_trunc('day', now() at time zone 'UTC') at time zone 'UTC')
+          where search.started_at >= (date_trunc('day', now() at time zone 'UTC') at time zone 'UTC') and search.counted
         ))::integer`.as("today"),
         sql<number>`(
           select coalesce(sum(refusal.count), 0) from live.refusal as refusal

@@ -149,6 +149,7 @@ interface LiveTables {
     started_at: Generated<Date>;
     finished_at: Date | null;
     outcome: LiveSearchOutcome | null;
+    counted: ColumnType<boolean, never, never>;
     latency_ms: number | null;
     cost_usd: number | null;
   };
@@ -157,10 +158,10 @@ interface LiveTables {
   "live.refusal": { key_id: number; day: ColumnType<Date, never, never>; reason: string; count: number; last_at: Date };
 }
 
-// How a search that started ended. done: it ran to the end. failed: a provider or the database
-// failed. budget: live search's spending limit stopped it. stopped: the visitor left, or it ran
-// out of time.
-export const LIVE_SEARCH_OUTCOMES = ["done", "failed", "budget", "stopped"] as const;
+// How a search that started ended. done: it ran to the end. left: the visitor left before it did.
+// unreadable: its query could not be read into criteria. failed: a provider or the database
+// failed. budget: live search's spending limit stopped it. timed_out: it ran out of time.
+export const LIVE_SEARCH_OUTCOMES = ["done", "left", "unreadable", "failed", "budget", "timed_out"] as const;
 export type LiveSearchOutcome = (typeof LIVE_SEARCH_OUTCOMES)[number];
 
 // What each login can see. The database enforces it: see migrations 0003_firm and 0012_live_search.
@@ -813,6 +814,8 @@ const migrations: Record<string, Migration> = {
           first_opened_at timestamptz,
           last_opened_at timestamptz
         )`.execute(db);
+      // counted: whether a search counts toward its key's searches for the day. One still running
+      // does, and one that ended through the visitor; one that failed on the site's side does not.
       await sql`
         create table live.search (
           id integer generated always as identity primary key,
@@ -821,6 +824,7 @@ const migrations: Record<string, Migration> = {
           started_at timestamptz not null default now(),
           finished_at timestamptz,
           outcome text check (outcome in (${sql.join(LIVE_SEARCH_OUTCOMES.map((outcome) => sql.lit(outcome)))})),
+          counted boolean generated always as (outcome is null or outcome in ('done', 'left', 'unreadable')) stored,
           latency_ms double precision,
           cost_usd double precision
         )`.execute(db);
@@ -911,7 +915,7 @@ const migrations: Record<string, Migration> = {
           perform pg_advisory_xact_lock(hashtext('reserve_spend'));
           select * into v_limits from live.limits();
           select
-            count(*) filter (where s.key_id = v_key.id and s.started_at >= v_today),
+            count(*) filter (where s.key_id = v_key.id and s.started_at >= v_today and s.counted),
             count(*) filter (where s.key_id = v_key.id and s.outcome is null and s.started_at > now() - interval '5 minutes'),
             count(*) filter (where s.outcome is null and s.started_at > now() - interval '5 minutes')
           into v_key_today, v_key_running, v_running
