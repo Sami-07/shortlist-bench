@@ -39,7 +39,7 @@ copy the Secret Key. Hive has no free endpoint for checking a key, so `pnpm chec
 | `pnpm db:logins` | Gives the `bench_pipeline` and `bench_site` roles a login with a random password and writes `PIPELINE_DATABASE_URL` and `SITE_DATABASE_URL` to `.env.local`, without printing them. A login whose variable is already set is only checked |
 | `pnpm generate --size N [--seed S]` | Replaces the fictional firm in the database with N people from seed S (default 1), and stores each brief's answer key |
 | `pnpm notes (--sample \| --all \| --people 3,5,8) --budget D [--rewrite]` | Writes the planned recruiter notes with DeepSeek V4.1 Flash on Hive, checks each person's notes with a word scan and a blind reading by the same model, writes again any that fail, and stores them as chunks. `D` is the most the notes job may spend in total. Safe to stop and run again (see below) |
-| `pnpm notes:eval --budget D` | Measures how many known errors the blind reading and the word scan catch, and how many right notes they reject, on a fixed set of notes. `D` is the most this job may spend in total |
+| `pnpm notes:eval --budget D [--haiku]` | Measures how many known errors the blind reading and the word scan catch, and how many right notes they reject, on a fixed set of notes. `D` is the most this job may spend in total. With `--haiku` it measures the Haiku spot check instead, on the notes with a wrong, lost or added fact and the right ones, and `D` is the most the spot check may spend in total |
 | `pnpm notes:check (--sample \| --people 3,5,8) --budget D --spot N --out page.html [--picks picks.json]` | Checks stored notes with the word scan and, on a fixed random N of them, the Haiku spot check, reports how often people were written again and why, measures tokens and cost, and writes a page for reading them |
 | `pnpm bench` | Runs every brief through every pipeline, scores each against its answer key and saves the run with its settings, results, latency and cost |
 | `pnpm bench:publish <run id>` | Makes a finished run the published run, the only one the Results page shows |
@@ -110,9 +110,12 @@ for what fixed words find reliably: a planned company, year, pay figure or reloc
 company, year, pay figure or place present. Then a blind reading (`src/lib/notes-reading.ts`): a second call to the
 same model at temperature 0, which sees only the notes, never the plan, and lists every fact they state as structured
 data, including hints about job search, moving, pay or the next role, wording that frames a role as a step up, and jobs
-implied without a company. Code compares that list with the plan, both ways, and a level it cannot tell counts as a
-failure. A person whose notes lose, add or change a fact is written again, up to four writes (each read at most
-twice), and then reported. Each write after the first gets the same prompt followed by one line per problem the checks
+implied without a company. A place the person would move to is read in the note's own words, with its district, state
+or country, and code maps it to the one city whose name, district or nickname it names, so the reader needs no
+geography. Code compares that list with the plan, both ways, and a level it cannot tell counts as a failure; the
+writer's own words for a wanted role, such as "wants to lead finance next as a senior director", are not a step up. A
+person whose notes lose, add or change a fact is written again, up to ten writes (each read at most twice), and then
+reported. Each write after the first gets the same prompt followed by one line per problem the checks
 found in the previous write, such as a lowercased name, a planned fact that did not come across or an added one; a
 planned fact is named there only by its kind, company or city, never by the plain words of its value. A damaged record or a reply that fails its last check skips that person, and the run goes
 on; a problem with the whole run, such as the ledger, the disk or Hive refusing the key, stops it.
@@ -123,7 +126,7 @@ be stopped at any point and run again: it never calls again for a done person, r
 reply if the database lost them, at no cost, and a reply saved before its reading only has the reading made. Each call
 is written to that file before it is sent, so a crash between paying and saving is still counted, at its maximum
 cost. A call that gets no reply within two minutes by the wall clock (so a laptop that slept counts as an outage), or
-an HTTP 408, 429 or 5xx, is an outage, not a try: it uses none of the person's four writes or two readings, new calls
+an HTTP 408, 429 or 5xx, is an outage, not a try: it uses none of the person's ten writes or two readings, new calls
 pause, and one call at a time probes Hive, waiting from 2 seconds up to a minute between probes. After 30 minutes
 without an answer the job stops, and running it again carries on. A reading Hive does not answer is made again later
 without writing again, so an outage never throws away a paid write; only two answered readings that cannot be used
@@ -146,15 +149,18 @@ responses stay on disk and rebuild them.
 **Measuring the blind reading.** `pnpm notes:eval --budget D` runs the reading, and the word scan, over a fixed set of
 notes whose errors are known (`scripts/notes-reading-cases.ts`: 130 with an error, real ones from earlier runs and
 planted ones, and 44 that are right) and reports how many errors each catches and how many right notes each rejects.
-The set is never in the prompt. Readings are kept on disk by the note's text. On 2026-12-16 the reading alone caught
-77 of the 130 errors (59.2%) and the reading with the word scan 126 (96.9%); each rejected 3 of the 44 right notes
-(6.8%). The errors include wording faults, such as saying how a fact was said, ending on the call or the note,
+The set is never in the prompt. Readings are kept on disk by the note's text. On 2026-12-16, with places read in the
+note's own words, the reading alone caught 76 of the 130 errors (58.5%) and the reading with the word scan 126
+(96.9%), as before; each rejected 1 of the 44 right notes (2.3%), against 3 before. With `--haiku` the same set
+measures the spot check: it caught 67 of the 68 notes with a wrong, lost or added fact (98.5%) and flagged 7 of the
+44 right ones (15.9%). The errors include wording faults, such as saying how a fact was said, ending on the call or the note,
 labelled fields, a lowercased name, or a sentence a reader cannot follow.
 
 **A second opinion on a sample.** `pnpm notes:check` reads every stored note of the people asked for again with the
 same word scan, and a fixed random `--spot N` of them with a spot check (`src/lib/notes-spot-check.ts`) in which
-Claude Haiku 5.5, a different model family from the writer, reads each note without its plan, with the same
-instructions and comparison as the blind reading. The page marks the other notes as not spot-checked.
+Claude Haiku 5.5, a different model family from the writer, thinks first and then reads each note without its plan,
+with the same instructions and comparison as the blind reading, except that only facts count: sentences it finds
+unclear, and a job it lists with no function or level (such as "her current job"), do not. The page marks the other notes as not spot-checked.
 Readings are kept on disk by the note's text, so a rerun pays only for notes it has not read. It also reports how
 often people were written again and why, the cost per person including readings, and a projection to 20,000 people,
 and writes a page that shows each note next to its planned facts, each marked plain or indirect.

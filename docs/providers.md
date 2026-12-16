@@ -120,7 +120,7 @@ requests a second. `pnpm notes:check` projects $9.93, because it also counts eve
 maximum cost: Hive's documentation does not say whether such calls are billed, so the ledger assumes they are. Hive
 answered HTTP 429 and 408 a few times; the job paused, and those calls used no one's tries. The whole notes job,
 including every pilot run that shaped the prompt and the earlier prompts' notes, cost $1.37. Measuring the blind
-reading on its fixed set of 174 notes (`pnpm notes:eval`) cost $0.27 over all its runs.
+reading on its fixed set of 174 notes (`pnpm notes:eval`) cost $0.35 over all its runs.
 
 **Rewrites told what was wrong (2026-12-16).** Since then a write after the first is told what the checks found in
 the previous one, a relocation pointer through a district has the person move there rather than to its state or
@@ -131,17 +131,28 @@ now never accepted under the newest prompt, against 5 before. On 100 people outs
 the firm (raw replies kept in `.notes/seed-1`, note chunks removed from the database so it holds only the sample),
 58 were accepted on the first write, 31 on the second, 5 on the third, 2 on the fourth and 4 never: **$0.000587 and
 2.73 answered calls per person**, with 71% of prompt tokens cached. Projected to 20,000 people: **about $11.7 and
-54,600 calls**, and about 800 people (4%) never accepted. Most of those never accepted fail on the checks rather
-than on a wrong fact: the blind reading takes a district such as Rathmines, Ireland, or Neve Tzedek, Israel, as
-somewhere other than its city; the word scan flags "her" for a man's sister or daughter; and the reading counts
+54,600 calls**, and about 800 people (4%) never accepted. Most of those never accepted failed on the checks rather
+than on a wrong fact: the blind reading took a district such as Rathmines, Ireland, or Neve Tzedek, Israel, as
+somewhere other than its city; the word scan flagged "her" for a man's sister or daughter; and the reading counted
 "wants to lead finance next as a senior director", the wording the writer was given, as a step up.
 
-The Haiku spot check that reads stored notes back cost $0.000571 a note under the final reading instructions; it read
-165 of a fixed random 200 of the 609 sample notes for $0.094 before its budget stopped it, and the job has spent $0.76
-in all, most of it pilots under earlier notes and instructions. Under these instructions Haiku is a noisy second
-opinion: it flagged 72 of the 165, but 29 of its 30 "lost pay" findings put a figure the note calls pay (such as "The
-pay Simone expects is 240") under other facts instead of pay, and most of the 84 sentences it listed as unclear read
-plainly. Counted with Anthropic's free token counting, a person's whole visible record (profile, past-search lines and
+**Those three checks fixed, and ten writes (2026-12-16).** The reading now reports a place in the note's own words
+and code maps it to its city; "her" or "him" after a sister, daughter or brother in a note with a move is the
+relative's; the writer's own words for a wanted role are not a step up; and a person may be written up to ten times,
+since at worst about a third of third and fourth writes were accepted. The six people never accepted before were
+written again for $0.0029: five on the first write and one (6500) on the third, so all 200 sample people are now
+accepted under the newest prompt. On 100 new people outside the sample, ids spread through the firm (raw replies kept,
+note chunks removed again), 58 were accepted on the first write, 25 on the second, 9 on the third, 5 on the fourth,
+2 on the fifth, 1 on the sixth and none never: **$0.000539 and 2.84 answered calls per person**, with 72% of prompt
+tokens cached. Projected to 20,000 people: **about $10.8 and 56,800 calls, 3.9 hours** at 4 requests a second.
+
+The Haiku spot check that reads stored notes back ran with thinking off at low effort, and was a noisy second opinion:
+it flagged 89 of a fixed random 200 of the 609 sample notes, 33 of them for a figure the note calls pay (such as "The
+pay Simone expects is 240") read as another number, and 95 sentences it listed as unclear read plainly. It now thinks
+first at its default effort (`medium`), and unclear sentences no longer count: it flags 28 of the 200 (14%), none for
+pay, at $0.000784 a note, and on the fixed set of known errors it catches 67 of 68 wrong, lost or added facts and
+flags 7 of 44 right notes, $0.000823 a note. Most of what it still flags is a hint it draws from how the person talks
+about their work, such as "hiring account executives" taken as a job. The job has spent $1.11 in all. Counted with Anthropic's free token counting, a person's whole visible record (profile, past-search lines and
 notes) is a mean of 692 tokens, median 682 and at most 1,128 in the sample, the same for Claude Haiku 5.5 and Sonnet
 5.5.
 
