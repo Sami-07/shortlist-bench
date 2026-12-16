@@ -59,14 +59,18 @@ try {
       writtenOn: testCase.writtenOn,
       kind: testCase.kind,
       recruiter: { name: "", style: "", habits: [] },
-      // The set does not record how each fact was to be worded, so the scan takes the looser check.
-      facts: testCase.facts.map((fact) => ({ ...fact, say: "indirect", how: "" })),
+      facts: testCase.facts.map((fact) => ({ ...fact, say: fact.say ?? "indirect", how: "" })),
       workTopic: null,
       smallTalk: testCase.smallTalk,
       manner: "",
       opening: "",
     };
-    const scan = scanNote(testCase.text, note, FEMININE_FIRST_NAMES.includes(testCase.name.split(" ")[0] ?? "") ? "she" : "he", companies).map((finding) => `${finding.problem} ${finding.kind}: ${finding.detail}`);
+    // Where a case does not record how its facts were to be worded, the scan cannot tell plain
+    // words from words that should have been put another way.
+    const wordingKnown = testCase.facts.every((fact) => fact.say !== undefined);
+    const scan = scanNote(testCase.text, note, { name: testCase.name, pronoun: FEMININE_FIRST_NAMES.includes(testCase.name.split(" ")[0] ?? "") ? "she" : "he" }, companies)
+      .filter((finding) => wordingKnown || finding.kind !== "plain words")
+      .map((finding) => `${finding.problem} ${finding.kind}: ${finding.detail}`);
     const prompt = readingPrompt(testCase.name, [{ ...note, text: testCase.text }]);
     const { body, maxCostUsd } = hiveRequest(prompt, MAX_READING_TOKENS, READING_TEMPERATURE);
     const path = join(cacheDir, `${createHash("sha256").update(body).digest("hex").slice(0, 20)}.json`);

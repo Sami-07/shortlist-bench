@@ -55,6 +55,7 @@ export const NoteReading = z.object({
   implied_jobs: items(z.string()),
   // A reader sometimes invents a kind outside the list; the fields above still hold every fact.
   other: items(z.object({ kind: z.string(), text: z.string() })).transform((items) => items.flatMap((item) => OTHER_KINDS.filter((kind) => kind === item.kind).map((kind) => ({ kind, text: item.text })))),
+  unclear_sentences: items(z.string()),
 });
 export type NoteReading = z.infer<typeof NoteReading>;
 export const EMPTY_READING: NoteReading = {
@@ -68,6 +69,7 @@ export const EMPTY_READING: NoteReading = {
   step_up: [],
   implied_jobs: [],
   other: [],
+  unclear_sentences: [],
 };
 
 const list = (items: readonly string[]) => items.join(", ");
@@ -77,21 +79,23 @@ const list = (items: readonly string[]) => items.join(", ");
 export const READING_INSTRUCTIONS = `You read notes from the CRM of an executive search firm and list, as structured data, the facts each note states about the person. Report what the note says or plainly means, in whatever words it uses. Never guess, never pick the nearest value, and never fill in from general knowledge. Where the note points at a level, function, city or job-search status without making exactly one of them clear, write "${UNCLEAR}".
 
 Fields:
+- unclear_sentences: read each sentence on its own and list, word for word, every one an ordinary reader cannot follow on a first read: words missing so the meaning is lost; words in an order that makes no sense; a phrase joined to a sentence it does not fit, so the whole no longer makes sense; a sentence that stops before its point; a word that is neither English nor a common abbreviation, or a slip that turns it into another word; or a reference to something this note does not say, such as "same view as before", "unchanged" or "no, that was before". Recruiter shorthand is not unclear: dropped subjects, fragments, arrows, run-on sentences, missing apostrophes, small typos, and abbreviations such as cand, conv, w/, re, tbh, imo, fwiw, btw, prob, def, gd, v, f/u, q's or thru, wherever the meaning is still clear.
 - jobs: every job the person holds or held, including one the note gives without a company name or an exact title: the company as written, or as the note describes it; the function, one of ${list(FUNCTIONS)}; the level, one of ${list(LEVELS)}; start_year and end_year as numbers, or null when the note does not give them; current, true when the note says the person holds the job on the note's date and false when it says the job ended. Titles map to levels exactly: "Head of" and "Vice President" are VP, "Senior Vice President" is SVP, any "Chief ... Officer" title is C-level, "Sr. Director" is Senior Director, a plain "Director" is Director. Chief titles give the function too: CTO is Engineering, CPO Product, CRO or Chief Sales Officer Sales, CMO Marketing, CFO Finance, CCO or Chief Customer Officer Customer Success. Use "${NOT_STATED}" when the note gives no level or no function at all, and "${UNCLEAR}" when it gives words that do not name exactly one: "senior", "leadership", "a senior role", "more senior" or "the top of the function" name no level.
 - relocation_cities: the cities the note clearly says the person would move to, each one of ${list(CITIES)}, or "${ELSEWHERE}" for any other place. A district, nickname, state or country counts as a city of the list only when it leaves no doubt which one city is meant. Write "${UNCLEAR}" for a move the note mentions without clearly saying the person would make it, such as one it only calls possible, welcome or pleasant, and for a place that could mean more than one city, or that is a separate town next to a listed city rather than part of it.
 - job_search: "settled" (not looking and would not consider a move now), "open" (not looking, but willing to consider the right role), "actively looking" (looking for a job now: searching, applying, interviewing elsewhere, or leaving), "${NOT_STATED}", or "${UNCLEAR}". Starting a new job is not a job-search status.
-- pay_k: the pay the person expects or wants, in thousands of dollars, both ends of a range, however the figure is written: digits, words, or a bare number given as their pay.
+- pay_k: the pay the person expects or wants, in thousands of dollars, both ends of a range, however the figure is written, in digits or words, but only where the note says in words that the figure is pay, such as pay, salary, comp, compensation, package, base or what the person expects to earn. A figure the note does not call pay, such as one given only as "her number", "a figure" or "the numbers", is not pay: list it in other as a number.
 - next_roles: the roles the note says the person wants next, with function and level as for jobs. The most senior job in a function, reporting to the chief executive, is C-level.
 - company_details: what the note says about a company itself. detail is one of ${list(DETAILS)}. The value is, for a funding stage, one of ${list(STAGES)}; for ownership, one of ${list(OWNERSHIPS)} (money from venture capital investors is venture-backed ownership, not a funding stage); for revenue, one of ${list(REVENUE_BANDS)}; otherwise as written. Words that suggest a stage, size or plans, such as "early-stage", "small" or "pre-IPO", are details too, each listed on its own, unless it only restates a stage the note gives exactly, as "late-stage" restates a D round or later.
-- past_searches: hiring searches the person was in, with this firm or anyone else, including any offer: the client company as written, the role's function and level, the year or null, the furthest stage, whether they were placed, and why not (${list(REASONS)}), or null if placed or not given. Stages, in order: contacted (approached only), screened (a call with the firm, never met the client), interviewed (met the client), shortlisted (on the client's short list after interviews), finalist (final round, last two or three), placed (took the job through the firm).
+- past_searches: hiring searches the person was a candidate in, with this firm or anyone else, including any offer. A search the note says, or lets it seem, the person ran or led rather than was a candidate in is not one: put its words in implied_jobs. For each: the client company as written, the role's function and level, the year or null, the furthest stage, whether they were placed, and why not (${list(REASONS)}), or null if placed or not given. Stages, in order: contacted (approached only), screened (a call with the firm, never met the client), interviewed (met the client), shortlisted (on the client's short list after interviews), finalist (final round, last two or three), placed (took the job through the firm).
 - step_up: the note's own words wherever it says or implies that a job, held or wanted, is a promotion, a step up, a move to a higher level, or the person's first at some level, or that the person has not yet reached a level. Wanting a role at a level, even the most senior one, is not a step up by itself: only wording that frames the level as somewhere the person is going counts, such as a role called their next step to or up to a level, wanting to make, get to, reach or move up to a level, a first, an eventual or one-day goal, a jump, a move that is or is not sideways, or a judgement of whether the person is ready for a level.
 - implied_jobs: the note's own words wherever it implies something about the person's current or earlier title, level or job without stating it as a job above, such as a change from what they had before, moving into, being made or becoming a title at a company they had already joined (which implies an earlier, different job there), or a wish that only makes sense from another level.
 - other: only things of these kinds that no field above holds: place (where the person lives, comes from or travels; family in a city they would move to is part of that move), time (a date, season or length of time the note states or implies beyond the years given in jobs and searches, including any word for how long a job has lasted, short or long; a job held since its start year is not one), number (any other number), job search hint, moving hint (a hint, guess or denial about moving home to another place), pay hint, next role hint (a hint, guess or denial about those). A line saying that pay, a job search, a move or a next role was not discussed is a hint of that kind.
 
-Leave out the note's own date given above it, the call itself (whether it was short or long, how it went), how the person came across, their views on their work and how they do it unless these state a fact of a kind above, small talk with any times or numbers in it, and the recruiter's own plans or opinions, such as following up or rating the person. A hiring search or an offer, even one only hinted at, goes in past_searches. Each list is empty when the note says nothing of that kind; most notes have nothing in step_up, implied_jobs or other.`;
+Leave out the note's own date given above it, the call itself (whether it was short or long, how it went), how the person came across, their views on their work and how they do it unless these state a fact of a kind above, small talk with any times or numbers in it, and the recruiter's own plans or opinions, such as following up or rating the person. A hiring search or an offer, even one only hinted at, goes in past_searches. Each list is empty when the note says nothing of that kind; most notes have nothing in step_up, implied_jobs, other or unclear_sentences.`;
 
 // Every field filled in, so the model keeps their exact names. It shows the form only.
 const EXAMPLE: NoteReading = {
+  unclear_sentences: [],
   jobs: [{ company: "Example Labs", function: "Sales", level: "VP", start_year: 2021, end_year: null, current: true }],
   relocation_cities: ["Boston"],
   job_search: "open",
@@ -124,6 +128,7 @@ const object = (properties: Record<string, unknown>) => ({ type: "object", prope
 const array = (items: Record<string, unknown>) => ({ type: "array", items });
 const seat = { function: strings([...FUNCTIONS, NOT_STATED, UNCLEAR]), level: strings([...LEVELS, NOT_STATED, UNCLEAR]) };
 export const READING_SCHEMA = object({
+  unclear_sentences: array({ type: "string" }),
   jobs: array(object({ company: { type: "string" }, ...seat, start_year: nullable({ type: "integer" }), end_year: nullable({ type: "integer" }), current: { type: "boolean" } })),
   relocation_cities: array(strings([...CITIES, ELSEWHERE, UNCLEAR])),
   job_search: strings(JOB_SEARCH),
@@ -257,6 +262,7 @@ export function compareReading(reading: NoteReading, note: NoteInput): Finding[]
   const climbs = seats.some((low) => seats.some((high) => high.startYear > low.startYear && LEVELS.indexOf(high.level) > LEVELS.indexOf(low.level)));
   if (!climbs) for (const words of reading.step_up) add("step up", words);
   for (const words of reading.implied_jobs) add("implied job", words);
+  for (const sentence of reading.unclear_sentences) if (sentence.trim() !== "") add("unclear sentence", sentence);
 
   // A hint restates a planned fact when the note plans one of its kind. Numbers and dates count
   // only when the plan does not give them.

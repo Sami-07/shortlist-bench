@@ -13,6 +13,7 @@ const nothing: NoteReading = {
   step_up: [],
   implied_jobs: [],
   other: [],
+  unclear_sentences: [],
 };
 const note = (facts: FactDetail[], smallTalk: string | null): NoteInput => ({
   seq: 1,
@@ -141,6 +142,11 @@ describe("comparing a blind reading of a note with its plan", () => {
     expect(compare({ relocation_cities: ["London"], other: [{ kind: "moving hint", text: "sister in Hackney" }] }, [london])).toEqual([]);
     expect(compare({ job_search: "settled", other: [{ kind: "moving hint", text: "would never move house" }] }, [settled])).toEqual(["added other"]);
     expect(compare({ other: [{ kind: "moving hint", text: "might look at Lisbon" }] }, [])).toEqual(["added other"]);
+  });
+
+  it("rejects a note with a sentence a reader cannot understand", () => {
+    expect(compare({ unclear_sentences: ["that was her re"] }, [])).toEqual(["added unclear sentence"]);
+    expect(compare({ unclear_sentences: [" "] }, [])).toEqual([]);
   });
 });
 

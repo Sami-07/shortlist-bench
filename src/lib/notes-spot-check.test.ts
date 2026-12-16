@@ -20,6 +20,7 @@ const nothing: NoteReading = {
   step_up: [],
   implied_jobs: [],
   other: [],
+  unclear_sentences: [],
 };
 
 const message = (reading: NoteReading, inputTokens = 900) =>
