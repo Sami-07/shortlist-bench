@@ -861,7 +861,8 @@ const migrations: Record<string, Migration> = {
       // the spend ledger while it runs, which every search must find room for before it starts
       // (live.start_search). That last is measured: in December 2026 a criteria check reserved at
       // most $0.0055, so 50 of them, the parse ($0.003) and the rerank ($0.015) come to about
-      // $0.29. Anthropic's cap is every job's (PROVIDER_CAP_USD in src/lib/spend.ts, where the
+      // $0.29. The budgets are small while the benchmark comes first on the account; the owner sets
+      // the final ones. Anthropic's cap is every job's (PROVIDER_CAP_USD in src/lib/spend.ts, where the
       // owner's jobs pass it to reserve_spend); a test keeps the two equal. To change one, replace
       // this function in a new migration.
       await sql`
@@ -870,7 +871,7 @@ const migrations: Record<string, Migration> = {
           link_at_once integer, total_usd double precision, day_usd double precision, search_usd double precision, anthropic_cap_usd double precision
         )
         language sql immutable set search_path = '' as $$
-          select 3, 3::double precision, 1.5::double precision, 0.3::double precision, 15::double precision
+          select 3, 1.5::double precision, 1::double precision, 0.3::double precision, 15::double precision
         $$`.execute(db);
 
       // Opens an access link: says whether its key works, and if it does, records when the link was

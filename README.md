@@ -500,10 +500,11 @@ rows. A query must be 1 to 300 characters of plain text on one line. It reaches 
 read into criteria, and code checks every criterion against fixed fields and values.
 
 The search then runs the full funnel on Haiku with the examples' settings (`src/lib/live-search.ts`) and streams its
-stages to the page as lines of JSON: the criteria, the people sent to the criteria check, then the ranking with its
-time and cost. A plain streamed response is the simplest transport a Vercel function offers for this; the route sets
+stages to the page as lines of JSON: the criteria, the people sent to the criteria check, each person's check as it
+ends, then the final ranking with its time and cost. The rows keep the order they were sent in while checks arrive,
+then take the final order with one notice; a row the visitor has open is kept where it is on screen. A plain streamed response is the simplest transport a Vercel function offers for this; the route sets
 `maxDuration` to 150 seconds, inside the Hobby plan's 300. When the visitor leaves, or 90 seconds pass, the search
-reserves no new paid call. A visitor who leaves is recorded at once (`live.leave_search`), so the search stops counting
+reserves no new paid call and starts no new check. A visitor who leaves is recorded at once (`live.leave_search`), so the search stops counting
 as running while its calls in flight finish; `vercel.json` turns on request cancellation for the route so Vercel
 reports a closed connection straight away, and `after()` keeps the function alive until the search is logged. Its end
 is logged with its outcome (`done`, `left`, `unreadable`, `failed`, `budget` or `timed_out`), its latency as the
@@ -514,12 +515,12 @@ a provider's words, and the host's log gets only the search's id and the kind of
 provider's reply. The page says that searches are logged.
 
 Live search spends as its own ledger job, `live-search`, so visitors cannot spend the benchmark's budget. Its limits
-are set in one place, the database function `live.limits()` in migration `0012_live_search`: $3 in all, $1.50 per UTC
+are set in one place, the database function `live.limits()` in migration `0012_live_search`: $1.50 in all, $1 per UTC
 day, three searches at once per key, and $0.30 as the most one search can hold in the ledger while it runs. A search
 costs about $0.03, but it reserves the most each call could cost before making it, about $0.30 for the criteria check
 of 50 people, the parse and the rerank. A search starts only if the budgets, and Anthropic's $15 cap, have room for
 that and for every search still running, so nobody sees half a search and then a budget refusal. With the default of
-10 searches a day per key, one key spends about $0.30 a day, and the $1.50 day allows about 50 searches across keys.
+10 searches a day per key, one key spends about $0.30 a day, and the $1 day allows about 30 searches across keys.
 
 The website searches through `bench_pipeline`, like every pipeline, and does everything else through `bench_live`,
 which can read no table: it can only open a link (`live.open_link`), read a key's daily number
