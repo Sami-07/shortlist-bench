@@ -1,7 +1,7 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { liveDatabase, livePipelineDatabase } from "@/lib/db";
 import { readProviderEnv } from "@/lib/env";
-import { ACCESS_COOKIE, errorKind, openLiveSearch, runLiveSearch, type Opened } from "@/lib/live-search";
+import { ACCESS_COOKIE, ACCESS_COOKIE_OPTIONS, errorKind, openLiveSearch, runLiveSearch, type Opened } from "@/lib/live-search";
 
 // Vercel's Hobby plan allows a function up to 300 seconds (checked 2026-12-17). A search takes 10
 // to 35 seconds and starts no paid call after 90 (SEARCH_TIME_LIMIT_MS); this leaves calls still
@@ -38,7 +38,7 @@ export async function POST(request: NextRequest) {
   if (!opened.ok) {
     const refusal = NextResponse.json({ message: opened.message }, { status: opened.status, headers: { "Cache-Control": "no-store" } });
     // A key that no longer works is dropped, so the page shows the locked box from the next visit.
-    if (opened.status === 403) refusal.cookies.set(ACCESS_COOKIE, "", { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: 0 });
+    if (opened.status === 403) refusal.cookies.set(ACCESS_COOKIE, "", { ...ACCESS_COOKIE_OPTIONS, maxAge: 0 });
     return refusal;
   }
 

@@ -30,10 +30,11 @@ const VOYAGE_TIER = "1";
 
 export const MAX_QUERY_LENGTH = 300;
 
-// The cookie that keeps an access link's key after the link is opened. The __Host- prefix makes the
-// browser keep it only if it is Secure, for the whole site and this host alone.
+// The cookie that keeps an access link's key after the link is opened, for 90 days. The __Host-
+// prefix makes the browser keep it only if it is Secure, for the whole site and this host alone;
+// httpOnly keeps it from the page's scripts.
 export const ACCESS_COOKIE = "__Host-live-key";
-export const ACCESS_COOKIE_DAYS = 90;
+export const ACCESS_COOKIE_OPTIONS = { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: 90 * 24 * 60 * 60 } as const;
 
 // A query is untrusted text. It only ever reaches the model as quoted data to be read into
 // criteria, which code then checks against fixed fields and values.
