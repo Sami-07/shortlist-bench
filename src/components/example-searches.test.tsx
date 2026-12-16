@@ -37,7 +37,7 @@ describe("the example searches", () => {
 
     expect(shown).toContain("“was a CMO at a devtools company”");
     expect(shown).toContain("Time 4.2 s Cost $0.0015 Models called claude-haiku-5-5");
-    expect(shown).toContain("This search was run on 17 Dec 2026 with the full_funnel_haiku pipeline. Commit abc1234");
+    expect(shown).toContain("This search was run on 17 Dec 2026 with the Full funnel (Haiku) pipeline. Commit abc1234");
     expect(shown).not.toContain("Run for real");
   });
 
