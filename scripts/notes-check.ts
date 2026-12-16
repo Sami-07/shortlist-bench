@@ -267,7 +267,7 @@ function personSection(person: PersonReport, why: string | null): string {
       return `<div class="note" id="p${person.id}n${note.input.seq}">
   <div class="meta">Note ${note.input.seq} · ${html(note.input.writtenOn)} · ${note.input.kind === "call" ? "call summary" : "note"} · ${html(note.input.recruiter.name)} · ${words} words · work topic: ${html(note.input.workTopic ?? "none")} · personal topic: ${html(note.input.smallTalk ?? "none")} · manner: ${html(note.input.manner)}</div>
   <div class="cols">
-    <div><h4>Facts it should carry</h4><ul>${note.input.facts.map((fact) => `<li><span class="say ${fact.say}">${fact.say}</span> ${html(describeFact(fact, person.pronoun))}</li>`).join("") || "<li>none: work topic, manner and personal topic only</li>"}</ul></div>
+    <div><h4>Facts it should carry</h4><ul>${note.input.facts.map((fact) => `<li><span class="say ${fact.say}">${fact.say}</span> ${html(describeFact(fact, person.pronoun))}<div class="how">Writer told: ${html(fact.how)}</div></li>`).join("") || "<li>none: work topic, manner and personal topic only</li>"}</ul></div>
     <div><h4>The note as written</h4><p class="text">${note.text === null ? `<span class="bad">missing</span>` : html(note.text)}</p></div>
   </div>
   <div class="cols checks">
@@ -311,13 +311,14 @@ h4 { margin: 0.5em 0 0.2em; font-size: 0.85em; text-transform: uppercase; color:
 .text { white-space: pre-wrap; background: #f8f8f6; padding: 0.5em; border-radius: 4px; margin: 0; }
 .say { display: inline-block; min-width: 4.5em; text-align: center; border-radius: 4px; font-size: 0.75em; padding: 0 4px; margin-right: 4px; }
 .say.plain { background: #e5e7eb; color: #374151; } .say.indirect { background: #dbeafe; color: #1e40af; }
+.how { color: #555; font-size: 0.85em; margin: 0.15em 0 0.4em 5.2em; }
 .ok { color: #15803d; } .bad { color: #b91c1c; } .warn { color: #b45309; }
 ul { margin: 0.2em 0; padding-left: 1.2em; }
 pre { white-space: pre-wrap; background: #f4f4f4; padding: 0.5em; font-size: 0.85em; }
 </style></head><body>
 <h1>Notes sample</h1>
 <p>Each person below shows, note by note, the facts the note should carry in plain words, the note as the notes model wrote it, and what the checks found.</p>
-<p>Next to each fact, <span class="say plain">plain</span> means the note was asked to say it in the words a search would use, such as "would relocate to London". <span class="say indirect">indirect</span> means it was asked to say the same fact another way that a careful reader still takes in exactly one way, such as "happy to move to the UK, sister lives in Hackney". About a third of facts are plain. Company names, years, pay inside its band and the level of a title are always exact.</p>
+<p>Next to each fact, <span class="say plain">plain</span> means the note was asked to say it in the words a search would use, such as "would relocate to London". <span class="say indirect">indirect</span> means it was asked to say the same fact another way that a careful reader still takes in exactly one way, such as "happy to move to the UK, sister lives in Hackney". About a third of facts are plain. Company names, years, pay inside its band and the level of a title are always exact. Under each fact, "Writer told" is the instruction the notes model got for it: the hidden fact for pay is a band, and code picks the one figure inside it that the writer is told to give; indirect wording such as "the Lion City" for Singapore or "the most senior finance job" for CFO is asked for on purpose.</p>
 <p>Every note here passed two checks inside the writing job before it was kept: a word scan for planned companies, years, pay figures and cities, and a blind reading by the same notes model, which saw the notes without their plan and listed their facts for code to compare with the plan. A person whose notes failed either was written again, and the line under their name says why. Below each note are two checks run afterwards: the same word scan, and, for a fixed random part of the notes, a reading by Claude Haiku, a different model family, which thinks before it answers, compared with the plan in the same way except that it counts only facts that leaked in or got lost, not sentences it finds unclear. The other notes are marked "not spot-checked". Both checks can raise false alarms; a person with any finding is marked "problem".</p>
 <h2>Summary</h2>
 <ul>${summary.map((line) => `<li>${html(line)}</li>`).join("")}</ul>
