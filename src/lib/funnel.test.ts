@@ -132,12 +132,11 @@ describe("the funnel", () => {
 
   it("reranks only the top of the pool, both depths set in the funnel's settings", async () => {
     const settings = { ...FUNNEL_SETTINGS, poolSize: 4, rerankDepth: 2 };
-    const calls: Parameters<typeof funnel>[2]["calls"] = [];
 
-    const found = await funnel(pipeline, { query: PAST_SEAT_QUERY, limit: 10, people: null }, { voyage, parse: parsingAs(pastSeat), calls }, settings);
+    const found = await funnel(pipeline, { query: PAST_SEAT_QUERY, limit: 10, people: null }, { voyage, parse: parsingAs(pastSeat), clock: () => performance.now() }, settings);
 
     expect(found.people).toHaveLength(4);
-    const rerank = calls.filter((call) => call.model === "rerank-3");
+    const rerank = found.calls.filter((call) => call.model === "rerank-3");
     expect(rerank).toHaveLength(1);
     expect(rerank[0]?.inputTokens).toBeGreaterThan(0);
     expect(found.reranked).toBe(2);
@@ -149,6 +148,35 @@ describe("the funnel", () => {
     expect(result.usage.calls.map((call) => call.model).toSorted()).toEqual(["claude-haiku-5-5", "rerank-3", "voyage-4"]);
     expect(result.usage.costUsd).toBeCloseTo(result.usage.calls.reduce((sum, call) => sum + call.costUsd, 0), 12);
     expect(result.latencyMs).toBeGreaterThan(0);
+  });
+
+  it("times the slower branch less its own excluded wait, so a rate-limit wait in one hides no time in the other", async () => {
+    let clock = 0;
+    // Parsing takes 3000 ms. The embedding waits 4000 ms for the rate limit, then takes 500 ms. The rerank takes 200 ms.
+    const parse: QueryParser = async (query) => {
+      const parsed = await parsingAs([{ kind: "semantic", field: "relocation", value: ["Chicago"], mustHave: true }])(query);
+      clock = 3000;
+      return { ...parsed, call: { ...parsed.call, excludedMs: 0 } };
+    };
+    const timedVoyage: Voyage = {
+      ...voyage,
+      embed: async (texts, inputType) => {
+        // With no seat criteria the structured lane makes no query, so the parsing branch has ended by now.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const embedded = await voyage.embed(texts, inputType);
+        clock = 4500;
+        return { ...embedded, call: { ...embedded.call, excludedMs: 4000 } };
+      },
+      rerank: async (query, documents) => {
+        const reranked = await voyage.rerank(query, documents);
+        clock += 200;
+        return { ...reranked, calls: reranked.calls.map((call) => ({ ...call, excludedMs: 0 })) };
+      },
+    };
+
+    const result = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, { voyage: timedVoyage, parse, clock: () => clock });
+
+    expect(result.latencyMs).toBe(3000 + 200);
   });
 
   it("needs a query parser", async () => {

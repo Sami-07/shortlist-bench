@@ -38,8 +38,7 @@ export const FUNNEL_SETTINGS: FunnelSettings = {
 };
 
 export type FunnelRequest = { query: string; limit: number; people: number[] | null };
-// calls collects every paid call the search makes, in the order they finish.
-export type FunnelDeps = { voyage: Voyage; parse: QueryParser; calls: ProviderCall[] };
+export type FunnelDeps = { voyage: Voyage; parse: QueryParser; clock: () => number };
 export type FunnelResult = {
   // The reranked people first, best first, then the rest of the pool in merged order. A score is
   // the reranker's for the first `reranked` people and the merge score after them.
@@ -48,10 +47,14 @@ export type FunnelResult = {
   criteria: Criterion[];
   // The people each lane found, in the lane's order.
   lanes: { structured: number[]; notes: number[] };
+  // What the search would take with no excluded waits: the slower of the two branches, then the
+  // merge and rerank.
+  latencyMs: number;
+  calls: ProviderCall[];
 };
 
-// The funnel: parse the query into criteria, search a structured lane and a notes lane in
-// parallel, merge them into one pool, and rerank the top of the pool.
+// The funnel: parse the query into criteria for a structured lane while a notes lane searches the
+// whole query, then merge the two lanes into one pool and rerank the top of it.
 export async function funnel(
   db: Kysely<PipelineDatabase>,
   request: FunnelRequest,
@@ -60,47 +63,52 @@ export async function funnel(
 ): Promise<FunnelResult> {
   const { query, people } = request;
 
-  // 1. Parse the query, and embed it, at the same time.
-  const parsing = parseQuery(deps, query);
-  const embedding = embedQuery(deps, query);
-
-  // 2. The two lanes. The structured lane starts once the criteria are back, the notes lane once
-  // the query is embedded; neither waits for the other.
-  const [criteria, structured, notes] = await Promise.all([
-    parsing,
-    parsing.then((parsed) => structuredLane(db, parsed, people, settings)),
-    // The notes lane: Hybrid over every chunk for the whole query, with no filter, so it finds
-    // people whose work history is stale or incomplete.
-    embedding.then(async (embedded) => {
-      const rows = await hybrid(db, { query, embedding: embedded, people, laneDepth: settings.notesLaneDepth, limit: settings.notesDepth });
+  // Steps 1 and 2 run as two branches at the same time, and neither waits for the other.
+  const [structured, notes] = await Promise.all([
+    // 1. Parse the query into criteria, then search the structured lane with them.
+    timed(deps.clock, async (calls) => {
+      const { criteria, call } = await deps.parse(query);
+      calls.push(call);
+      return { criteria, found: await structuredLane(db, criteria, people, settings) };
+    }),
+    // 2. Embed the query, then search the notes lane: Hybrid over every chunk for the whole query,
+    // with no filter, so it finds people whose work history is stale or incomplete.
+    timed(deps.clock, async (calls) => {
+      const { embeddings, call } = await deps.voyage.embed([query], "query");
+      calls.push(call);
+      const embedding = JSON.stringify(embeddings[0]);
+      const rows = await hybrid(db, { query, embedding, people, laneDepth: settings.notesLaneDepth, limit: settings.notesDepth });
       return rows.map((row) => row.person_id);
     }),
   ]);
 
-  // 3. Merge the lanes into one pool.
-  const pool = mergeLanes(structured, notes, settings);
+  const ranking = await timed(deps.clock, async (calls) => {
+    // 3. Merge the lanes into one pool.
+    const pool = mergeLanes(structured.value.found, notes.value, settings);
 
-  // 4. Rerank the top of the pool.
-  const ranked = await rerankTop(db, deps, query, pool, settings);
+    // 4. Rerank the top of the pool; the rest of the pool follows in merged order.
+    const top = pool.slice(0, settings.rerankDepth).map((person) => ({ person_id: person.personId }));
+    const reranked = await rerank(db, deps.voyage, query, top, calls);
+    return { reranked: reranked.length, people: [...reranked.map((row) => ({ personId: row.person_id, score: row.score })), ...pool.slice(settings.rerankDepth)] };
+  });
 
   return {
-    people: ranked.people.slice(0, request.limit),
-    reranked: Math.min(ranked.reranked, request.limit),
-    criteria,
-    lanes: { structured: structured.map((entry) => entry.personId), notes },
+    people: ranking.value.people.slice(0, request.limit),
+    reranked: Math.min(ranking.value.reranked, request.limit),
+    criteria: structured.value.criteria,
+    lanes: { structured: structured.value.found.map((entry) => entry.personId), notes: notes.value },
+    latencyMs: Math.max(structured.latencyMs, notes.latencyMs) + ranking.latencyMs,
+    calls: [...structured.calls, ...notes.calls, ...ranking.calls],
   };
 }
 
-async function parseQuery(deps: FunnelDeps, query: string): Promise<Criterion[]> {
-  const { criteria, call } = await deps.parse(query);
-  deps.calls.push(call);
-  return criteria;
-}
-
-async function embedQuery(deps: FunnelDeps, query: string): Promise<string> {
-  const { embeddings, call } = await deps.voyage.embed([query], "query");
-  deps.calls.push(call);
-  return JSON.stringify(embeddings[0]);
+// Runs part of a search and measures it as search() measures a whole pipeline: from start to end,
+// less what its paid calls' latency leaves out (see ProviderCall).
+async function timed<T>(clock: () => number, work: (calls: ProviderCall[]) => Promise<T>) {
+  const started = clock();
+  const calls: ProviderCall[] = [];
+  const value = await work(calls);
+  return { value, calls, latencyMs: clock() - started - calls.reduce((sum, call) => sum + call.excludedMs, 0) };
 }
 
 type StructuredEntry = { personId: number; rank: number };
@@ -216,22 +224,4 @@ function mergeLanes(structured: StructuredEntry[], notes: number[], settings: Fu
     .map(([personId, score]) => ({ personId, score }))
     .sort((a, b) => b.score - a.score || a.personId - b.personId)
     .slice(0, settings.poolSize);
-}
-
-// The reranker reads the top rerankDepth people of the pool; the rest of the pool follows them in
-// merged order.
-async function rerankTop(
-  db: Kysely<PipelineDatabase>,
-  deps: FunnelDeps,
-  query: string,
-  pool: RankedPerson[],
-  settings: FunnelSettings,
-): Promise<{ people: RankedPerson[]; reranked: number }> {
-  const top = pool.slice(0, settings.rerankDepth).map((person) => ({ person_id: person.personId }));
-  const reranked = await rerank(db, deps.voyage, query, top, deps.calls);
-  const people = [
-    ...reranked.map((row) => ({ personId: row.person_id, score: row.score })),
-    ...pool.slice(settings.rerankDepth),
-  ];
-  return { people, reranked: reranked.length };
 }

@@ -28,8 +28,9 @@ export const RERANK_DEPTH = 100;
 // people limits a search to those people, for a run on a sample; leave it out to search everyone.
 export type SearchRequest = { pipeline: PipelineName; query: string; limit: number; people?: number[] };
 export type Usage = { costUsd: number; calls: ProviderCall[] };
-// latencyMs is the whole search less what each paid call's latency leaves out (see ProviderCall):
-// the rate limit comes from the account's tier and the ledger is our bookkeeping, not the pipeline.
+// latencyMs is how long the search would take without what each paid call's latency leaves out
+// (see ProviderCall): the rate limit comes from the account's tier and the ledger is our
+// bookkeeping, not the pipeline.
 // The funnel also returns the criteria it parsed and the people each of its lanes found.
 export type SearchResult = {
   pipeline: PipelineName;
@@ -51,13 +52,22 @@ export async function search(
   request: SearchRequest,
   { voyage, parse, clock = () => performance.now() }: SearchDeps = {},
 ): Promise<SearchResult> {
-  const started = clock();
   const people = request.people ?? null;
-  const calls: ProviderCall[] = [];
   const needVoyage = () => {
     if (!voyage) throw new Error(`The ${pipelineLabel(request.pipeline)} pipeline needs a Voyage client`);
     return voyage;
   };
+  const usage = (calls: ProviderCall[]) => ({ costUsd: calls.reduce((sum, call) => sum + call.costUsd, 0), calls });
+
+  // The funnel runs two branches at the same time, so it measures its own latency.
+  if (request.pipeline === "funnel") {
+    if (!parse) throw new Error("The Funnel retrieval pipeline needs a query parser");
+    const found = await funnel(db, { query: request.query, limit: request.limit, people }, { voyage: needVoyage(), parse, clock });
+    return { pipeline: "funnel", people: found.people, latencyMs: found.latencyMs, usage: usage(found.calls), criteria: found.criteria, lanes: found.lanes };
+  }
+
+  const started = clock();
+  const calls: ProviderCall[] = [];
   const embedQuery = async () => {
     const { embeddings, call } = await needVoyage().embed([request.query], "query");
     calls.push(call);
@@ -65,7 +75,6 @@ export async function search(
   };
 
   let ranked: { person_id: number; score: number }[];
-  let funnelDetails: Pick<SearchResult, "criteria" | "lanes"> = {};
   switch (request.pipeline) {
     case "keyword":
       ranked = (
@@ -92,13 +101,6 @@ export async function search(
       ranked = await rerank(db, needVoyage(), request.query, top, calls);
       break;
     }
-    case "funnel": {
-      if (!parse) throw new Error("The Funnel retrieval pipeline needs a query parser");
-      const found = await funnel(db, { query: request.query, limit: request.limit, people }, { voyage: needVoyage(), parse, calls });
-      ranked = found.people.map((person) => ({ person_id: person.personId, score: person.score }));
-      funnelDetails = { criteria: found.criteria, lanes: found.lanes };
-      break;
-    }
   }
 
   const excludedMs = calls.reduce((sum, call) => sum + call.excludedMs, 0);
@@ -106,7 +108,6 @@ export async function search(
     pipeline: request.pipeline,
     people: ranked.map((row) => ({ personId: row.person_id, score: row.score })),
     latencyMs: clock() - started - excludedMs,
-    usage: { costUsd: calls.reduce((sum, call) => sum + call.costUsd, 0), calls },
-    ...funnelDetails,
+    usage: usage(calls),
   };
 }
