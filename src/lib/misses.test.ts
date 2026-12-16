@@ -115,6 +115,31 @@ describe("working out a pipeline's misses", () => {
     expect(plain?.reason).toBe("no_clear_reason");
   });
 
+  it("counts a variant title only when it drops the function's name, for a brief that tests the function alone", async () => {
+    const d6 = BRIEFS.find((brief) => brief.id === "D6");
+    if (!d6?.rule.candidacy || d6.rule.candidacy.search.level !== undefined) throw new Error("D6 is not a brief about past searches of one function");
+    // Rosa was screened, and lost over pay, in the firm's one past search, for a VP Customer Success.
+    const firm = structuredClone(fixture);
+    firm.searches = [{ id: 1, function: "Customer Success", level: "VP", companyId: 4, year: 2020 }];
+    const rosa = firm.people[3];
+    const rosaProfile = firm.visible.people[3];
+    if (!rosa || !rosaProfile) throw new Error("Rosa is not in the fixture");
+    rosa.candidacies = [{ searchId: 1, stage: "screened", reason: "compensation" }];
+    const misses = async (role: string) => {
+      rosaProfile.pastSearches = [{ searchId: 1, year: 2020, text: `${role}, Umber Digital, 2020. screened, not placed: comp` }];
+      await writeFirm(owner, firm, BRIEFS);
+      const key = answerKey(d6.rule, firm);
+      expect(key).toEqual([4]);
+      const records = await readRecords(pipeline, key);
+      return workOutMisses({ rule: d6.rule, firm, ranking: [1, 2], answerKey: key, detail: null, truth: null, records, passHardFilters: new Set() });
+    };
+
+    expect((await misses("VP of Customer Success"))[0]?.reason).toBe("no_clear_reason");
+    await close();
+    ({ owner, pipeline, close } = await openTestDatabases());
+    expect((await misses("VP, CS"))[0]?.detail).toBe('The past search the brief asks about is written "VP, CS" in their past-search entry, not "VP Customer Success".');
+  });
+
   it("names a title variant when the job's row is not written in its plain title", async () => {
     const firm = structuredClone(fixture);
     const row = firm.visible.people[MEI - 1]?.workHistory[0];

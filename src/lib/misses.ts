@@ -24,7 +24,8 @@ const CUTOFF = 100;
 //    and headline; only a note tells of it.
 // 4. note_only: some fact the brief tests is stated only in a note.
 // 5. title_variant: every place that writes a title the brief tests, a job's row or a past
-//    search's role, writes a variant of it, not the plain one.
+//    search's role, writes a variant of it, not the plain one; for a brief that tests the function
+//    alone, a variant that drops the function's name.
 // 6. no_clear_reason: none of these.
 // check_wrong is the reason for someone a full funnel did put in its top 100 but whose criteria
 // check failed them on a must-have that is true, so they are not misses by recall.
@@ -184,12 +185,16 @@ function missReason({ rule, firm, detail, passHardFilters }: MissInput, personId
   }
 
   // Each place in the record that writes a title the brief tests: a job's row, or the role of a
-  // past search. The generator writes a title in its plain form or one of its variants.
+  // past search. The generator writes a title in its plain form or one of its variants. A brief
+  // that tests the function alone is hidden only by a variant that drops the function's name, as
+  // "VP, Eng" does; "VP of Engineering" still says it.
   const person = firm.people[personId - 1];
   const visible = firm.visible.people[personId - 1];
   if (!person || !visible) throw new Error(`Person ${personId} is not in the firm`);
   const testsJob = rule.seat?.function !== undefined || rule.seat?.levels !== undefined;
+  const jobLevel = rule.seat?.levels !== undefined;
   const testsSearch = rule.candidacy?.search.function !== undefined || rule.candidacy?.search.level !== undefined;
+  const searchLevel = rule.candidacy?.search.level !== undefined;
   const titles = facts
     .flatMap((fact) => fact.ways.flat())
     .flatMap((support) => {
@@ -197,7 +202,7 @@ function missReason({ rule, firm, detail, passHardFilters }: MissInput, personId
         const held = person.seats[support.seat];
         const row = visible.workHistory[support.seat];
         if (!held || !row) throw new Error(`Person ${personId} has no seat or row ${support.seat + 1}`);
-        return [{ what: "job", where: "work history", written: row.title, plain: titleVariants(held.function, held.level)[0] }];
+        return [{ what: "job", where: "work history", written: row.title, plain: titleVariants(held.function, held.level)[0], level: jobLevel, jobFunction: held.function }];
       }
       if (support.kind === "past_search" && testsSearch) {
         const search = firm.searches.find((known) => known.id === support.searchId);
@@ -207,12 +212,13 @@ function missReason({ rule, firm, detail, passHardFilters }: MissInput, personId
         // No variant of a role holds another of the same role, so the one in the entry is the role.
         const written = variants.find((variant) => entry.text.includes(variant));
         if (!written) throw new Error(`The past-search entry of person ${personId} for search ${search.id} names no title of its role`);
-        return [{ what: "past search", where: "past-search entry", written, plain: variants[0] }];
+        return [{ what: "past search", where: "past-search entry", written, plain: variants[0], level: searchLevel, jobFunction: search.function }];
       }
       return [];
     });
   const [first] = titles;
-  if (first && titles.every((title) => title.written !== title.plain)) {
+  const hides = (title: (typeof titles)[number]) => title.written !== title.plain && (title.level || !title.written.includes(title.jobFunction));
+  if (first && titles.every(hides)) {
     return { reason: "title_variant", detail: `The ${first.what} the brief asks about is written "${first.written}" in their ${first.where}, not "${first.plain}".` };
   }
 
