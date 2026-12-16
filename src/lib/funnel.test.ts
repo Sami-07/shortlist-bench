@@ -29,11 +29,16 @@ const visible = (id: number, name: string, workHistory: VisiblePerson["workHisto
   return { id, name, headline: `${current?.title} at company ${current?.companyId}`, location: "Chicago", workHistory, pastSearches: [] };
 };
 
-// The test fixture plus two people. Ivo Petrov was VP Engineering at the Series B fintech Kestrel
+// The test fixture plus three people. Ivo Petrov was VP Engineering at the Series B fintech Kestrel
 // Labs, but from 2010 to 2014. Nadia Haddad's profile is stale: it still shows her Director of
 // Sales job at Umber Digital, and only a note says she is now VP Sales at a cybersecurity company.
+// Tomas Novak was Director of Engineering at Sable Pay, a Series D+ fintech, from 2018 to 2023.
 const firm: Firm = {
   ...fixture,
+  companies: [
+    ...fixture.companies,
+    { id: 5, industry: "fintech", stage: "Series D+", ownership: "venture-backed", revenue: "$100-500M", headcount: "501 to 1,000", hq: "Chicago" },
+  ],
   people: [
     ...fixture.people,
     facts(5, [
@@ -41,10 +46,15 @@ const firm: Firm = {
       { function: "Engineering", level: "Director", companyId: 4, startYear: 2014, endYear: null },
     ]),
     facts(6, [{ function: "Sales", level: "Director", companyId: 4, startYear: 2019, endYear: null }]),
+    facts(7, [{ function: "Engineering", level: "Director", companyId: 5, startYear: 2018, endYear: 2023 }]),
   ],
-  notePlans: [...fixture.notePlans, [], []],
+  notePlans: [...fixture.notePlans, [], [], []],
   visible: {
     ...fixture.visible,
+    companies: [
+      ...fixture.visible.companies,
+      { id: 5, name: "Sable Pay", industry: "fintech", stage: "Series D+", ownership: "venture-backed", revenue: "$100-500M", headcount: "501 to 1,000", hq: "Chicago" },
+    ],
     people: [
       ...fixture.visible.people,
       visible(5, "Ivo Petrov", [
@@ -52,6 +62,7 @@ const firm: Firm = {
         { companyId: 4, title: "Director of Engineering", startYear: 2014, endYear: null },
       ]),
       visible(6, "Nadia Haddad", [{ companyId: 4, title: "Director of Sales", startYear: 2019, endYear: null }]),
+      visible(7, "Tomas Novak", [{ companyId: 5, title: "Director of Engineering", startYear: 2018, endYear: 2023 }]),
     ],
   },
 };
@@ -107,11 +118,13 @@ describe("the funnel", () => {
     expect(result.lanes?.structured).not.toContain(5);
   });
 
-  it("keeps a title variant: a Head of Engineering is not excluded from a search for a VP", async () => {
+  it("keeps people whose title or company details do not match in the structured lane, ranked lower", async () => {
     const result = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, { voyage, parse: parsingAs(pastSeat) });
 
-    expect(result.lanes?.structured).toEqual([3, 2]);
-    expect(ids(result.people)).toContain(2);
+    // Mei Tanaka matches every criterion. Lars Jensen is Head of Engineering, read as VP, at a fintech
+    // whose stage the record lacks. Tomas Novak is a Director at a Series D+ fintech.
+    expect(result.lanes?.structured).toEqual([3, 2, 7]);
+    expect(ids(result.people)).toContain(7);
   });
 
   it("rescues a stale profile through the notes lane, which ignores the hard filters", async () => {
