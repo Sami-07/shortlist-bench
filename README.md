@@ -39,9 +39,11 @@ copy the Secret Key. Hive has no free endpoint for checking a key, so `pnpm chec
 | `pnpm db:migrate` | Brings the database schema up to date |
 | `pnpm db:logins` | Gives the `bench_pipeline` and `bench_site` roles a login with a random password and writes `PIPELINE_DATABASE_URL` and `SITE_DATABASE_URL` to `.env.local`, without printing them. A login whose variable is already set is only checked |
 | `pnpm generate --size N [--seed S]` | Replaces the fictional firm in the database with N people from seed S (default 1), and stores each brief's answer key |
-| `pnpm notes (--sample \| --all \| --people 3,5,8) --budget D [--rewrite]` | Writes the planned recruiter notes with DeepSeek V4.1 Flash on Hive, checks each person's notes with a word scan and a blind reading by the same model, writes again any that fail, and stores them as chunks. `D` is the most the notes job may spend in total. Safe to stop and run again (see below) |
+| `pnpm notes (--sample \| --all \| --people 3,5,8) --budget D [--rewrite] [--failed]` | Writes the planned recruiter notes with DeepSeek V4.1 Flash on Hive, checks each person's notes with a word scan and a blind reading by the same model, writes again any that fail, and stores them as chunks. `D` is the most the notes job may spend in total. `--failed` gives the chosen people who used up their ten writes ten more, once (see below). Safe to stop and run again (see below) |
 | `pnpm notes:eval --budget D [--haiku]` | Measures how many known errors the blind reading and the word scan catch, and how many right notes they reject, on a fixed set of notes. `D` is the most this job may spend in total. With `--haiku` it measures the Haiku spot check instead, on the notes with a wrong, lost or added fact and the right ones, and `D` is the most the spot check may spend in total |
 | `pnpm notes:check (--sample \| --people 3,5,8) --budget D --spot N --out page.html [--picks picks.json]` | Checks stored notes with the word scan and, on a fixed random N of them, the Haiku spot check, reports how often people were written again and why, measures tokens and cost, and writes a page for reading them |
+| `pnpm notes:check --all --budget D --spot N --out flagged.txt` | Checks every stored note with the word scan and a fixed random N of them with the Haiku spot check, prints how many people have all their planned notes, the scan's findings and the share the spot check flags, and lists every flagged note with its facts and the reason in `flagged.txt`. Counts no tokens and draws no page |
+| `pnpm notes:evidence` | Prints every person in a dev or test answer key, and tested fact, that their finished visible record does not support. Free: no model calls |
 | `pnpm embed (--sample \| --all \| --people 3,5,8) --budget D [--voyage-tier free\|1]` | Embeds with Voyage every chunk text of those people that has no embedding yet, after printing the projected tokens, cost and time. `D` is the most the embed job may spend in total, at list price. Safe to stop and run again |
 | `pnpm bench [--set dev\|test] [--family N] [--pipeline keyword,vector,hybrid,hybrid_rerank,funnel] [--sample] [--budget D] [--parse-budget P] [--voyage-tier free\|1]` | Runs the chosen briefs (default all) through the chosen pipelines (default all), scores each against its answer key and saves the run with its settings, results, latency, token usage and cost. `--sample` searches only the 200 people of the notes sample. `D`, the most the bench may spend in total, is needed when a pipeline calls Voyage. `P`, the most the funnel's query parsing may spend on Anthropic in total (ledger job `funnel-parse`), is needed for the funnel |
 | `pnpm bench:publish <run id>` | Makes a finished run the published run, the only one the Results page shows |
@@ -116,7 +118,12 @@ implied without a company. A place the person would move to is read in the note'
 or country, and code maps it to a city only when nothing is left but that one city's names and joining words, so the
 reader needs no geography. Code compares that list with the plan, both ways, and a level it cannot tell counts as a
 failure; the writer's own words for a wanted role, such as "wants to lead finance next as a senior director", are not a
-step up. A person whose notes lose, add or change a fact is written again, up to ten writes (each read at most twice),
+step up. A job read with no function and no level, such as "her current job", states no fact. The reader sees all of a
+person's notes at once and sometimes fills a note's "where she is now" in with the job from another note, so the job
+the person held on the note's date does not count against a note that names neither its company nor any of its
+titles. The word scan lets a company detail said plainly use its own words once beside a detail meant to be put
+another way, such as a listed company's stage and ownership, and does not take a city's other name, such as
+Haight-Ashbury, for the company Ashbury Solutions. A person whose notes lose, add or change a fact is written again, up to ten writes (each read at most twice),
 and then reported. Each write after the first gets the same prompt followed by one line per problem the checks found in
 the previous write, such as a lowercased name, a planned fact that did not come across or an added one; a line never
 quotes the plain words of a fact meant to be put another way, and a misread job or past search is named by its company
@@ -144,6 +151,13 @@ message names the file and says it is safe to delete only if no notes job is run
 prompt, or that no longer pass the current word scan, stay until `--rewrite` asks for them again; notes whose facts
 have changed are reported and never kept silently.
 
+A person whose ten writes all fail is reported and left without notes; a rerun does not pay for them again. With
+`--failed`, each such person among those chosen first has their saved writes checked again with the current checks,
+newest first: one that passes is accepted at no cost, or for the price of its reading when it never had one. If none
+passes they get one more round of ten writes, marked as round 2 in their raw file, each told what was wrong with the
+write before. Nobody else is written again, and a second round that fails is final: running `--failed` again pays
+nothing for them. Stopping and rerunning carries on the same round.
+
 Notes cost money, so `pnpm generate` keeps them: it replaces every other table the generator owns but leaves note
 chunks and the people they belong to, and refuses to run if the new firm would make any stored note wrong (another
 seed, a size without those people, or a changed plan). To drop notes on purpose, delete their chunks; the raw
@@ -159,15 +173,29 @@ measures the spot check: it caught 67 of the 68 notes with a wrong, lost or adde
 44 right ones (15.9%). The errors include wording faults, such as saying how a fact was said, ending on the call or the note,
 labelled fields, a lowercased name, or a sentence a reader cannot follow.
 
+**Every tested fact has evidence.** The firm's own tests show that the visible record and the note plan together
+carry every hidden fact a brief can test. A note the job accepts has been read back by the blind reading with every
+planned fact found, so for those notes that is not checked again. What acceptance does not cover is whether a person
+has accepted notes at all, whether they are stored as accepted, and notes accepted under an older prompt, whose
+looser checks may have let a fact slip. `pnpm notes:evidence` checks those for everyone in a dev or test answer key:
+each tested fact must come from the CRM's own fields or from such a note (an older prompt's note has its saved
+reading compared with its plan again). It does not check that the blind reading itself was right; the spot check
+measures that.
+
 **A second opinion on a sample.** `pnpm notes:check` reads every stored note of the people asked for again with the
 same word scan, and a fixed random `--spot N` of them with a spot check (`src/lib/notes-spot-check.ts`) in which
 Claude Haiku 5.5, a different model family from the writer, thinks first and then reads each note without its plan,
 with the same instructions and comparison as the blind reading, except that only facts count: sentences it finds
-unclear, and a job it lists with no function or level (such as "her current job"), do not. The page marks the other notes as not spot-checked.
+unclear do not. The page marks the other notes as not spot-checked.
 Readings are kept on disk by the note's text, so a rerun pays only for notes it has not read. It also reports how
 often people were written again and why, the cost per person including readings, and a projection to 20,000 people,
 and writes a page that shows each note next to its planned facts, each marked plain or indirect with the instruction
-the writer was given for it, such as the one pay figure code picked inside the band.
+the writer was given for it, such as the one pay figure code picked inside the band. With `--all` it checks the whole
+firm instead: the word scan over every stored note and the spot check over a fixed random `--spot N` of them, each
+note's place in that choice drawn from its own random stream so the choice holds as notes are added. It prints who
+has all their planned notes and the findings, and lists each flagged note with its planned facts and the reason in
+`--out` for reading by hand. The spot check flagged about 14% of good sample notes, mostly reading talk about work as a
+hint, so read the flagged notes before quoting its share as a leak rate.
 
 **Pipelines cannot read the hidden facts, and the database enforces it.** Hidden facts live in the `hidden` schema, the
 visible record in `visible`, and stored runs in `bench`. There are three logins:
