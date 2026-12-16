@@ -22,7 +22,7 @@ const exampleOf = (briefId: string): StoredExample => ({
         rerankScore: 0.8,
         outcome: "checked",
         problem: null,
-        results: [{ pass: true, quote: "would move to Singapore", source: { kind: "note", date: "2025-03-02" }, unproven: false }],
+        results: [{ pass: true, quote: "would move to Singapore", source: { kind: "note", date: "2025-03-02" }, partId: "note 1", unproven: false }],
         passesMustHaves: true,
       },
     ],

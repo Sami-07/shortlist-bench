@@ -191,9 +191,9 @@ export function readCheckReply(message: MessageReply, criteria: Criterion[], rec
     const quote = answer.quote.trim() === "" ? null : answer.quote.trim();
     const match = quote === null ? null : matchQuote(quote, record.parts, answer.source.trim());
     const part = record.parts.find((candidate) => candidate.id === match?.partId) ?? null;
-    if (part) results.push({ pass: answer.pass, quote, source: part.evidence, unproven: false });
-    else if (answer.pass) results.push({ pass: false, quote, source: null, unproven: true });
-    else results.push({ pass: false, quote: null, source: null, unproven: false });
+    if (part) results.push({ pass: answer.pass, quote, source: part.evidence, partId: part.id, unproven: false });
+    else if (answer.pass) results.push({ pass: false, quote, source: null, partId: null, unproven: true });
+    else results.push({ pass: false, quote: null, source: null, partId: null, unproven: false });
   }
   if (reply.data.checks.length !== criteria.length) return failed("failed", `the reply has ${reply.data.checks.length} checks for ${criteria.length} criteria`);
   return { personId: record.personId, outcome: "checked", problem: null, results };

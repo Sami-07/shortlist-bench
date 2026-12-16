@@ -27,7 +27,7 @@ const checked = (personId: number, rank: number, rest: Partial<CheckedPerson>): 
   rerankScore: 0.5,
   outcome: "checked",
   problem: null,
-  results: criteria.map(() => ({ pass: false, quote: null, source: null, unproven: false })),
+  results: criteria.map(() => ({ pass: false, quote: null, source: null, partId: null, unproven: false })),
   passesMustHaves: false,
   ...rest,
 });
@@ -66,16 +66,16 @@ describe("the ranked people", () => {
       checked(7, 1, {
         passesMustHaves: true,
         results: [
-          { pass: true, quote: "VP Sales", source: { kind: "profile" }, unproven: false },
-          { pass: true, quote: "2019 to 2022", source: { kind: "past_search", year: 2021 }, unproven: false },
-          { pass: true, quote: "Happy to move to Singapore.", source: { kind: "note", date: "2025-03-02" }, unproven: false },
+          { pass: true, quote: "VP Sales", source: { kind: "profile" }, partId: "profile", unproven: false },
+          { pass: true, quote: "2019 to 2022", source: { kind: "past_search", year: 2021 }, partId: "past search 1", unproven: false },
+          { pass: true, quote: "Happy to move to Singapore.", source: { kind: "note", date: "2025-03-02" }, partId: "note 1", unproven: false },
         ],
       }),
       checked(9, 2, {
         results: [
-          { pass: false, quote: null, source: null, unproven: false },
-          { pass: true, quote: "Kestrel Labs (fintech, Series B)", source: { kind: "company", name: "Kestrel Labs" }, unproven: false },
-          { pass: false, quote: null, source: null, unproven: false },
+          { pass: false, quote: null, source: null, partId: null, unproven: false },
+          { pass: true, quote: "Kestrel Labs (fintech, Series B)", source: { kind: "company", name: "Kestrel Labs" }, partId: "company 1", unproven: false },
+          { pass: false, quote: null, source: null, partId: null, unproven: false },
         ],
       }),
     ]);
@@ -94,9 +94,9 @@ describe("the ranked people", () => {
     const shown = render([
       checked(7, 1, {
         results: [
-          { pass: false, quote: "SVP Sales since 2019", source: null, unproven: true },
-          { pass: false, quote: "left in 2018", source: null, unproven: false },
-          { pass: false, quote: null, source: null, unproven: false },
+          { pass: false, quote: "SVP Sales since 2019", source: null, partId: null, unproven: true },
+          { pass: false, quote: "left in 2018", source: null, partId: null, unproven: false },
+          { pass: false, quote: null, source: null, partId: null, unproven: false },
         ],
       }),
     ]);
@@ -147,9 +147,9 @@ describe("the ranked people", () => {
           checked(7, 1, {
             passesMustHaves: true,
             results: [
-              { pass: true, quote: "VP Sales", source: { kind: "profile" }, unproven: false },
-              { pass: true, quote: "Location: Austin", source: { kind: "profile" }, unproven: false },
-              { pass: false, quote: null, source: null, unproven: false },
+              { pass: true, quote: "VP Sales", source: { kind: "profile" }, partId: "profile", unproven: false },
+              { pass: true, quote: "Location: Austin", source: { kind: "profile" }, partId: "profile", unproven: false },
+              { pass: false, quote: null, source: null, partId: null, unproven: false },
             ],
           }),
           checked(9, 2, {}),
@@ -198,9 +198,9 @@ describe("an opened record", () => {
         checked={[
           checked(7, 1, {
             results: [
-              { pass: true, quote: "VP Sales", source: { kind: "profile" }, unproven: false },
-              { pass: false, quote: "Location: Austin", source: null, unproven: true },
-              { pass: true, quote: "“move to  Singapore”", source: { kind: "note", date: "2025-03-02" }, unproven: false },
+              { pass: true, quote: "VP Sales", source: { kind: "profile" }, partId: "profile", unproven: false },
+              { pass: false, quote: "Location: Austin", source: null, partId: null, unproven: true },
+              { pass: true, quote: "“move to  Singapore”", source: { kind: "note", date: "2025-03-02" }, partId: "note 1", unproven: false },
             ],
           }),
         ]}
@@ -223,6 +223,37 @@ describe("an opened record", () => {
   });
 });
 
+describe("a quote in an opened record", () => {
+  it("is marked in the part the check found it in, even when another part has the same words or the same date", () => {
+    const twoNotes: ShownPerson = {
+      ...person(7, "Amara Okafor"),
+      parts: [
+        { id: "profile", evidence: { kind: "profile" }, heading: "the CRM's profile", text: "Open to Singapore roles." },
+        { id: "note 1", evidence: { kind: "note", date: "2025-03-02" }, heading: "a recruiter's note written on 2025-03-02", text: "Open to Singapore roles." },
+        { id: "note 2", evidence: { kind: "note", date: "2025-03-02" }, heading: "a call summary written on 2025-03-02", text: "Open to Singapore roles." },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      <RankedPeople
+        criteria={criteria}
+        checked={[
+          checked(7, 1, {
+            results: [
+              { pass: false, quote: null, source: null, partId: null, unproven: false },
+              { pass: false, quote: null, source: null, partId: null, unproven: false },
+              { pass: true, quote: "Open to Singapore", source: { kind: "note", date: "2025-03-02" }, partId: "note 2", unproven: false },
+            ],
+          }),
+        ]}
+        people={[twoNotes]}
+      />,
+    );
+    const record = html.slice(html.indexOf("Full record"));
+
+    expect([...record.matchAll(/<p[^>]*>(.*?)<\/p>/g)].map((match) => match[1]?.includes("<mark"))).toEqual([false, false, true]);
+  });
+});
+
 describe("an opened record with two quotes that share words", () => {
   it("marks them as one stretch of the text, with nothing repeated or lost", () => {
     const html = renderToStaticMarkup(
@@ -231,9 +262,9 @@ describe("an opened record with two quotes that share words", () => {
         checked={[
           checked(7, 1, {
             results: [
-              { pass: true, quote: "VP Sales at Company", source: { kind: "profile" }, unproven: false },
-              { pass: true, quote: "Company 7\nLocation", source: { kind: "profile" }, unproven: false },
-              { pass: false, quote: null, source: null, unproven: false },
+              { pass: true, quote: "VP Sales at Company", source: { kind: "profile" }, partId: "profile", unproven: false },
+              { pass: true, quote: "Company 7\nLocation", source: { kind: "profile" }, partId: "profile", unproven: false },
+              { pass: false, quote: null, source: null, partId: null, unproven: false },
             ],
           }),
         ]}

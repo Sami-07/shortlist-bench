@@ -48,9 +48,9 @@ describe("reading the model's checks of one person", () => {
       problem: null,
       results: [
         // "VP Sales" only appears inside "SVP Sales", so the quote is not in the record.
-        { pass: false, quote: "VP Sales, Ferro Freight", source: null, unproven: true },
-        { pass: true, quote: "Ferro Freight (logistics)", source: { kind: "profile" }, unproven: false },
-        { pass: true, quote: 'Would "happily move" to Singapore.', source: { kind: "note", date: "2025-03-02" }, unproven: false },
+        { pass: false, quote: "VP Sales, Ferro Freight", source: null, partId: null, unproven: true },
+        { pass: true, quote: "Ferro Freight (logistics)", source: { kind: "profile" }, partId: "profile", unproven: false },
+        { pass: true, quote: 'Would "happily move" to Singapore.', source: { kind: "note", date: "2025-03-02" }, partId: "note 1", unproven: false },
       ],
     });
   });
@@ -67,9 +67,9 @@ describe("reading the model's checks of one person", () => {
     );
 
     expect(check.results).toEqual([
-      { pass: false, quote: "SVP Sales", source: { kind: "profile" }, unproven: false },
-      { pass: false, quote: null, source: null, unproven: false },
-      { pass: false, quote: null, source: null, unproven: false },
+      { pass: false, quote: "SVP Sales", source: { kind: "profile" }, partId: "profile", unproven: false },
+      { pass: false, quote: null, source: null, partId: null, unproven: false },
+      { pass: false, quote: null, source: null, partId: null, unproven: false },
     ]);
   });
 

@@ -269,7 +269,7 @@ describe("the benchmark harness", () => {
             personId: record.personId,
             outcome: "checked",
             problem: null,
-            results: criteria.map(() => ({ pass: record.personId === 2, quote: null, source: null, unproven: false })),
+            results: criteria.map(() => ({ pass: record.personId === 2, quote: null, source: null, partId: null, unproven: false })),
           })),
           calls: [],
           latencyMs: 1,

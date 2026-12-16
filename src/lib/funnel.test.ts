@@ -269,7 +269,7 @@ describe("the funnel", () => {
         const checks = records.map((record): PersonCheck => {
           if (record.personId === refusing) return { personId: record.personId, outcome: "refused", problem: "refused", results: [] };
           const pass = passing.includes(record.personId);
-          return { personId: record.personId, outcome: "checked", problem: null, results: criteria.map(() => ({ pass, quote: null, source: null, unproven: false })) };
+          return { personId: record.personId, outcome: "checked", problem: null, results: criteria.map(() => ({ pass, quote: null, source: null, partId: null, unproven: false })) };
         });
         checks.forEach((check) => onCheck?.(check));
         const call = { provider: "anthropic" as const, model: "claude-haiku-5-5", inputTokens: 3000, outputTokens: 400, costUsd: 0.0005, latencyMs: 2000, excludedMs: 0 };

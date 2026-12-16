@@ -62,7 +62,7 @@ describe("the truth of a person's criteria", () => {
 describe("the check's agreement with the hidden facts", () => {
   it("counts verdicts against known truth by field, leaving out unknown truth and people not checked", () => {
     const criteria = [must("level", "VP"), must("industry", "fintech")];
-    const result = (pass: boolean): CriterionResult => ({ pass, quote: null, source: null, unproven: false });
+    const result = (pass: boolean): CriterionResult => ({ pass, quote: null, source: null, partId: null, unproven: false });
     const checked = (personId: number, outcome: CheckedPerson["outcome"], passes: boolean[]): CheckedPerson => ({
       personId,
       rank: personId,

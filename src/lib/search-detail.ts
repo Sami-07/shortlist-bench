@@ -23,6 +23,10 @@ export const CriterionResult = z.object({
   pass: z.boolean(),
   quote: z.string().nullable(),
   source: EvidenceSource.nullable(),
+  // The id of the record part the quote was found in (see src/lib/visible-record.ts), or null with
+  // source. Two notes can share a date, so source alone cannot say which part to mark. Checks saved
+  // before it was recorded have none.
+  partId: z.string().nullable().default(null),
   unproven: z.boolean(),
 });
 export type CriterionResult = z.infer<typeof CriterionResult>;

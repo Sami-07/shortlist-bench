@@ -241,15 +241,14 @@ function PersonRecord({ person, results }: { person: ShownPerson; results: Crite
 
 type Range = { start: number; end: number };
 
-// Where each found quote sits in the record, by part id: the part the quote's source names is
-// searched first, as the criteria check does.
+// Where each found quote sits in the record, by part id: only in the part the check found it in.
 function quoteMarks(person: ShownPerson, results: CriterionResult[]): Map<string, Range[]> {
   const marks = new Map<string, Range[]>();
-  for (const { quote, source } of results) {
-    if (quote === null || source === null) continue;
-    const cited = person.parts.find((part) => JSON.stringify(part.evidence) === JSON.stringify(source));
-    const match = matchQuote(quote, person.parts, cited?.id ?? "");
-    if (match) marks.set(match.partId, [...(marks.get(match.partId) ?? []), { start: match.start, end: match.end }]);
+  for (const { quote, partId } of results) {
+    const part = person.parts.find((candidate) => candidate.id === partId);
+    if (quote === null || !part) continue;
+    const match = matchQuote(quote, [part], part.id);
+    if (match) marks.set(part.id, [...(marks.get(part.id) ?? []), { start: match.start, end: match.end }]);
   }
   return marks;
 }
