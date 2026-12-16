@@ -68,6 +68,17 @@ describe("the word scan", () => {
     expect(kinds(scan(`Mina builds his own plans. ${filler}`, []))).toEqual(["added pronoun"]);
   });
 
+  it("takes the other pronoun as a relative's when a move points at a city through that relative", () => {
+    const felix = { name: "Felix Moreau", pronoun: "he" } as const;
+    const scanFelix = (text: string, facts: FactDetail[]) => kinds(scanNote(`${text} ${filler}`, note(facts), felix, companies));
+    expect(scanFelix("Felix would move to Hackney, in the UK, where his grown-up daughter lives, to be near her.", [london])).toEqual([]);
+    expect(scanFelix("His sister lives in Hackney, in the UK, and he'd move there for her as well.", [london])).toEqual([]);
+    expect(kinds(scan("Her brother lives in Hackney, in the UK, and Mina would move there to be near him.", [london]))).toEqual([]);
+    expect(scanFelix("His sister lives in Hackney, in the UK, and she would move there to be near her.", [london])).toEqual(["added pronoun"]);
+    expect(scanFelix("Felix would move to Hackney, in the UK, to be near her.", [london])).toEqual(["added pronoun"]);
+    expect(scanFelix("His sister is his biggest fan and he talks to her often.", [])).toEqual(["added pronoun"]);
+  });
+
   it("finds the writer's instructions or stage directions copied into a note", () => {
     expect(kinds(scan(`Mentioned in passing while on another subject that she runs reviews weekly. ${filler}`, []))).toEqual(["added leak"]);
     expect(kinds(scan(`Wants to lead sales next, without naming the title itself. ${filler}`, []))).toEqual(["added leak", "added leak"]);

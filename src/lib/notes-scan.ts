@@ -166,9 +166,16 @@ export function scanNote(text: string, note: NoteInput, person: { name: string; 
     if (fact.kind === "pay" && figures.length > 0) add("plain words", figures.map((k) => `${k}k`).join(", "));
   }
 
-  const otherPronoun = person.pronoun === "she" ? /\b(he|him|his|himself)\b/i : /\b(she|her|hers|herself)\b/i;
-  const wrong = text.match(otherPronoun);
-  if (wrong) add("pronoun", wrong[0]);
+  // A move may point at a city through a sister, daughter or brother who lives there, so after
+  // that relative in the same sentence "near her" or "near him" is about them.
+  const otherPronoun = person.pronoun === "she" ? /\b(he|him|his|himself)\b/gi : /\b(she|her|hers|herself)\b/gi;
+  const relative = person.pronoun === "she" ? { word: /\bbrother\b/i, pronoun: "him" } : { word: /\b(?:sister|daughter)\b/i, pronoun: "her" };
+  const moves = note.facts.some((fact) => fact.kind === "relocation");
+  const wrong = text
+    .split(/[.;!?\n]/)
+    .flatMap((sentence) => [...sentence.matchAll(otherPronoun)].map((match) => ({ sentence, match })))
+    .find(({ sentence, match }) => !(moves && match[0].toLowerCase() === relative.pronoun && relative.word.test(sentence.slice(0, match.index))));
+  if (wrong) add("pronoun", wrong.match[0]);
 
   for (const length of text.match(/\b(?:\d+|ten|fifteen|twenty|thirty|forty|forty-five|sixty)[ -]min(?:ute)?s?\b|\b(?:half|an|one|two|whole|full|a (?:[a-z]+ )?[a-z]+)(?: an)?[ -]hour\b/gi) ?? []) {
     add("time", length);
