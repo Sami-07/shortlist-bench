@@ -120,9 +120,21 @@ every write and reading made for them. A person counts as done once an accepted 
 be stopped at any point and run again: it never calls again for a done person, rebuilds their chunks from the saved
 reply if the database lost them, at no cost, and a reply saved before its reading only has the reading made. Each call
 is written to that file before it is sent, so a crash between paying and saving is still counted, at its maximum
-cost. A 429 waits and retries, at most a minute for each `retry-after`, and a 405 (out of credit) stops the job. Only one notes job runs at a time. Notes written
-by an older prompt stay until `--rewrite` asks for them again; notes whose facts have changed are reported and never
-kept silently.
+cost. A call that gets no reply within two minutes by the wall clock (so a laptop that slept counts as an outage), or
+an HTTP 408, 429 or 5xx, is an outage, not a try: it uses none of the person's four writes or two readings, new calls
+pause, and one call at a time probes Hive, waiting from 2 seconds up to a minute between probes. After 30 minutes
+without an answer the job stops, and running it again carries on. A reading Hive does not answer is made again later
+without writing again, so an outage never throws away a paid write; only two answered readings that cannot be used
+count against the write. A 405 (out of credit) or a rejected key stops the job at once, and the
+report always gives the first cause of a stop. Database steps that are safe to repeat are retried for about two
+minutes when the connection drops, and a dropped connection is replaced rather than ending the process; a call's
+reserved cost stays in the ledger at its maximum until its real cost replaces it, so a cost is never lost. The job
+prints a progress line every 30 seconds (people done, rate, time left, spend and share of prompt tokens cached) and a
+final report however it ends. Only one notes job runs at a time: it holds `.notes/seed-<seed>/.lock`, which records
+its process id and start time, and a lock whose process has ended is taken over; when the lock is in the way the
+message names the file and says it is safe to delete only if no notes job is running. Notes written by an older
+prompt, or that no longer pass the current word scan, stay until `--rewrite` asks for them again; notes whose facts
+have changed are reported and never kept silently.
 
 Notes cost money, so `pnpm generate` keeps them: it replaces every other table the generator owns but leaves note
 chunks and the people they belong to, and refuses to run if the new firm would make any stored note wrong (another
@@ -130,9 +142,12 @@ seed, a size without those people, or a changed plan). To drop notes on purpose,
 responses stay on disk and rebuild them.
 
 **Measuring the blind reading.** `pnpm notes:eval --budget D` runs the reading, and the word scan, over a fixed set of
-notes whose errors are known (`scripts/notes-reading-cases.ts`: 62 with an error, real ones from earlier runs and
-planted ones, and 46 that are right) and reports how many errors each catches and how many right notes each rejects.
-The set is never in the prompt. Readings are kept on disk by the note's text.
+notes whose errors are known (`scripts/notes-reading-cases.ts`: 130 with an error, real ones from earlier runs and
+planted ones, and 44 that are right) and reports how many errors each catches and how many right notes each rejects.
+The set is never in the prompt. Readings are kept on disk by the note's text. On 2026-12-16 the reading alone caught
+77 of the 130 errors (59.2%) and the reading with the word scan 126 (96.9%); each rejected 3 of the 44 right notes
+(6.8%). The errors include wording faults, such as saying how a fact was said, ending on the call or the note,
+labelled fields, a lowercased name, or a sentence a reader cannot follow.
 
 **A second opinion on a sample.** `pnpm notes:check` reads every stored note of the people asked for again with the
 same word scan, and a fixed random `--spot N` of them with a spot check (`src/lib/notes-spot-check.ts`) in which
