@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { BRIEFS, type Brief } from "./briefs";
 import { CheckSettings, type CriteriaChecker } from "./criteria-check";
-import { checkAccuracy, searchTruth, truthFacts } from "./criteria-truth";
+import { factAgreement, searchTruth, truthFacts } from "./criteria-truth";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
 import type { HiddenFacts } from "./facts";
 import { CHECK_DEPTH } from "./full-funnel";
@@ -338,18 +338,18 @@ async function runSearches({ owner, pipeline, voyage, parse, checkers, hidden }:
 const percent = (share: number) => `${(share * 100).toFixed(1)}%`;
 
 // One line on a full funnel's criteria check: how many people it checked, how many it could not,
-// how many passes lacked a quote in the record, and how often its verdicts agreed with the truth.
+// how many passes lacked a quote in the record, and how often its verdicts agreed with the hidden facts.
 function checkSummary(detail: SearchDetail, truth: CriteriaTruth): string {
   const notChecked = detail.checked.filter((person) => person.outcome !== "checked");
   const unproven = detail.checked.flatMap((person) => person.results).filter((result) => result.unproven).length;
-  const accuracy = checkAccuracy(detail, truth);
-  const scored = accuracy.reduce((sum, field) => sum + field.scored, 0);
-  const correct = accuracy.reduce((sum, field) => sum + field.correct, 0);
-  const fields = accuracy.map((field) => `${field.field} ${field.correct}/${field.scored}`).join(", ");
+  const agreement = factAgreement(detail, truth);
+  const scored = agreement.reduce((sum, field) => sum + field.scored, 0);
+  const agree = agreement.reduce((sum, field) => sum + field.agree, 0);
+  const fields = agreement.map((field) => `${field.field} ${field.agree}/${field.scored}`).join(", ");
   const problems = notChecked.map((person) => `${person.personId} ${person.outcome}`).join(", ");
   return (
     `criteria check: ${detail.checked.length} people, ${detail.checked.filter((person) => person.passesMustHaves).length} pass every must-have; ` +
-    `${scored === 0 ? "nothing scored" : `${percent(correct / scored)} agree with the truth (${fields})`}; ` +
+    `${scored === 0 ? "nothing scored" : `${percent(agree / scored)} agree with the hidden facts (${fields})`}; ` +
     `${unproven} unproven passes; ${notChecked.length} not checked${problems ? ` (${problems})` : ""}` +
     (detail.timing ? `; ${detail.timing.retrievalMs.toFixed(0)} ms retrieval, ${detail.timing.readMs.toFixed(0)} ms reading records, ${detail.timing.checkMs.toFixed(0)} ms checking` : "")
   );

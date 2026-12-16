@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BRIEFS } from "./briefs";
-import { checkAccuracy, criteriaTruth, truthFacts } from "./criteria-truth";
+import { criteriaTruth, factAgreement, truthFacts } from "./criteria-truth";
 import type { PersonFacts, Seat } from "./facts";
 import type { Criterion } from "./funnel-criteria";
 import type { CheckedPerson, CriterionResult } from "./search-detail";
@@ -59,7 +59,7 @@ describe("the truth of a person's criteria", () => {
   });
 });
 
-describe("the check's accuracy", () => {
+describe("the check's agreement with the hidden facts", () => {
   it("counts verdicts against known truth by field, leaving out unknown truth and people not checked", () => {
     const criteria = [must("level", "VP"), must("industry", "fintech")];
     const result = (pass: boolean): CriterionResult => ({ pass, quote: null, source: null, unproven: false });
@@ -83,9 +83,9 @@ describe("the check's accuracy", () => {
       { personId: 3, truth: [true, true] },
     ];
 
-    expect(checkAccuracy(detail, truth)).toEqual([
-      { field: "level", scored: 2, correct: 1, falsePass: 1, falseFail: 0, unscored: 0 },
-      { field: "industry", scored: 1, correct: 0, falsePass: 0, falseFail: 1, unscored: 1 },
+    expect(factAgreement(detail, truth)).toEqual([
+      { field: "level", scored: 2, agree: 1, falsePass: 1, falseFail: 0, unscored: 0 },
+      { field: "industry", scored: 1, agree: 0, falsePass: 0, falseFail: 1, unscored: 1 },
     ]);
   });
 });

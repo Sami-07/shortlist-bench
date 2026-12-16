@@ -106,12 +106,14 @@ function rulePart(field: Criterion["field"], rule: Rule): Rule | null {
   }
 }
 
-export type CheckAccuracy = { field: Criterion["field"]; scored: number; correct: number; falsePass: number; falseFail: number; unscored: number };
+export type FactAgreement = { field: Criterion["field"]; scored: number; agree: number; falsePass: number; falseFail: number; unscored: number };
 
-// How often the check's pass or fail agreed with the truth, per criterion field, over the people it
-// checked. People whose check was refused, cut off or failed have no verdicts, so they are left out.
-export function checkAccuracy(detail: SearchDetail, truth: CriteriaTruth): CheckAccuracy[] {
-  const byField = new Map<Criterion["field"], CheckAccuracy>();
+// How often the check's pass or fail agreed with the hidden facts, per criterion field, over the
+// people it checked. This is not the check's accuracy alone: a criterion the parser got wrong, or
+// a company detail the visible record does not show, also counts against it. People whose check
+// was refused, cut off or failed have no verdicts, so they are left out.
+export function factAgreement(detail: SearchDetail, truth: CriteriaTruth): FactAgreement[] {
+  const byField = new Map<Criterion["field"], FactAgreement>();
   for (const person of detail.checked) {
     if (person.outcome !== "checked") continue;
     const known = truth.find((entry) => entry.personId === person.personId);
@@ -120,11 +122,11 @@ export function checkAccuracy(detail: SearchDetail, truth: CriteriaTruth): Check
       const result = person.results[i];
       const isTrue = known.truth[i];
       if (!result || isTrue === undefined) throw new Error(`Person ${person.personId} has no result or truth for criterion ${i + 1}`);
-      const tally = byField.get(criterion.field) ?? { field: criterion.field, scored: 0, correct: 0, falsePass: 0, falseFail: 0, unscored: 0 };
+      const tally = byField.get(criterion.field) ?? { field: criterion.field, scored: 0, agree: 0, falsePass: 0, falseFail: 0, unscored: 0 };
       if (isTrue === null) tally.unscored++;
       else {
         tally.scored++;
-        if (result.pass === isTrue) tally.correct++;
+        if (result.pass === isTrue) tally.agree++;
         else if (result.pass) tally.falsePass++;
         else tally.falseFail++;
       }
