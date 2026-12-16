@@ -56,7 +56,7 @@ export function criteriaTruth(criteria: Criterion[], person: PersonFacts, rule: 
   });
 }
 
-function seatMeets(criterion: Criterion, seat: Seat, companies: Map<number, CompanyFacts>): boolean {
+export function seatMeets(criterion: Criterion, seat: Seat, companies: Map<number, CompanyFacts>): boolean {
   const company = companies.get(seat.companyId);
   if (!company) throw new Error(`Company ${seat.companyId} is not in the hidden facts`);
   const { value } = criterion;
