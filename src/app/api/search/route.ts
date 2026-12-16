@@ -1,4 +1,4 @@
-import type { NextRequest } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { liveDatabase, livePipelineDatabase } from "@/lib/db";
 import { readProviderEnv } from "@/lib/env";
 import { ACCESS_COOKIE, openLiveSearch, runLiveSearch } from "@/lib/live-search";
@@ -24,7 +24,12 @@ export async function POST(request: NextRequest) {
   const body: unknown = await request.json().catch(() => null);
   const query = typeof body === "object" && body !== null && "query" in body ? body.query : undefined;
   const opened = await openLiveSearch(liveDatabase(), request.cookies.get(ACCESS_COOKIE)?.value, query);
-  if (!opened.ok) return Response.json({ message: opened.message }, { status: opened.status, headers: { "Cache-Control": "no-store" } });
+  if (!opened.ok) {
+    const refusal = NextResponse.json({ message: opened.message }, { status: opened.status, headers: { "Cache-Control": "no-store" } });
+    // A key that no longer works is dropped, so the page shows the locked box from the next visit.
+    if (opened.status === 403) refusal.cookies.set(ACCESS_COOKIE, "", { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: 0 });
+    return refusal;
+  }
 
   const deps = { pipeline: livePipelineDatabase(), live: liveDatabase(), fetch, anthropicKey: anthropicKey.value, voyageKey: voyageKey.value };
   // The visitor has left when the request is aborted or the page stops reading the stream.

@@ -163,7 +163,7 @@ function stageWords({ running, criteria, people, done }: Search): string {
     const costUsd = done.usage.reduce((sum, call) => sum + call.costUsd, 0);
     return `Done in ${formatLatency(done.latencyMs)} for ${formatUsd(costUsd)}.`;
   }
-  if (!running) return "The search stopped.";
+  if (!running) return criteria ? "The search stopped." : "The search did not run.";
   if (people) return `Found ${people.length === 1 ? "1 person" : `${people.length} people`}. Checking each against the criteria…`;
   if (criteria) return "Read the search into criteria. Finding people…";
   return "Reading the search into criteria…";
