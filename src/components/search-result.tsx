@@ -1,13 +1,14 @@
 import type { ReactNode } from "react";
 import type { ShownPerson } from "@/lib/examples";
+import { formatDate, formatLatency, formatUsd } from "@/lib/format";
 import type { Criterion, CriterionField } from "@/lib/funnel-criteria";
 import { matchQuote } from "@/lib/quote";
-import { formatDate, formatLatency, formatUsd } from "@/lib/format";
 import type { CheckedPerson, CriterionResult, EvidenceSource } from "@/lib/search-detail";
 import type { ProviderCall } from "@/lib/spend";
 
-// How a search result is drawn, whatever made it: the Search page passes a stored example, and
-// live search can pass each part as its step finishes. Each part sits under a third-level heading.
+// How a search result is drawn, from its data alone. Besides types, it imports only modules that
+// import nothing, so these components can be drawn on the server or in the browser. Each part sits
+// under a third-level heading.
 
 const FIELD_NAMES: Record<CriterionField, string> = {
   years: "Years",
@@ -52,13 +53,13 @@ export function CriteriaChips({ criteria }: { criteria: Criterion[] }) {
     { title: "Preferences", criteria: criteria.filter((criterion) => !criterion.mustHave) },
   ].filter((group) => group.criteria.length > 0);
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 wrap-break-word">
       {groups.map((group) => (
         <div key={group.title}>
           <h4 className="text-sm font-medium text-muted-foreground">{group.title}</h4>
           <ul className="mt-2 flex flex-wrap gap-2">
             {group.criteria.map((criterion, i) => (
-              <li key={i} className="rounded-full border px-3 py-1 text-sm">
+              <li key={i} className="max-w-full rounded-full border px-3 py-1 text-sm">
                 <span className="text-muted-foreground">{FIELD_NAMES[criterion.field]}</span>{" "}
                 <span className="font-medium">{valueWords(criterion)}</span>
               </li>
@@ -70,7 +71,7 @@ export function CriteriaChips({ criteria }: { criteria: Criterion[] }) {
   );
 }
 
-// The people shown, in ranking order, each with their result per criterion. checked is everyone
+// The people shown, in ranking order, one row each, with the first opened. checked is everyone
 // sent to the criteria check; people are those shown, with their records.
 export function RankedPeople({ criteria, checked, people }: { criteria: Criterion[]; checked: CheckedPerson[]; people: ShownPerson[] }) {
   if (checked.length === 0) return <p className="text-muted-foreground">The search found nobody to check.</p>;
@@ -86,53 +87,95 @@ export function RankedPeople({ criteria, checked, people }: { criteria: Criterio
           : "The search has no must-haves."}
         {people.length < checked.length && ` The first ${people.length} are shown.`}
       </p>
-      <ol className="mt-6 space-y-6">
-        {people.map((person) => {
+      <ol className="mt-6 border-t">
+        {people.map((person, i) => {
           const result = checked.find((entry) => entry.personId === person.personId);
           if (!result) throw new Error(`Person ${person.personId} is shown but was not checked`);
-          return <PersonCard key={person.personId} criteria={criteria} result={result} person={person} />;
+          return <PersonRow key={person.personId} criteria={criteria} rank={result.rank} person={person} result={result} open={i === 0} />;
         })}
       </ol>
     </>
   );
 }
 
-function PersonCard({ criteria, result, person }: { criteria: Criterion[]; result: CheckedPerson; person: ShownPerson }) {
-  const headingId = `person-${person.personId}`;
+// One person in a ranking: a compact row with a mark per criterion, which opens to the quotes and
+// the full record. result is null while the criteria check has not answered about the person.
+export function PersonRow({
+  criteria,
+  rank,
+  person,
+  result,
+  open = false,
+}: {
+  criteria: Criterion[];
+  rank: number;
+  person: ShownPerson;
+  result: CheckedPerson | null;
+  open?: boolean;
+}) {
   const status =
-    result.outcome !== "checked"
-      ? "Could not be checked"
-      : !criteria.some((criterion) => criterion.mustHave)
-        ? null
-        : result.passesMustHaves
-          ? "Meets every must-have"
-          : "Misses a must-have";
+    result === null
+      ? "Checking"
+      : result.outcome !== "checked"
+        ? "Could not be checked"
+        : !criteria.some((criterion) => criterion.mustHave)
+          ? null
+          : result.passesMustHaves
+            ? "Meets every must-have"
+            : "Misses a must-have";
   return (
-    <li aria-labelledby={headingId} className="rounded-lg border p-4 sm:p-6">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <span className="text-sm font-medium text-muted-foreground tabular-nums">{result.rank}</span>
-        <h4 id={headingId} className="font-semibold">
-          {person.name}
-        </h4>
-        <span className="text-sm text-muted-foreground">{person.headline}</span>
-      </div>
-      {status && <p className={`mt-2 text-sm font-medium ${result.passesMustHaves ? "text-primary" : "text-muted-foreground"}`}>{status}</p>}
-
-      {result.outcome === "checked" ? (
-        <ul className="mt-4 space-y-3 border-t pt-4">
-          {criteria.map((criterion, i) => {
-            const answer = result.results[i];
-            if (!answer) throw new Error(`Person ${person.personId} has no result for criterion ${i + 1}`);
-            return <CriterionLine key={i} criterion={criterion} answer={answer} />;
-          })}
-        </ul>
-      ) : (
-        <p className="mt-2 text-sm leading-6">{result.problem ?? "The criteria check gave no answer for this person."}</p>
-      )}
-
-      <details className="mt-4 border-t pt-4">
-        <summary className="cursor-pointer text-sm font-medium text-primary">Open the full record</summary>
-        <PersonRecord person={person} results={result.results} />
+    <li className="border-b wrap-break-word">
+      <details open={open} className="group">
+        <summary className="flex cursor-pointer list-none gap-3 py-4 [&::-webkit-details-marker]:hidden">
+          <span className="w-6 shrink-0 text-sm text-muted-foreground tabular-nums">{rank}</span>
+          <span className="min-w-0 flex-1">
+            <span className="font-semibold">{person.name}</span>{" "}
+            <span className="text-sm text-muted-foreground">{person.headline}</span>
+            <span className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+              {status && (
+                <span className={`mr-1 font-medium ${result?.passesMustHaves ? "text-primary" : "text-muted-foreground"}`}>
+                  {status}
+                </span>
+              )}
+              {(result === null || result.outcome === "checked") &&
+                criteria.map((criterion, i) => {
+                  const answer = result === null ? null : result.results[i];
+                  if (answer === undefined) throw new Error(`Person ${person.personId} has no result for criterion ${i + 1}`);
+                  const mark = answer === null ? "…" : answer.pass ? "✓" : "✗";
+                  const verdict = answer === null ? "checking" : answer.pass ? "meets" : "does not meet";
+                  return (
+                    <span key={i} className={`rounded-full border px-2 py-0.5 ${answer?.pass ? "border-primary/40 text-primary" : "text-muted-foreground"}`}>
+                      <span aria-hidden="true">
+                        {mark} {FIELD_NAMES[criterion.field]}
+                      </span>
+                      <span className="sr-only">
+                        {FIELD_NAMES[criterion.field]} {valueWords(criterion)}: {verdict}.
+                      </span>
+                    </span>
+                  );
+                })}
+            </span>
+          </span>
+          <span aria-hidden="true" className="text-muted-foreground transition-transform group-open:rotate-90">
+            ›
+          </span>
+        </summary>
+        <div className="pb-6 sm:pl-9">
+          {result === null ? (
+            <p className="text-sm text-muted-foreground">The criteria check has not answered about this person yet.</p>
+          ) : result.outcome === "checked" ? (
+            <ul className="space-y-3">
+              {criteria.map((criterion, i) => {
+                const answer = result.results[i];
+                if (!answer) throw new Error(`Person ${person.personId} has no result for criterion ${i + 1}`);
+                return <CriterionLine key={i} criterion={criterion} answer={answer} />;
+              })}
+            </ul>
+          ) : (
+            <p className="text-sm leading-6">{result.problem ?? "The criteria check gave no answer for this person."}</p>
+          )}
+          <PersonRecord person={person} results={result?.results ?? []} />
+        </div>
       </details>
     </li>
   );
@@ -140,12 +183,12 @@ function PersonCard({ criteria, result, person }: { criteria: Criterion[]; resul
 
 function CriterionLine({ criterion, answer }: { criterion: Criterion; answer: CriterionResult }) {
   return (
-    <li className="grid gap-1 text-sm sm:grid-cols-[8rem_1fr] sm:gap-4">
+    <li className="grid gap-1 text-sm sm:grid-cols-[8rem_minmax(0,1fr)] sm:gap-4">
       <span className={answer.pass ? "font-medium text-primary" : "font-medium text-muted-foreground"}>
         <span aria-hidden="true">{answer.pass ? "✓ " : "✗ "}</span>
         {answer.pass ? "Meets" : "Does not meet"}
       </span>
-      <div>
+      <div className="min-w-0">
         <p>
           <span className="text-muted-foreground">{FIELD_NAMES[criterion.field]}</span> {valueWords(criterion)}
           {!criterion.mustHave && <span className="text-muted-foreground"> (preference)</span>}
@@ -183,12 +226,12 @@ function PersonRecord({ person, results }: { person: ShownPerson; results: Crite
   const marks = quoteMarks(person, results);
   return (
     <section aria-labelledby={`record-${person.personId}`} className="mt-4 space-y-4 rounded-md bg-muted/60 p-4">
-      <h5 id={`record-${person.personId}`} className="sr-only">
-        Full record of {person.name}
-      </h5>
+      <h4 id={`record-${person.personId}`} className="text-sm font-medium">
+        Full record<span className="sr-only"> of {person.name}</span>
+      </h4>
       {person.parts.map((part) => (
         <div key={part.id}>
-          <h6 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{sourceWords(part.evidence)}</h6>
+          <h5 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{sourceWords(part.evidence)}</h5>
           <p className="mt-1 text-sm leading-6 whitespace-pre-line">{withMarks(part.text, marks.get(part.id) ?? [])}</p>
         </div>
       ))}

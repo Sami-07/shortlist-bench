@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ShownPerson } from "@/lib/examples";
 import type { Criterion } from "@/lib/funnel-criteria";
 import type { CheckedPerson } from "@/lib/search-detail";
-import { CriteriaChips, RankedPeople, SearchCost } from "./search-result";
+import { CriteriaChips, PersonRow, RankedPeople, SearchCost } from "./search-result";
 
 const criteria: Criterion[] = [
   { kind: "structured", field: "level", value: ["VP", "SVP"], mustHave: true },
@@ -32,7 +32,13 @@ const checked = (personId: number, rank: number, rest: Partial<CheckedPerson>): 
   ...rest,
 });
 
-const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+// The text a screen reader reads: what is hidden from it is left out.
+const text = (html: string) =>
+  html
+    .replace(/<span aria-hidden="true"[^>]*>[^<]*<\/span>/g, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#x27;/g, "'")
+    .replace(/\s+/g, " ");
 
 describe("the criteria chips", () => {
   it("put must-haves apart from preferences, in plain words", () => {
@@ -133,13 +139,54 @@ describe("the ranked people", () => {
     expect(shown).not.toMatch(/Meets every|Misses a/);
   });
 
-  it("let each person be opened to read their full record", () => {
+  it("show each person as one row with a mark per criterion, which opens to the quotes and the full record", () => {
     const html = renderToStaticMarkup(
-      <RankedPeople criteria={criteria} checked={[checked(7, 1, {})]} people={[person(7, "Amara Okafor")]} />,
+      <RankedPeople
+        criteria={criteria}
+        checked={[
+          checked(7, 1, {
+            passesMustHaves: true,
+            results: [
+              { pass: true, quote: "VP Sales", source: { kind: "profile" }, unproven: false },
+              { pass: true, quote: "Location: Austin", source: { kind: "profile" }, unproven: false },
+              { pass: false, quote: null, source: null, unproven: false },
+            ],
+          }),
+          checked(9, 2, {}),
+        ]}
+        people={[person(7, "Amara Okafor"), person(9, "Lars Jensen")]}
+      />,
+    );
+    const rows = html.split("<details").slice(1);
+
+    expect(rows).toHaveLength(2);
+    expect(text(rows[0] ?? "")).toContain(
+      "1 Amara Okafor VP Sales at Company 7 Meets every must-have Level VP or SVP: meets. Years 2019 to 2022: meets. Would move to Singapore: does not meet.",
+    );
+    expect(html).toContain("✓ Level");
+    expect(html).toContain("✗ Would move to");
+    expect(text(rows[0] ?? "")).toContain("Full record of Amara Okafor Profile VP Sales at Company 7 Location: Austin Note, 2 Mar 2025 Happy to move to Singapore.");
+  });
+
+  it("open the first row and leave the rest closed", () => {
+    const html = renderToStaticMarkup(
+      <RankedPeople criteria={criteria} checked={[checked(7, 1, {}), checked(9, 2, {})]} people={[person(7, "Amara Okafor"), person(9, "Lars Jensen")]} />,
     );
 
-    expect(html).toContain("<details");
-    expect(text(html)).toContain("Full record of Amara Okafor Profile VP Sales at Company 7 Location: Austin Note, 2 Mar 2025 Happy to move to Singapore.");
+    expect([...html.matchAll(/<details([^>]*)>/g)].map((match) => match[1]?.includes("open"))).toEqual([true, false]);
+  });
+});
+
+describe("a row the criteria check has not answered about yet", () => {
+  it("says it is being checked, marks every criterion as checking, and still opens to the record", () => {
+    const shown = text(renderToStaticMarkup(<PersonRow criteria={criteria} rank={4} person={person(7, "Amara Okafor")} result={null} />));
+
+    expect(shown).toContain(
+      "4 Amara Okafor VP Sales at Company 7 Checking Level VP or SVP: checking. Years 2019 to 2022: checking. Would move to Singapore: checking.",
+    );
+    expect(shown).toContain("The criteria check has not answered about this person yet.");
+    expect(shown).toContain("Full record of Amara Okafor Profile VP Sales at Company 7");
+    expect(shown).not.toMatch(/Meets|Misses|does not meet/);
   });
 });
 
@@ -193,7 +240,7 @@ describe("an opened record with two quotes that share words", () => {
         people={[person(7, "Amara Okafor")]}
       />,
     );
-    const marked = [...html.matchAll(/<mark[^>]*>(.*?)<\/mark>/gs)].map((match) => match[1]);
+    const marked = [...html.matchAll(/<mark[^>]*>([^<]*)<\/mark>/g)].map((match) => match[1]);
 
     expect(marked).toEqual(["VP Sales at Company 7\nLocation"]);
     expect(html).toMatch(/<mark[^>]*>VP Sales at Company 7\nLocation<\/mark>: Austin</);

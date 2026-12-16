@@ -26,7 +26,7 @@ export function ExampleSearches({ examples, chosen }: { examples: StoredExample[
 
 function ExamplePicker({ examples, selected }: { examples: StoredExample[]; selected: string | null }) {
   return (
-    <nav aria-label="Example searches" className="mt-12">
+    <nav aria-label="Example searches" className="mt-12 wrap-break-word">
       <h2 className="text-sm font-medium text-muted-foreground">Example searches</h2>
       <ul className="mt-3 grid gap-2 sm:grid-cols-2">
         {examples.map((example) => {
@@ -52,7 +52,7 @@ function ExamplePicker({ examples, selected }: { examples: StoredExample[]; sele
 function ExampleResult({ example }: { example: StoredExample }) {
   const family = FAMILIES.get(example.family);
   return (
-    <article aria-labelledby="example-sentence" className="mt-12">
+    <article aria-labelledby="example-sentence" className="mt-12 wrap-break-word">
       <h2 id="example-sentence" className="text-2xl font-semibold tracking-tight text-balance">
         “{example.sentence}”
       </h2>
