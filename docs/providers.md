@@ -34,7 +34,13 @@ Sources: [models overview](https://platform.claude.com/docs/en/about-claude/mode
   sending any of them returns 400 on every model. This confirms the decision not to send temperature.
 - Effort is set with `output_config.effort` (`low`, `medium`, `high`, `xhigh`, `max`).
 - Structured outputs: `output_config.format` with `type: "json_schema"` and a `schema`; no beta header; supported on
-  both models. Whether structured outputs work inside the Message Batches API is **unconfirmed**.
+  both models. The structured outputs page lists batch processing as supported, and it works: 48 criteria checks
+  on Claude Sonnet 5.5 through the Message Batches API on 2026-12-17 all came back as valid JSON of the schema.
+- Prompt caching: the shortest prompt that can be cached is 512 tokens on both models, up to 4 breakpoints a request;
+  changing `output_config.format` invalidates the cache, so every check sends the same schema. The criteria check
+  caches its instructions (about 750 tokens) and each search's criteria. Measured on 200 live Haiku checks: 319,386
+  cache-read, 8,364 cache-written and 174,921 uncached input tokens. Batches read the cache too: 17,794 to 19,689
+  cache-read tokens in each batch of 12 Sonnet checks.
 - `GET /v1/models/{model_id}` returns the model's `lifecycle` (`active`, `deprecated`, `retired`) and capabilities.
   `pnpm check` uses it to confirm both models exist without spending anything.
 - There is no free tier. Credits are bought in the Console, minimum $5.
