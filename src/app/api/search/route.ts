@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { liveDatabase, livePipelineDatabase } from "@/lib/db";
 import { readProviderEnv } from "@/lib/env";
-import { ACCESS_COOKIE, openLiveSearch, runLiveSearch } from "@/lib/live-search";
+import { ACCESS_COOKIE, errorKind, openLiveSearch, runLiveSearch, type Opened } from "@/lib/live-search";
 
 // Vercel's Hobby plan allows a function up to 300 seconds (checked 2026-12-17). A search takes 10
 // to 35 seconds and starts no paid call after 90 (SEARCH_TIME_LIMIT_MS); this leaves calls still
@@ -23,7 +23,13 @@ export async function POST(request: NextRequest) {
 
   const body: unknown = await request.json().catch(() => null);
   const query = typeof body === "object" && body !== null && "query" in body ? body.query : undefined;
-  const opened = await openLiveSearch(liveDatabase(), request.cookies.get(ACCESS_COOKIE)?.value, query);
+  let opened: Opened;
+  try {
+    opened = await openLiveSearch(liveDatabase(), request.cookies.get(ACCESS_COOKIE)?.value, query);
+  } catch (error) {
+    console.error(`A live search could not start: ${errorKind(error)}`);
+    return Response.json({ message: "The search could not start. Try again in a minute." }, { status: 500, headers: { "Cache-Control": "no-store" } });
+  }
   if (!opened.ok) {
     const refusal = NextResponse.json({ message: opened.message }, { status: opened.status, headers: { "Cache-Control": "no-store" } });
     // A key that no longer works is dropped, so the page shows the locked box from the next visit.
@@ -45,9 +51,10 @@ export async function POST(request: NextRequest) {
         await runLiveSearch(deps, opened.search, send, visitorLeft);
         if (!visitorLeft.aborted) controller.close();
       } catch (error) {
-        // Only writing the log can fail here. The page sees the stream break and says so.
-        console.error(`Live search ${opened.search.id} could not be logged:`, error);
-        controller.error(error);
+        // Only writing the log can fail here. The page sees the stream break and says so. The
+        // stream fails with a new error, as the database's could quote the search.
+        console.error(`Live search ${opened.search.id} could not be logged: ${errorKind(error)}`);
+        controller.error(new Error(`Live search ${opened.search.id} could not be logged`));
       }
     },
     cancel() {

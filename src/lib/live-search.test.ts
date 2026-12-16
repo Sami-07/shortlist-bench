@@ -1,5 +1,6 @@
 import { sql, type Kysely } from "kysely";
-import { describe, expect, it } from "vitest";
+import { format } from "node:util";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createAccessKey, revokeAccessKey } from "./access-keys";
 import type { Database } from "./db";
@@ -231,6 +232,30 @@ describe("running a live search", () => {
     expect(logged?.cost_usd).toBeGreaterThan(0);
     expect(logged?.cost_usd).toBeCloseTo(await jobSpentUsd(owner, LIVE_SEARCH_JOB), 12);
     await close();
+  });
+
+  it("logs a failed search as its id and the kind of error, with no words from the visitor or a provider", async () => {
+    const lines: string[] = [];
+    for (const method of ["log", "info", "warn", "error"] as const) {
+      vi.spyOn(console, method).mockImplementation((...args: unknown[]) => lines.push(format(...args)));
+    }
+    const anthropic = fakeAnthropic((body) =>
+      typeof z.object({ system: z.unknown() }).parse(JSON.parse(body)).system === "string" ? new Response(`upstream says: ${body}`, { status: 400 }) : null,
+    );
+    const voyageAnswer = (url: string) => (url.endsWith("/rerank") ? new Response("upstream says: secret detail", { status: 400 }) : null);
+    const parseFails = await setUp({ anthropic });
+    const rerankFails = await setUp({ voyageAnswer });
+
+    try {
+      await search(parseFails.deps, parseFails.key);
+      await search(rerankFails.deps, rerankFails.key);
+    } finally {
+      vi.restoreAllMocks();
+      await parseFails.close();
+      await rerankFails.close();
+    }
+
+    expect(lines).toEqual([expect.stringMatching(/^Live search \d+ failed: QueryParseError$/), expect.stringMatching(/^Live search \d+ failed: Error$/)]);
   });
 
   it("shows a person whose check got no answer as not checked, and finishes the search", async () => {

@@ -78,6 +78,14 @@ export async function openLiveSearch(live: Kysely<LiveDatabase>, key: string | u
   return { ok: true, search: { id: started.search_id, query: query.query } };
 }
 
+// What a log line on live search's path says about an error: its kind and, from the database, its
+// code. Never its message, which can hold the visitor's query or a provider's reply, and the host
+// keeps its logs where the owner alone should read queries: in live.search.
+export function errorKind(error: unknown): string {
+  if (!(error instanceof Error)) return typeof error;
+  return "code" in error ? `${error.name} ${String(error.code)}` : error.name;
+}
+
 // What the page is sent, one line of JSON each, in this order: the criteria read from the query,
 // the people found and sent to the criteria check, then the result, or a sentence saying why the
 // search stopped. shown lists the people to show, in the final ranking's order.
@@ -158,7 +166,7 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
       outcome = "stopped";
     } else {
       outcome = "failed";
-      console.error(`Live search ${opened.id} failed:`, error);
+      console.error(`Live search ${opened.id} failed: ${errorKind(error)}`);
       emit({
         stage: "failed",
         message:
