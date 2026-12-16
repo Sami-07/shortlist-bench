@@ -1,6 +1,7 @@
 import { sql, type Kysely } from "kysely";
 import {
   answerKey,
+  BRIEFS,
   companyMatches,
   matchesRule,
   nearMisses,
@@ -40,7 +41,7 @@ import {
   type SearchStage,
   type Stage,
 } from "./facts";
-import { companyNames, visibleCompany, visiblePerson, type VisibleCompany, type VisiblePerson } from "./firm-visible";
+import { companyNames, visibleCompany, visiblePerson, type VisibleCompany, type VisiblePerson, type WorkRow } from "./firm-visible";
 import { factCode, planNotes, type PlannedNote } from "./note-plan";
 import { randomFor, zip, type Random } from "./random";
 
@@ -1000,6 +1001,13 @@ export async function writeFirm(db: Kysely<Database>, firm: Firm, briefs: Brief[
   });
 }
 
+// The firm the database holds, made again from the seed and size it was generated with.
+export async function readStoredFirm(db: Kysely<Database>): Promise<Firm> {
+  const stored = await db.selectFrom("hidden.firm").select(["seed", "people"]).executeTakeFirst();
+  if (!stored) throw new Error("The database holds no firm; run pnpm generate first");
+  return generateFirm({ seed: stored.seed, size: stored.people, briefs: BRIEFS });
+}
+
 // Notes are written from the stored firm's note plan, so a firm with another seed, fewer people or
 // a different plan for anyone with notes would leave notes that no longer match the hidden facts.
 async function checkNotesStillHold(trx: Kysely<Database>, firm: Firm): Promise<void> {
@@ -1051,20 +1059,26 @@ function profileChunk(person: VisiblePerson, companies: Map<number, VisibleCompa
   const jobs = person.workHistory.toReversed().map((row) => {
     const company = companies.get(row.companyId);
     if (!company) throw new Error(`Person ${person.id} worked at unknown company ${row.companyId}`);
-    const details = [
-      company.industry,
-      company.stage,
-      company.ownership,
-      company.revenue && `${company.revenue} revenue`,
-      `${company.headcount} people`,
-      `HQ ${company.hq}`,
-    ].filter(Boolean);
-    return `${row.title}, ${company.name} (${details.join(", ")}), ${row.startYear} to ${row.endYear ?? "present"}`;
+    return profileJobLine(row, company);
   });
   const currentTitle = person.workHistory.at(-1)?.title ?? "";
   return [`${person.name} · ${currentTitle} · profile · ${FIRM_YEAR}`, person.headline, `Location: ${person.location}`, "Work history:", ...jobs].join(
     "\n",
   );
+}
+
+// One job of a profile's work history, with what the CRM's company record shows next to it. The
+// Misses page quotes it as the profile holds it.
+export function profileJobLine(row: WorkRow, company: VisibleCompany): string {
+  const details = [
+    company.industry,
+    company.stage,
+    company.ownership,
+    company.revenue && `${company.revenue} revenue`,
+    `${company.headcount} people`,
+    `HQ ${company.hq}`,
+  ].filter(Boolean);
+  return `${row.title}, ${company.name} (${details.join(", ")}), ${row.startYear} to ${row.endYear ?? "present"}`;
 }
 
 function* batches<T>(rows: T[], size = 1000): Generator<T[]> {

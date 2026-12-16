@@ -1,8 +1,7 @@
 import nextEnv from "@next/env";
-import { BRIEFS } from "../src/lib/briefs";
 import { connectDatabase, type PipelineDatabase } from "../src/lib/db";
 import { readDatabaseUrl } from "../src/lib/env";
-import { generateFirm } from "../src/lib/firm";
+import { readStoredFirm } from "../src/lib/firm";
 import { saveMisses } from "../src/lib/misses";
 
 nextEnv.loadEnvConfig(process.cwd(), true);
@@ -21,9 +20,7 @@ if (!Number.isInteger(runId) || !ownerUrl.ok || !pipelineUrl.ok) {
 const owner = connectDatabase(ownerUrl.value);
 const pipeline = connectDatabase<PipelineDatabase>(pipelineUrl.value);
 try {
-  const stored = await owner.selectFrom("hidden.firm").select(["seed", "people"]).executeTakeFirstOrThrow();
-  const firm = generateFirm({ seed: stored.seed, size: stored.people, briefs: BRIEFS });
-  const saved = await saveMisses({ owner, pipeline }, runId, firm);
+  const saved = await saveMisses({ owner, pipeline }, runId, await readStoredFirm(owner));
   console.log(`Saved ${saved} misses of run ${runId} with their reasons and evidence.`);
 } finally {
   await Promise.all([owner.destroy(), pipeline.destroy()]);

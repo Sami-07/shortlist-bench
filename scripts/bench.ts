@@ -6,7 +6,7 @@ import { BRIEFS } from "../src/lib/briefs";
 import { CHECK_SETTINGS, liveChecker } from "../src/lib/criteria-check";
 import { connectDatabase, type PipelineDatabase } from "../src/lib/db";
 import { readDatabaseUrl, readProviderEnv } from "../src/lib/env";
-import { generateFirm } from "../src/lib/firm";
+import { readStoredFirm } from "../src/lib/firm";
 import { queryParser } from "../src/lib/funnel-criteria";
 import { saveMisses } from "../src/lib/misses";
 import { notesSample } from "../src/lib/notes-job";
@@ -105,10 +105,9 @@ try {
             full_funnel_sonnet: liveChecker({ fetch, apiKey: anthropicKey.value, ledger: owner, job: checkJob, settings: CHECK_SETTINGS.sonnet }),
           }
         : undefined;
-    // The stored firm's hidden facts, made again from its seed: the sample is drawn from them, the
-    // criteria check is scored against them, and the misses are worked out from them.
-    const stored = await owner.selectFrom("hidden.firm").select(["seed", "people"]).executeTakeFirstOrThrow();
-    const firm = generateFirm({ seed: stored.seed, size: stored.people, briefs: BRIEFS });
+    // The sample is drawn from the firm's hidden facts, the criteria check is scored against them,
+    // and the misses are worked out from them.
+    const firm = await readStoredFirm(owner);
     const connections = { owner, pipeline, voyage, parse, checkers, hidden: firm };
 
     let runId: number;
