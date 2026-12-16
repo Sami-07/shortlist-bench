@@ -51,7 +51,7 @@ const MAX_RETRIES = 6;
 // backoff.
 const CONCURRENCY = 20;
 
-const INSTRUCTIONS = `You check one person in an executive search firm's own candidate database against a recruiter's search. The search has been split into numbered criteria. You read the person's visible record and decide, for each criterion, whether the record shows that the person meets it. The current year is ${FIRM_YEAR}.
+export const INSTRUCTIONS = `You check one person in an executive search firm's own candidate database against a recruiter's search. The search has been split into numbered criteria. You read the person's visible record and decide, for each criterion, whether the record shows that the person meets it. The current year is ${FIRM_YEAR}.
 
 The record comes in parts, each under a label in square brackets:
 - [profile]: the CRM's headline, location and work history. Each job gives its title, company, the company's details as the CRM records them, and its years; "present" means the job had not ended when the profile was last updated. Profiles go stale: a newer job can be missing.
@@ -115,7 +115,7 @@ const FIELD_NAMES: Record<Criterion["field"], string> = {
 
 // The search and its numbered criteria. It is the same for everyone a search checks, so it is
 // cached after the instructions, which are the same for every search.
-function criteriaText(query: string, criteria: Criterion[]): string {
+export function criteriaText(query: string, criteria: Criterion[]): string {
   const lines = criteria.map(
     (criterion, i) => `${i + 1}. ${FIELD_NAMES[criterion.field]}: ${criterion.value.join(" or ")} (${criterion.mustHave ? "must-have" : "preferred"})`,
   );

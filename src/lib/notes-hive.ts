@@ -17,10 +17,11 @@ const MAX_PAUSE_MS = 60_000;
 const MAX_OUTAGE_MS = 30 * 60_000;
 
 // One paid call. Written to disk before the call is made and again when its reply arrives, so a
-// crash in between leaves a record of a call that may have been billed.
+// crash in between leaves a record of a call that may have been billed. latencyMs is from sending
+// the request to its whole reply; calls saved before it was measured have none.
 export const HiveCall = z.object({
   startedAt: z.string(),
-  reply: z.object({ status: z.number(), body: z.string(), costUsd: z.number() }).optional(),
+  reply: z.object({ status: z.number(), body: z.string(), costUsd: z.number(), latencyMs: z.number().optional() }).optional(),
   error: z.string().optional(),
 });
 export type HiveCall = z.infer<typeof HiveCall>;
@@ -49,6 +50,7 @@ export type Hive = {
     prompt: { system: string; user: string },
     maxTokens: number,
     temperature?: number,
+    thinking?: HiveThinking,
   ): Promise<T>;
   // Stops the job: no new call starts, and the first cause is kept.
   stop(error: Error): void;
@@ -184,6 +186,7 @@ export function openHive(deps: HiveDeps): Hive {
           return { value: error, costUsd: 0 };
         }
         let reply: Awaited<ReturnType<typeof post>>;
+        const sentAt = now();
         try {
           reply = await post(body);
         } catch (error) {
@@ -205,7 +208,7 @@ export function openHive(deps: HiveDeps): Hive {
           spending.promptTokens += usage.data.usage.prompt_tokens;
           spending.cachedTokens += usage.data.usage.prompt_tokens_details?.cached_tokens ?? 0;
         }
-        entry.reply = { status: reply.status, body: reply.text, costUsd };
+        entry.reply = { status: reply.status, body: reply.text, costUsd, latencyMs: now() - sentAt };
         await save();
         return { value: null, costUsd };
       });
@@ -227,8 +230,8 @@ export function openHive(deps: HiveDeps): Hive {
     return { answered: true };
   };
 
-  const call: Hive["call"] = async (calls, newCall, save, prompt, maxTokens, temperature) => {
-    const { body, maxCostUsd } = hiveRequest(prompt, maxTokens, temperature);
+  const call: Hive["call"] = async (calls, newCall, save, prompt, maxTokens, temperature, thinking) => {
+    const { body, maxCostUsd } = hiveRequest(prompt, maxTokens, temperature, thinking);
     for (;;) {
       const release = await turn();
       const entry = newCall(new Date(now()).toISOString());
@@ -282,13 +285,19 @@ function refusal(status: number): string | null {
 // The request was sent and no reply came back, so it may have been billed.
 class NoReplyError extends Error {}
 
-// A chat completion request to the notes model with thinking off and json mode on, and the most
-// it can cost: a token is at least one byte, so the prompt's bytes, plus room for the chat
-// template, bound its tokens, each priced at the full input rate.
+// Thinking for a call: its effort and the most thinking tokens it may use. Calls have it off
+// unless they ask.
+export type HiveThinking = { effort: "low" | "high" | "max"; maxTokens: number };
+
+// A chat completion request to the notes model in json mode, and the most it can cost: a token is
+// at least one byte, so the prompt's bytes, plus room for the chat template, bound its tokens, each
+// priced at the full input rate. Hive does not say whether thinking tokens count inside
+// max_completion_tokens, so a call that thinks is bounded by both caps added together.
 export function hiveRequest(
   prompt: { system: string; user: string },
   maxTokens: number,
   temperature?: number,
+  thinking?: HiveThinking,
 ): { body: string; maxCostUsd: number } {
   const body = JSON.stringify({
     model: NOTES_MODEL,
@@ -297,12 +306,14 @@ export function hiveRequest(
       { role: "user", content: prompt.user },
     ],
     response_format: { type: "json_object" },
-    reasoning_effort: "none",
+    reasoning_effort: thinking?.effort ?? "none",
+    ...(thinking === undefined ? {} : { max_thinking_tokens: thinking.maxTokens }),
     max_completion_tokens: maxTokens,
     ...(temperature === undefined ? {} : { temperature }),
   });
   const promptBytes = Buffer.byteLength(prompt.system) + Buffer.byteLength(prompt.user);
-  return { body, maxCostUsd: deepseekCostUsd({ prompt_tokens: promptBytes + 256, completion_tokens: maxTokens }) };
+  const completionTokens = maxTokens + (thinking?.maxTokens ?? 0);
+  return { body, maxCostUsd: deepseekCostUsd({ prompt_tokens: promptBytes + 256, completion_tokens: completionTokens }) };
 }
 
 const HiveUsage = z.object({
