@@ -255,21 +255,24 @@ describe("the notes job", () => {
     expect(correction).toContain(`In note 2, the company's yearly sales came across as "fifteen million": give exactly the amounts its wording instruction names, with no narrower range and no other figure.`);
   });
 
-  it("with --rewrite, tells the first new write what the word scan now finds in the accepted notes", async () => {
-    await run(fakeHive().fetch, { personIds: [3] });
-    const input = inputFor(3);
-    const first = input.name.split(" ")[0] ?? "";
-    const record = await readRecord(rawDir, 3);
-    const accepted = record?.attempts.find((attempt) => attempt.problems?.length === 0);
-    if (!record || !accepted?.reply) throw new Error("person 3 has no accepted reply");
-    const flawed = goodNotes(3);
-    flawed.note_1 = `${flawed.note_1 ?? ""} ${first} said it plainly.`;
-    accepted.reply.body = await hiveReply(JSON.stringify(flawed)).text();
-    await writeFile(join(rawDir, "00003.json"), JSON.stringify(record));
+  it("with --rewrite, tells the first new write what the word scan now finds in the accepted notes, from this prompt or an older one", async () => {
+    for (const [personId, promptVersion] of [[3, undefined], [4, "an older prompt"]] as const) {
+      await run(fakeHive().fetch, { personIds: [personId] });
+      const input = inputFor(personId);
+      const first = input.name.split(" ")[0] ?? "";
+      const record = await readRecord(rawDir, personId);
+      const accepted = record?.attempts.find((attempt) => attempt.problems?.length === 0);
+      if (!record || !accepted?.reply) throw new Error(`person ${personId} has no accepted reply`);
+      const flawed = goodNotes(personId);
+      flawed.note_1 = `${flawed.note_1 ?? ""} ${first} said it plainly.`;
+      accepted.reply.body = await hiveReply(JSON.stringify(flawed)).text();
+      accepted.promptVersion = promptVersion ?? accepted.promptVersion;
+      await writeFile(join(rawDir, `0000${personId}.json`), JSON.stringify(record));
 
-    const rewritten = fakeHive();
-    await run(rewritten.fetch, { personIds: [3], rewrite: true });
-    expect((rewritten.writes(3)[0]?.user ?? "").slice(notesPrompt(input).user.length)).toContain(`Note 1 wrote "said it plainly"`);
+      const rewritten = fakeHive();
+      await run(rewritten.fetch, { personIds: [personId], rewrite: true });
+      expect((rewritten.writes(personId)[0]?.user ?? "").slice(notesPrompt(input).user.length), `person ${personId}`).toContain(`Note 1 wrote "said it plainly"`);
+    }
   });
 
   it("tells a rewrite which part of a fact read back wrong, without the plain words of a fact meant to be put another way", async () => {

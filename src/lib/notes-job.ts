@@ -471,8 +471,9 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
         let attempt = record.attempts.find((entry) => current(entry) && entry.problems === undefined);
         if (!attempt) {
           if (record.attempts.filter((entry) => current(entry) && roundOf(entry) === round).length >= MAX_ATTEMPTS) break;
-          // A rewrite of accepted notes is told what the current word scan finds in them.
-          const last = record.attempts.filter(current).at(-1);
+          // A rewrite of accepted notes, from this prompt or an older one, is told what the current
+          // word scan finds in them.
+          const last = record.attempts.filter(current).at(-1) ?? good;
           // The correction follows the whole first-write prompt, so a rewrite shares its cached
           // prefix, and the first-write prompt, which PROMPT_VERSION identifies, stays the same.
           const prompt = notesPrompt(input);
