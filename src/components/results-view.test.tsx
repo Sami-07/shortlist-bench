@@ -1,8 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { PIPELINE_NAMES } from "@/lib/pipelines";
 import type { PipelineSummary, ResultsView as View } from "@/lib/results";
-import { PIPELINE_STAGES } from "./pipeline-diagram";
+import { PipelineDiagram } from "./pipeline-diagram";
 import { ResultsView } from "./results-view";
 
 const summary = (pipeline: string, label: string, costUsd: number): PipelineSummary => ({
@@ -90,7 +89,13 @@ describe("the Results page", () => {
     expect(html).toContain("practice briefs, the dev set used for tuning");
   });
 
-  it("has a diagram row for every pipeline the harness can run", () => {
-    for (const name of PIPELINE_NAMES) expect(PIPELINE_STAGES[name], name).toBeDefined();
+  it("still draws the diagram for a run naming a pipeline this site has no stages for", () => {
+    const pipelines = [
+      { pipeline: "keyword", label: "Keyword" },
+      { pipeline: "funnel_a", label: "funnel_a" },
+    ];
+    const html = renderToStaticMarkup(<PipelineDiagram pipelines={pipelines} />);
+    expect(html).toContain("Not drawn: funnel_a");
+    expect(html).toContain("Keyword search");
   });
 });

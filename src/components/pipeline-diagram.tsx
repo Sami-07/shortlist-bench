@@ -1,3 +1,5 @@
+import { PIPELINE_NAMES, type PipelineName } from "@/lib/pipelines";
+
 type Stage = { name: string; detail: string };
 
 const KEYWORD: Stage = { name: "Keyword search", detail: "Postgres full-text search over every chunk of a person's record" };
@@ -6,20 +8,22 @@ const FUSE: Stage = { name: "Fuse rankings", detail: "Reciprocal rank fusion of 
 const RERANK: Stage = { name: "Rerank", detail: "A reranker reads each of the top 100 people's whole record" };
 
 // The stages of each pipeline, in order. Stages in one inner list run side by side.
-export const PIPELINE_STAGES: Record<string, Stage[][]> = {
+const PIPELINE_STAGES: Record<PipelineName, Stage[][]> = {
   keyword: [[KEYWORD]],
   vector: [[VECTOR]],
   hybrid: [[KEYWORD, VECTOR], [FUSE]],
   hybrid_rerank: [[KEYWORD, VECTOR], [FUSE], [RERANK]],
 };
 
-// How the run's pipelines build on one another: each row is one pipeline and its stages.
+// How the run's pipelines build on one another: each row is one pipeline and its stages. A stored
+// run can name a pipeline this version of the site does not have, such as one since renamed; the
+// tables still score it, and the diagram names it as not drawn rather than failing the page.
 export function PipelineDiagram({ pipelines }: { pipelines: { pipeline: string; label: string }[] }) {
-  const rows = pipelines.map(({ pipeline, label }) => {
-    const stages = PIPELINE_STAGES[pipeline];
-    if (!stages) throw new Error(`The pipeline diagram has no stages for ${pipeline}`);
-    return { pipeline, label, stages };
+  const rows = pipelines.flatMap(({ pipeline, label }) => {
+    const known = PIPELINE_NAMES.find((name) => name === pipeline);
+    return known ? [{ pipeline, label, stages: PIPELINE_STAGES[known] }] : [];
   });
+  const notDrawn = pipelines.filter(({ pipeline }) => !rows.some((row) => row.pipeline === pipeline));
   const used = [...new Set(rows.flatMap((row) => row.stages.flat()))];
 
   return (
@@ -53,6 +57,12 @@ export function PipelineDiagram({ pipelines }: { pipelines: { pipeline: string; 
           </li>
         ))}
       </ol>
+      {notDrawn.length > 0 && (
+        <p className="mt-4 text-sm text-muted-foreground">
+          Not drawn: {notDrawn.map((pipeline) => pipeline.label).join(", ")}, whose stages this version of the site
+          does not list.
+        </p>
+      )}
       <dl className="mt-6 grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2">
         {used.map((stage) => (
           <div key={stage.name}>
