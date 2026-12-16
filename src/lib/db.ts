@@ -547,12 +547,10 @@ const migrations: Record<string, Migration> = {
       await sql`alter table bench.result add column usage jsonb not null default '[]'`.execute(db);
     },
   },
-  // Over the full firm, searches took 1 to 28 seconds: Keyword rebuilt the text vector of every
-  // matching chunk to rank it, and Vector hashed every chunk's text to find its embedding.
-  // visible.chunk_search keeps both, worked out once when a chunk is stored. It is a table of its
-  // own, filled by triggers, because adding the columns to visible.chunk would rewrite that table
-  // under a lock that stops everyone reading it. Results are unchanged; docs/providers.md has the
-  // timings.
+  // Searches over the full firm took 1 to 28 seconds rebuilding text vectors and hashing texts, so
+  // visible.chunk_search keeps both, worked out once when a chunk is stored. It is a table of its own,
+  // filled by triggers, as adding columns would rewrite visible.chunk under a lock that stops all
+  // reads. Results are unchanged; docs/providers.md has the timings.
   "0008_chunk_search": {
     async up(db) {
       await sql`set local lock_timeout = '5s'`.execute(db);
@@ -652,7 +650,7 @@ const migrations: Record<string, Migration> = {
           limit max_people
         $$`.execute(db);
 
-      // Last, so the brief lock it takes on visible.chunk is held only until the commit.
+      // Last, as it locks visible.chunk against reads too until the commit.
       await sql`drop index visible.chunk_text`.execute(db);
     },
   },
