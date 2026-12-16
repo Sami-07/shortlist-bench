@@ -164,4 +164,4 @@ before tuning:
 
 Its scores are the replay's to the decimal. Its latency is not a fair comparison: the database ran slowly that night
 for every builder (retrieval took 3 to 21 s a search). What can be counted instead: the search makes one paid call
-fewer (no rerank), two in a row before the check rather than three, and checks the same 50 people.
+fewer (no rerank), so one step of paid calls before the check (parsing and the embedding, side by side) rather than two, and it checks the same 50 people.
