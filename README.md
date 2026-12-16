@@ -43,7 +43,7 @@ copy the Secret Key. Hive has no free endpoint for checking a key, so `pnpm chec
 | `pnpm notes:eval --budget D [--haiku]` | Measures how many known errors the blind reading and the word scan catch, and how many right notes they reject, on a fixed set of notes. `D` is the most this job may spend in total. With `--haiku` it measures the Haiku spot check instead, on the notes with a wrong, lost or added fact and the right ones, and `D` is the most the spot check may spend in total |
 | `pnpm notes:check (--sample \| --people 3,5,8) --budget D --spot N --out page.html [--picks picks.json]` | Checks stored notes with the word scan and, on a fixed random N of them, the Haiku spot check, reports how often people were written again and why, measures tokens and cost, and writes a page for reading them |
 | `pnpm embed (--sample \| --all \| --people 3,5,8) --budget D [--voyage-tier free\|1]` | Embeds with Voyage every chunk text of those people that has no embedding yet, after printing the projected tokens, cost and time. `D` is the most the embed job may spend in total, at list price. Safe to stop and run again |
-| `pnpm bench [--set dev\|test] [--family N] [--pipeline keyword,vector,hybrid,hybrid_rerank] [--sample] [--budget D] [--voyage-tier free\|1]` | Runs the chosen briefs (default all) through the chosen pipelines (default all), scores each against its answer key and saves the run with its settings, results, latency, token usage and cost. `--sample` searches only the 200 people of the notes sample. `D`, the most the bench may spend in total, is needed when a pipeline calls Voyage |
+| `pnpm bench [--set dev\|test] [--family N] [--pipeline keyword,vector,hybrid,hybrid_rerank,funnel] [--sample] [--budget D] [--parse-budget P] [--voyage-tier free\|1]` | Runs the chosen briefs (default all) through the chosen pipelines (default all), scores each against its answer key and saves the run with its settings, results, latency, token usage and cost. `--sample` searches only the 200 people of the notes sample. `D`, the most the bench may spend in total, is needed when a pipeline calls Voyage. `P`, the most the funnel's query parsing may spend on Anthropic in total (ledger job `funnel-parse`), is needed for the funnel |
 | `pnpm bench:publish <run id>` | Makes a finished run the published run, the only one the Results page shows |
 
 ## Spend limits
@@ -238,12 +238,64 @@ introduced it.
 visible record (every chunk of theirs: profile, past searches, then notes) against the sentence. Reordering inside the
 top 100 cannot change recall in the top 100; it can only move answer-key people into the top 10 and top 30.
 
+**Funnel retrieval pipeline** (`funnel`, in `src/lib/funnel.ts`). The funnel without its criteria check: it parses
+the sentence into criteria, searches a structured lane and a notes lane at the same time, merges them into one pool
+and reranks the top of it. `funnel()` runs those four steps in that order.
+
+1. **Parse.** Claude Haiku 5.5 turns the sentence into criteria (`src/lib/funnel-criteria.ts`), with structured
+   outputs, effort fixed at `low`, and no temperature (the API version this project uses rejects it). Each criterion
+   has a **kind**, a **field**, a **value** and a **must-have** flag. The value is a list, and any one item meets it
+   ("VP or SVP"). Must-have is false only when the sentence marks a preference ("ideally", "a plus").
+   - *Structured* fields describe the one seat the sentence is about, and can be checked against work-history rows
+     and company records: `years` ("current", or a range such as "2019-2022"), `function`, `level`, `industry`,
+     `funding_stage`, `ownership`, `revenue`, `headcount`, `headquarters`.
+   - *Semantic* fields only notes and past-search lines hold: `relocation`, `availability`, `pay`, `next_role`,
+     `past_search` (one candidacy: the kind of search, the stage reached, placed or not, and why), and `other`.
+
+   The reply is checked in code: every field must be known, a field with a fixed list (functions, levels,
+   industries, stages, ownerships, bands, availabilities) takes only its values, and years must be "current" or a
+   range ending by 2026. A schema that allowed only each field's own values made a grammar the API refused as too
+   large, so the schema fixes the shape and code checks the values. A reply that fails a check, no criteria, a
+   refusal, a reply cut off at its token limit or an API error stops the search with a `QueryParseError` that names
+   the query and the reason. The prompt explains each field in general terms; it holds no sentence from any brief.
+   The parsed criteria are part of the search result, for the criteria check and the Search page.
+2. **Two lanes, in parallel.** The query is parsed and embedded at the same time. The notes lane starts as soon as
+   the embedding is back and the structured lane as soon as the criteria are, so neither waits for the other.
+   - **Structured lane:** work-history rows joined to their company's record, in plain SQL from the pipeline login.
+     *Hard filters*, applied to the same row: must-have **years**, as overlap (a row from 2021 to 2024 meets
+     "2019-2022"; "current" is the row with no end year), and must-have **industry**. Both are reliable in the record:
+     every row has its years, and no company lacks its industry. *Soft boosts* for everything else in the seat:
+     **function** and **level**, read from the title by patterns a recruiter would use ("VP, Eng", "Chief Technology
+     Officer"; "Head of" counts as VP or SVP), and **funding stage, ownership, revenue, head count and
+     headquarters**. These are unreliable (titles come in many forms, and company records lack some details), so
+     they only raise a score and never exclude anyone: a strict title filter would drop the Head of Engineering who
+     is a real VP. A matching must-have adds 1 to the row's score and a matching preference 0.5; a company detail
+     the record lacks adds half of that, since it may match, and a detail that does not match adds nothing. Years or
+     industry given only as a preference become boosts too. A person scores their best row. People who tie share
+     the middle rank of their tie, so a large tie, which says little, weighs little in the merge. The lane keeps
+     its top 200.
+   - **Notes lane:** Hybrid over every chunk (profiles, notes, past-search lines) for the whole sentence, with no
+     filter, so it finds people whose facts are only in notes or whose work history is stale. Keyword and Vector
+     each look 200 deep, and the lane keeps its top 200.
+3. **Merge.** Reciprocal rank fusion, as in Hybrid: each lane adds 1 / (60 + rank) for each person it found, so
+   someone both lanes found ranks above someone only one found at the same place. The best 200 form the **pool**.
+4. **Rerank.** The top 100 of the pool go to `rerank-3` with the sentence and each person's whole visible record,
+   exactly as in Hybrid + rerank. The result lists them in the reranker's order, then the rest of the pool in merged
+   order. The result also says which people each lane found, which the Misses page can use to tell a person a hard
+   filter excluded.
+
+Every setting that can be tuned (the depths of each lane, the pool of about 200, the rerank of 100, the merge
+constant, the boost weights, the parsing model and effort) is `FUNNEL_SETTINGS` in `src/lib/funnel.ts`, and a run
+that includes the funnel saves it as `funnel` in its settings. Settings are tuned on the dev briefs only. A sentence
+about two different jobs ("moved from fintech into healthtech") is read as one seat plus `other`, which only the notes
+lane and the reranker see.
+
 Search runs as functions in the `visible` schema (`keyword_people`, `vector_people`, `hybrid_people`), each granted to
 the pipeline login by name and running with its rights, so they read the visible record and nothing else.
 
 **Pipeline interface.** Every pipeline is called through `search()` in `src/lib/pipelines.ts`: a pipeline name, a query,
-a limit and optionally the people to search in, plus a Voyage client for the pipelines that need one; ranked people,
-latency and usage out. Usage lists every paid call with its tokens, cost and time, and each goes through the spend
+a limit and optionally the people to search in, plus a Voyage client for the pipelines that need one and a query
+parser for the funnel; ranked people, latency and usage out, and for the funnel its criteria and lanes. Usage lists every paid call with its tokens, cost and time, and each goes through the spend
 ledger.
 
 **Scores.** Recall in the top 100 is the share of the answer key in a pipeline's top 100. Precision in the top 10 and
