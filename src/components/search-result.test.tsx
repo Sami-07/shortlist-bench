@@ -79,7 +79,8 @@ describe("the ranked people", () => {
     expect(shown).toContain("Meets Years 2019 to 2022 “2019 to 2022” Past search, 2021");
     expect(shown).toContain("Meets Would move to Singapore (preference) “Happy to move to Singapore.” Note, 2 Mar 2025");
     expect(shown).toContain("2 Lars Jensen VP Sales at Company 9 Misses a must-have");
-    expect(shown).toContain("Does not meet Level VP or SVP No evidence in the record");
+    expect(shown).toContain("Does not meet Level VP or SVP The check quoted nothing.");
+    expect(shown).not.toContain("No evidence");
     expect(shown).toContain("“Kestrel Labs (fintech, Series B)” Company record: Kestrel Labs");
   });
 
@@ -97,6 +98,7 @@ describe("the ranked people", () => {
     expect(shown).not.toContain("SVP Sales since 2019");
     expect(shown).not.toContain("left in 2018");
     expect(shown).toContain("Does not meet Level VP or SVP The model quoted words that are not in the record, so this counts as not met");
+    expect(shown).toContain("Does not meet Years 2019 to 2022 The check quoted words that are not in the record.");
   });
 
   it("say plainly which people could not be checked, and why", () => {

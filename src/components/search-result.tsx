@@ -170,7 +170,9 @@ function Evidence({ answer }: { answer: CriterionResult }) {
     <p className="mt-1 text-muted-foreground">
       {answer.unproven
         ? "The model quoted words that are not in the record, so this counts as not met."
-        : "No evidence in the record."}
+        : answer.quote === null
+          ? "The check quoted nothing."
+          : "The check quoted words that are not in the record."}
     </p>
   );
 }
