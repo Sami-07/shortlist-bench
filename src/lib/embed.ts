@@ -46,7 +46,11 @@ export async function embedChunks(
       batch.map((row) => row.body),
       "document",
     );
-    const values = batch.map((row, j) => ({ body_hash: row.hash, embedding: JSON.stringify(embeddings[j] ?? []) }));
+    const values = batch.map((row, j) => {
+      const embedding = embeddings[j];
+      if (!embedding) throw new Error(`Voyage returned ${embeddings.length} embeddings for a batch of ${batch.length} texts`);
+      return { body_hash: row.hash, embedding: JSON.stringify(embedding) };
+    });
     await retryOnLostConnection(() =>
       db
         .insertInto("visible.chunk_embedding")

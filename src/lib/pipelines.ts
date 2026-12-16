@@ -129,7 +129,11 @@ async function rerank(db: Kysely<PipelineDatabase>, voyage: Voyage, query: strin
   const { scores, calls: made } = await voyage.rerank(query, documents);
   calls.push(...made);
   return top
-    .map((row, i) => ({ person_id: row.person_id, score: scores[i] ?? 0, place: i }))
+    .map((row, place) => {
+      const score = scores[place];
+      if (score === undefined) throw new Error(`Voyage returned ${scores.length} rerank scores for ${top.length} people`);
+      return { person_id: row.person_id, score, place };
+    })
     .sort((a, b) => b.score - a.score || a.place - b.place)
     .map(({ person_id, score }) => ({ person_id, score }));
 }
