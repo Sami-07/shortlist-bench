@@ -21,6 +21,14 @@ describe("finding a quote in the record", () => {
     expect(marked("  ")).toBeNull();
   });
 
+  it("finds a quote only where it starts and ends on whole words", () => {
+    expect(marked("VP Sales at Ochre Works", "note 1")).toBeNull();
+    expect(marked("VP Sales", "note 1")).toEqual({ partId: "profile", text: "VP Sales" });
+    expect(marked("ales at Umber", "profile")).toBeNull();
+    expect(marked("(not placed", "profile")).toBeNull();
+    expect(matchQuote("loop", [{ id: "note", text: "a loophole, then the loop" }], "note")).toEqual({ partId: "note", start: 21, end: 25 });
+  });
+
   it("looks in the part the model cited first, then in the others", () => {
     expect(marked("Location: Austin", "profile")?.partId).toBe("profile");
     expect(marked("Location: Austin", "note 1")?.partId).toBe("profile");
