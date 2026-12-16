@@ -7,7 +7,7 @@ import type { PersonFacts } from "./facts";
 import { writeFirm, type Firm } from "./firm";
 import type { VisiblePerson } from "./firm-visible";
 import { FUNNEL_SETTINGS, funnel } from "./funnel";
-import type { Criterion, QueryParser } from "./funnel-criteria";
+import { queryParser, QueryParseError, type Criterion, type QueryParser } from "./funnel-criteria";
 import { search } from "./pipelines";
 import { openTestDatabases } from "./test-database";
 import { fixture } from "./test-firm";
@@ -177,6 +177,53 @@ describe("the funnel", () => {
     const result = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, { voyage: timedVoyage, parse, clock: () => clock });
 
     expect(result.latencyMs).toBe(3000 + 200);
+  });
+
+  const spendRows = () => owner.selectFrom("spend").select(["model", "settled_at"]).orderBy("id").execute();
+
+  it("lets the notes branch finish and record its embedding before failing on a parse error", async () => {
+    const failing: QueryParser = async (query) => {
+      throw new QueryParseError(`Could not parse the query ${JSON.stringify(query)}`);
+    };
+    const slowVoyage: Voyage = {
+      ...voyage,
+      embed: async (texts, inputType) => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return voyage.embed(texts, inputType);
+      },
+    };
+    const before = await spendRows();
+
+    await expect(search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, { voyage: slowVoyage, parse: failing })).rejects.toThrow(QueryParseError);
+
+    const after = await spendRows();
+    expect(after.slice(before.length)).toEqual([{ model: "voyage-4", settled_at: expect.any(Date) }]);
+  });
+
+  it("lets the parsing branch finish and record its Claude call before failing on an embedding error", async () => {
+    const slowClaude: typeof globalThis.fetch = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const criteria = pastSeat.map(({ field, value, mustHave }) => ({ field, value, must_have: mustHave }));
+      const message = {
+        content: [{ type: "text", text: JSON.stringify({ criteria }) }],
+        stop_reason: "end_turn",
+        usage: { input_tokens: 1500, output_tokens: 200 },
+      };
+      return new Response(JSON.stringify(message), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const parse = queryParser({ fetch: slowClaude, apiKey: "test-key", ledger: owner, job: { name: "parse-test", budgetUsd: 1, log: () => {} } });
+    const failingVoyage: Voyage = {
+      ...voyage,
+      embed: async () => {
+        throw new Error("Voyage answered HTTP 500");
+      },
+    };
+    const before = await spendRows();
+
+    await expect(search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, { voyage: failingVoyage, parse })).rejects.toThrow(/HTTP 500/);
+
+    const after = await spendRows();
+    expect(after.slice(before.length)).toEqual([{ model: "claude-haiku-5-5", settled_at: expect.any(Date) }]);
   });
 
   it("needs a query parser", async () => {

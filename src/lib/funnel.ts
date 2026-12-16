@@ -64,7 +64,7 @@ export async function funnel(
   const { query, people } = request;
 
   // Steps 1 and 2 run as two branches at the same time, and neither waits for the other.
-  const [structured, notes] = await Promise.all([
+  const [structuredBranch, notesBranch] = await Promise.allSettled([
     // 1. Parse the query into criteria, then search the structured lane with them.
     timed(deps.clock, async (calls) => {
       const { criteria, call } = await deps.parse(query);
@@ -81,6 +81,11 @@ export async function funnel(
       return rows.map((row) => row.person_id);
     }),
   ]);
+  // Failing only once both branches have settled leaves no paid call running, unrecorded, after the search ends.
+  if (structuredBranch.status === "rejected") throw structuredBranch.reason;
+  if (notesBranch.status === "rejected") throw notesBranch.reason;
+  const structured = structuredBranch.value;
+  const notes = notesBranch.value;
 
   const ranking = await timed(deps.clock, async (calls) => {
     // 3. Merge the lanes into one pool.
