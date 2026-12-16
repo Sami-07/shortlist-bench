@@ -1,0 +1,100 @@
+import nextEnv from "@next/env";
+import { sql } from "kysely";
+import { parseArgs } from "node:util";
+import { createAccessKey, revokeAccessKey } from "../src/lib/access-keys";
+import { connectDatabase } from "../src/lib/db";
+import { readDatabaseUrl } from "../src/lib/env";
+import { formatLatency, formatUsd } from "../src/lib/format";
+
+nextEnv.loadEnvConfig(process.cwd(), true);
+
+const usage =
+  "Usage: pnpm access create <label> [--site URL]   makes a key and prints its access link, once\n" +
+  "       pnpm access list                         every key, with today's searches (UTC) and the last one\n" +
+  "       pnpm access revoke <label>               turns a key off for good\n" +
+  "       pnpm access log [--label L] [--limit N]  the latest searches, newest first (default 50)";
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    site: { type: "string", default: "https://bench.abdulsami.dev" },
+    label: { type: "string" },
+    limit: { type: "string", default: "50" },
+  },
+});
+const [command, label] = positionals;
+const limit = Number(values.limit);
+const valid =
+  ((command === "create" || command === "revoke") && label !== undefined && positionals.length === 2) ||
+  ((command === "list" || command === "log") && positionals.length === 1 && Number.isInteger(limit) && limit > 0);
+if (!valid) {
+  console.error(usage);
+  process.exit(1);
+}
+
+const ownerUrl = readDatabaseUrl("DATABASE_URL", process.env);
+if (!ownerUrl.ok) {
+  console.error(ownerUrl.problem);
+  process.exit(1);
+}
+
+const owner = connectDatabase(ownerUrl.value);
+try {
+  if (command === "create" && label !== undefined) {
+    const key = await createAccessKey(owner, label);
+    const link = new URL("/access", values.site);
+    link.searchParams.set("key", key);
+    console.log(`Made a key labelled ${JSON.stringify(label)}, allowed 40 searches a day. Its access link, shown only this once:\n${link}`);
+  } else if (command === "revoke" && label !== undefined) {
+    if (!(await revokeAccessKey(owner, label))) {
+      console.error(`No key is labelled ${JSON.stringify(label)}.`);
+      process.exitCode = 1;
+    } else {
+      console.log(`Revoked the key labelled ${JSON.stringify(label)}. Its link no longer works.`);
+    }
+  } else if (command === "list") {
+    const keys = await owner
+      .selectFrom("live.access_key as key")
+      .leftJoin("live.search as search", "search.key_id", "key.id")
+      .select([
+        "key.label",
+        "key.active",
+        "key.daily_limit",
+        "key.at_once_limit",
+        "key.created_at",
+        sql<number>`(count(search.id) filter (
+          where search.started_at >= (date_trunc('day', now() at time zone 'UTC') at time zone 'UTC')
+            and search.outcome is distinct from 'over_daily_limit' and search.outcome is distinct from 'too_many_at_once'
+        ))::integer`.as("today"),
+        sql<Date | null>`max(search.started_at)`.as("last_search"),
+      ])
+      .groupBy("key.id")
+      .orderBy("key.id")
+      .execute();
+    if (keys.length === 0) console.log("No keys yet. Make one with: pnpm access create <label>");
+    for (const key of keys) {
+      console.log(
+        `${key.label}: ${key.active ? "active" : "revoked"}, ${key.today} of ${key.daily_limit} searches today (UTC), ` +
+          `${key.at_once_limit} at once, made ${key.created_at.toISOString()}, last search ${key.last_search?.toISOString() ?? "never"}`,
+      );
+    }
+  } else {
+    let query = owner
+      .selectFrom("live.search as search")
+      .innerJoin("live.access_key as key", "key.id", "search.key_id")
+      .select(["key.label", "search.query", "search.started_at", "search.outcome", "search.latency_ms", "search.cost_usd"])
+      .orderBy("search.id", "desc")
+      .limit(limit);
+    if (values.label !== undefined) query = query.where("key.label", "=", values.label);
+    const searches = await query.execute();
+    if (searches.length === 0) console.log("No searches logged.");
+    // The query is printed as JSON, so whatever a visitor typed prints as one plain line.
+    for (const search of searches) {
+      console.log(
+        `${search.started_at.toISOString()}  ${search.label}  ${search.outcome ?? "running, or did not finish"}  ` +
+          `${formatLatency(search.latency_ms)}  ${search.cost_usd === null ? "-" : formatUsd(search.cost_usd)}  ${JSON.stringify(search.query)}`,
+      );
+    }
+  }
+} finally {
+  await owner.destroy();
+}

@@ -21,7 +21,8 @@
     "bench": "tsx scripts/bench.ts",
     "bench:publish": "tsx scripts/publish.ts",
     "examples": "tsx scripts/examples.ts",
-    "bench:misses": "tsx scripts/misses.ts"
+    "bench:misses": "tsx scripts/misses.ts",
+    "access": "tsx scripts/access.ts"
   },
   "dependencies": {
     "cn": "^0.5.2",
