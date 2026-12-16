@@ -254,7 +254,8 @@ each brief).
 person, holding a context line, the headline, the location and the whole visible work history with each company's
 visible details, one chunk per past-search line, and one chunk per written note. A full recruiter sentence is reduced to its stemmed words joined with OR, because requiring every word would
 match almost nobody; `ts_rank` then ranks people who match more of the words, more often, first. A person scores their
-best chunk plus 10% for each other matching chunk. The full-text index is on an expression, so the text is stored once.
+best chunk plus 10% for each other matching chunk. Each chunk's text vector is stored once, in `visible.chunk_search`, so
+a search ranks chunks without rebuilding them (see [docs/providers.md](docs/providers.md) for the timings).
 
 **Vector pipeline.** Every chunk is embedded once with Voyage's `voyage-4` at 512 dimensions and stored as a 16-bit
 `halfvec`, keyed by the SHA-256 of its text, so a chunk stored again under a new id, as the notes job does, keeps its

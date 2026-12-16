@@ -545,6 +545,115 @@ const migrations: Record<string, Migration> = {
       await sql`alter table bench.result add column usage jsonb not null default '[]'`.execute(db);
     },
   },
+  // Over the full firm, searches took 1 to 28 seconds: Keyword rebuilt the text vector of every
+  // matching chunk to rank it, and Vector hashed every chunk's text to find its embedding.
+  // visible.chunk_search keeps both, worked out once when a chunk is stored. It is a table of its
+  // own, filled by triggers, because adding the columns to visible.chunk would rewrite that table
+  // under a lock that stops everyone reading it. Results are unchanged; docs/providers.md has the
+  // timings.
+  "0008_chunk_search": {
+    async up(db) {
+      await sql`set local lock_timeout = '5s'`.execute(db);
+      await sql`
+        create table visible.chunk_search (
+          chunk_id integer primary key references visible.chunk on delete cascade,
+          person_id integer not null,
+          body_hash bytea not null,
+          words tsvector not null
+        )`.execute(db);
+      await sql`grant select on visible.chunk_search to bench_pipeline`.execute(db);
+
+      // Chunks are only ever inserted and deleted, but an update is kept in step too.
+      await sql`
+        create function visible.fill_chunk_search() returns trigger
+        language plpgsql as $$
+        begin
+          insert into visible.chunk_search (chunk_id, person_id, body_hash, words)
+          select stored.id, stored.person_id, sha256(convert_to(stored.body, 'UTF8')), to_tsvector('english', stored.body)
+          from stored
+          on conflict (chunk_id) do update
+            set person_id = excluded.person_id, body_hash = excluded.body_hash, words = excluded.words;
+          return null;
+        end
+        $$`.execute(db);
+      await sql`
+        create trigger chunk_search_on_insert after insert on visible.chunk
+        referencing new table as stored
+        for each statement execute function visible.fill_chunk_search()`.execute(db);
+      await sql`
+        create trigger chunk_search_on_update after update on visible.chunk
+        referencing new table as stored
+        for each statement execute function visible.fill_chunk_search()`.execute(db);
+
+      // Creating the triggers locked visible.chunk against writes, though not reads, until this
+      // migration commits, so no chunk can be stored between this fill and them.
+      await sql`
+        insert into visible.chunk_search (chunk_id, person_id, body_hash, words)
+        select id, person_id, sha256(convert_to(body, 'UTF8')), to_tsvector('english', body)
+        from visible.chunk`.execute(db);
+      await sql`create index chunk_search_words on visible.chunk_search using gin (words)`.execute(db);
+      // Vector reads only the hash and the person, from this index alone.
+      await sql`create index chunk_search_hash on visible.chunk_search (body_hash) include (person_id)`.execute(db);
+      await sql`analyze visible.chunk_search`.execute(db);
+
+      // Each search scores the chunks in a materialized step first, so what is grouped by person
+      // is a person and a number, not a whole text vector or embedding, and fits in the small
+      // work_mem of the free plan instead of spilling to disk.
+      await sql`
+        create or replace function visible.keyword_people(query text, people integer[], max_people integer)
+        returns table (person_id integer, score double precision)
+        language sql stable as $$
+          with terms as (
+            select (
+              select string_agg(format('%L', lexeme), ' | ')
+              from unnest(tsvector_to_array(to_tsvector('english', query))) as lexeme
+            )::tsquery as terms
+          ),
+          ranked as materialized (
+            select chunk.person_id, ts_rank(chunk.words, terms.terms) as rank
+            from visible.chunk_search as chunk, terms
+            where chunk.words @@ terms.terms
+              and (people is null or chunk.person_id = any(people))
+          )
+          select ranked.person_id,
+            max(ranked.rank)::float8 * (1 + 0.1 * (count(*) - 1))::float8 as score
+          from ranked
+          group by ranked.person_id
+          order by score desc, ranked.person_id
+          limit max_people
+        $$`.execute(db);
+
+      // Every embedding is scored in one sequential read, then matched to its chunks by hash.
+      await sql`
+        create or replace function visible.vector_people(
+          query_embedding extensions.halfvec(512), match_similarity double precision, people integer[], max_people integer
+        )
+        returns table (person_id integer, score double precision)
+        language sql stable as $$
+          with similarity as materialized (
+            select embedding.body_hash,
+              1 - (embedding.embedding operator(extensions.<=>) query_embedding) as similarity
+            from visible.chunk_embedding as embedding
+          ),
+          scored as (
+            select chunk.person_id, similarity.similarity
+            from visible.chunk_search as chunk
+            join similarity on similarity.body_hash = chunk.body_hash
+            where people is null or chunk.person_id = any(people)
+          )
+          select scored.person_id,
+            max(scored.similarity)::float8
+              * (1 + 0.1 * greatest(count(*) filter (where scored.similarity >= match_similarity) - 1, 0))::float8 as score
+          from scored
+          group by scored.person_id
+          order by score desc, scored.person_id
+          limit max_people
+        $$`.execute(db);
+
+      // Last, so the brief lock it takes on visible.chunk is held only until the commit.
+      await sql`drop index visible.chunk_text`.execute(db);
+    },
+  },
 };
 
 export async function migrateToLatest(db: Kysely<Database>): Promise<void> {

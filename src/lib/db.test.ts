@@ -87,6 +87,7 @@ describe("database permissions", () => {
     `.execute(owner);
 
     expect(rows).toEqual([
+      { name: "fill_chunk_search", definer: false },
       { name: "hybrid_people", definer: false },
       { name: "keyword_people", definer: false },
       { name: "vector_people", definer: false },

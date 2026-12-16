@@ -253,10 +253,39 @@ a median cosine similarity of 0.24 to 0.35 with the sample's chunks, a 99th perc
 0.55, about the top 1% of chunks for a dev sentence, is the best value that keeps the bonus. The differences are a few
 people in 100 top-10 places, so check again on the full firm.
 
-**Not built yet, for the full index:** the HNSW index on `chunk_embedding`, which pgvector advises building after the
-data is loaded, and an index on `sha256(convert_to(body, 'UTF8'))` over `visible.chunk`, without which a search over
-the whole firm hashes every chunk's text. On the 200-person sample the search is exact over about 900 chunks. Both
-are left to the full index, where their build time and the search's latency can be measured.
+**Search over the full firm (measured 2026-12-16, 84,260 chunks).** Before migration `0008_chunk_search`, a dev
+search took 3 to 19 seconds in Keyword, 0.8 to 54 seconds in Vector and 4 to 20 seconds in Hybrid, measured in the
+database with `explain (analyze, buffers)` as the pipeline login, every brief run twice. Where the time went:
+
+- Keyword ranked every matching chunk with `ts_rank(to_tsvector('english', body), ...)`, so it built the text vector
+  again for each one. A dev sentence matches 8,000 to 22,000 chunks (its words joined with OR include common ones
+  such as "company"); at about 150 microseconds a text vector, that was 3 to 18 seconds.
+- Vector found each chunk's embedding by hashing its text, 84,260 hashes (0.7 seconds on their own), then one index
+  lookup per chunk in hash order, which read the 94 MB of embeddings from disk in random order when they were not in
+  memory (23 seconds once). Grouping by person then carried each 1 KB embedding along and spilled 72 MB to disk,
+  because the free plan gives a query 2 MB of `work_mem`.
+
+`visible.chunk_search` keeps, for each chunk, its person, the hash of its text and its text vector, worked out once
+when the chunk is stored (by triggers on `visible.chunk`). Keyword ranks the stored text vectors; Vector scores every
+embedding in one sequential read and joins the scores to chunks by the stored hash, read from an index alone; both
+score chunks first and group a person and a number by person, so nothing spills. The expression index on
+`visible.chunk` is dropped, since nothing searches it now. Rankings are unchanged: on the 10 dev briefs, every top
+200 of Keyword and Vector is identical, person and score, to the old SQL on the same data.
+
+| Search, warm, in the database | Before | After |
+| --- | --- | --- |
+| Keyword | 2.9 to 18.5 s | 0.09 to 0.52 s |
+| Vector | 0.76 to 2.1 s (54 s once, reading from disk) | 0.27 to 0.29 s (2.3 s for the first brief, still reading from disk) |
+| Hybrid | 3.7 to 19.5 s | 0.36 to 0.84 s |
+
+The first search after the database has been idle still reads from disk: 3.5 seconds for Keyword and 6.5 for Vector
+once. The round trip from the machine running the benchmark adds about 0.15 seconds to each. The migration took 68
+seconds on the free plan, most of it working out the text vectors; writes to chunks waited for it, reads did not. The
+database went from 269 MB to 320 MB: `chunk_search` takes 78 MB with its indexes, and the dropped index freed 27 MB.
+
+**No HNSW index.** Exact Vector takes about 0.28 seconds over the whole firm, and an HNSW index on 84,260
+`halfvec(512)` vectors would take about 110 to 130 MB, which would put the database past 400 MB of the free 500, and
+make the rankings approximate. It is not worth it at this size.
 
 ## Supabase
 
