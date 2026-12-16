@@ -5,7 +5,8 @@ import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "./db";
 import type { NoteReading } from "./notes-reading";
-import { runSpotCheck, type SpotNote } from "./notes-spot-check";
+import type { NoteInput } from "./notes";
+import { runSpotCheck, spotFindings, type SpotNote } from "./notes-spot-check";
 import { spentUsd } from "./spend";
 import { openTestDatabase } from "./test-database";
 
@@ -30,7 +31,10 @@ const message = (reading: NoteReading, inputTokens = 900) =>
       type: "message",
       role: "assistant",
       model: "claude-haiku-5-5",
-      content: [{ type: "text", text: JSON.stringify(reading) }],
+      content: [
+        { type: "thinking", thinking: "", signature: "sig" },
+        { type: "text", text: JSON.stringify(reading) },
+      ],
       stop_reason: "end_turn",
       usage: { input_tokens: inputTokens, output_tokens: 120, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
     }),
@@ -54,7 +58,7 @@ describe("the spot check run", () => {
     { personId: 3, seq: 2, name: "Mina Brennan", writtenOn: "2026-06-20", kind: "note", text: "Expects about $575k." },
   ];
 
-  it("reads each note once with a structured-output Haiku call that sees the note but no plan, and keeps the readings", async () => {
+  it("reads each note once with a structured-output Haiku call that thinks first, sees the note but no plan, and keeps the readings", async () => {
     const bodies: Record<string, unknown>[] = [];
     const fetch: typeof globalThis.fetch = async (_url, init) => {
       bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
@@ -66,11 +70,8 @@ describe("the spot check run", () => {
     const second = await runSpotCheck(deps, notes);
 
     expect(bodies).toHaveLength(2);
-    expect(bodies[0]).toMatchObject({
-      model: "claude-haiku-5-5",
-      thinking: { type: "disabled" },
-      output_config: { effort: "low", format: { type: "json_schema" } },
-    });
+    expect(bodies[0]).toMatchObject({ model: "claude-haiku-5-5", output_config: { effort: "medium", format: { type: "json_schema" } } });
+    expect(bodies[0]).not.toHaveProperty("thinking");
     // The notes are read in parallel, so the calls may arrive in either order.
     const firstNote = bodies.map((body) => JSON.stringify(body)).find((body) => body.includes("Mina is settled, not looking."));
     expect(firstNote).toContain("2025-04-14");
@@ -88,7 +89,7 @@ describe("the spot check run", () => {
       return message({ ...nothing, job_search: "settled" });
     };
     const lines: string[] = [];
-    const run = await runSpotCheck({ db, fetch, apiKey: "test-key", cacheDir: dir, job: { name: "notes-spot-check", budgetUsd: 0.002, log: (line) => lines.push(line) } }, many);
+    const run = await runSpotCheck({ db, fetch, apiKey: "test-key", cacheDir: dir, job: { name: "notes-spot-check", budgetUsd: 0.01, log: (line) => lines.push(line) } }, many);
 
     expect(run.stoppedBy).toContain("budget");
     expect(run.results.length).toBeGreaterThan(0);
@@ -122,5 +123,34 @@ describe("the spot check run", () => {
     expect(run.unread).toBe(1);
     expect(lines.join("\n")).toContain("HTTP 400");
     expect(lines.join("\n")).not.toContain("secret");
+  });
+});
+
+describe("the spot check's findings", () => {
+  const note: NoteInput = {
+    seq: 1,
+    writtenOn: "2026-05-04",
+    kind: "call",
+    recruiter: { name: "Dana Whitlock", style: "terse", habits: [] },
+    facts: [{ kind: "pay", fromK: 250, topK: 300, say: "indirect", how: "" }],
+    workTopic: null,
+    smallTalk: null,
+    manner: "calm",
+    opening: "Open with the person's first name.",
+  };
+
+  it("counts facts that leaked in or got lost, and leaves how clearly a sentence reads to the notes job", () => {
+    const kinds = (reading: NoteReading) => spotFindings(reading, note).map((finding) => `${finding.problem} ${finding.kind}`);
+    expect(kinds({ ...nothing, pay_k: [275], unclear_sentences: ["Her expected pay is 275."] })).toEqual([]);
+    expect(kinds({ ...nothing, unclear_sentences: ["Her expected pay is 275."] })).toEqual(["lost pay"]);
+    expect(kinds({ ...nothing, pay_k: [275], job_search: "settled" })).toEqual(["added job search"]);
+  });
+
+  it("takes a job read with no function and no level, such as 'her current job', as no fact", () => {
+    const job = { company: "her current employer (not named)", start_year: null, end_year: null, current: true };
+    const kinds = (jobs: NoteReading["jobs"]) => spotFindings({ ...nothing, pay_k: [275], jobs }, note).map((finding) => `${finding.problem} ${finding.kind}`);
+    expect(kinds([{ ...job, function: "not stated", level: "not stated" }])).toEqual([]);
+    expect(kinds([{ ...job, function: "Finance", level: "not stated" }])).toEqual(["added job"]);
+    expect(kinds([{ ...job, function: "not stated", level: "Director" }])).toEqual(["added job"]);
   });
 });

@@ -10,9 +10,9 @@ import { generateFirm } from "../src/lib/firm";
 import { ANTHROPIC_VERSION, postWithRetry } from "../src/lib/http";
 import { describeFact, notesInput, type NoteInput } from "../src/lib/notes";
 import { answered, notesSample, readRecord } from "../src/lib/notes-job";
-import { compareReading, type Finding } from "../src/lib/notes-reading";
+import type { Finding } from "../src/lib/notes-reading";
 import { scanNote, type ScanFinding } from "../src/lib/notes-scan";
-import { runSpotCheck, type SpotNote } from "../src/lib/notes-spot-check";
+import { runSpotCheck, spotFindings, type SpotNote } from "../src/lib/notes-spot-check";
 import { randomFor, shuffle } from "../src/lib/random";
 import { jobSpentUsd, usd } from "../src/lib/spend";
 
@@ -168,7 +168,7 @@ try {
   );
   for (const result of readings) {
     const note = people.find((person) => person.id === result.note.personId)?.notes.find((entry) => entry.input.seq === result.note.seq);
-    if (note) note.spot = compareReading(result.reading, note.input);
+    if (note) note.spot = spotFindings(result.reading, note.input);
   }
 
   console.log("Counting the tokens of each visible record");
@@ -318,7 +318,7 @@ pre { white-space: pre-wrap; background: #f4f4f4; padding: 0.5em; font-size: 0.8
 <h1>Notes sample</h1>
 <p>Each person below shows, note by note, the facts the note should carry in plain words, the note as the notes model wrote it, and what the checks found.</p>
 <p>Next to each fact, <span class="say plain">plain</span> means the note was asked to say it in the words a search would use, such as "would relocate to London". <span class="say indirect">indirect</span> means it was asked to say the same fact another way that a careful reader still takes in exactly one way, such as "happy to move to the UK, sister lives in Hackney". About a third of facts are plain. Company names, years, pay inside its band and the level of a title are always exact.</p>
-<p>Every note here passed two checks inside the writing job before it was kept: a word scan for planned companies, years, pay figures and cities, and a blind reading by the same notes model, which saw the notes without their plan and listed their facts for code to compare with the plan. A person whose notes failed either was written again, and the line under their name says why. Below each note are two checks run afterwards: the same word scan, and, for a fixed random part of the notes, a reading by Claude Haiku, a different model family, compared with the plan in the same way. The other notes are marked "not spot-checked". Both checks can raise false alarms; a person with any finding is marked "problem".</p>
+<p>Every note here passed two checks inside the writing job before it was kept: a word scan for planned companies, years, pay figures and cities, and a blind reading by the same notes model, which saw the notes without their plan and listed their facts for code to compare with the plan. A person whose notes failed either was written again, and the line under their name says why. Below each note are two checks run afterwards: the same word scan, and, for a fixed random part of the notes, a reading by Claude Haiku, a different model family, which thinks before it answers, compared with the plan in the same way except that it counts only facts that leaked in or got lost, not sentences it finds unclear. The other notes are marked "not spot-checked". Both checks can raise false alarms; a person with any finding is marked "problem".</p>
 <h2>Summary</h2>
 <ul>${summary.map((line) => `<li>${html(line)}</li>`).join("")}</ul>
 <h2>Notes with a finding (${problems.length})</h2>

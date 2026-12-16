@@ -4,14 +4,20 @@ import { join } from "node:path";
 import type { Kysely } from "kysely";
 import { z } from "zod";
 import type { Database } from "./db";
-import { NoteReading, READING_INSTRUCTIONS, READING_SCHEMA } from "./notes-reading";
+import type { NoteInput } from "./notes";
+import { compareReading, NoteReading, READING_INSTRUCTIONS, READING_SCHEMA, type Finding } from "./notes-reading";
 import { ANTHROPIC_VERSION, postWithRetry } from "./http";
 import { anthropicCostUsd } from "./prices";
 import { paidCall, type Job } from "./spend";
 
 export const SPOT_CHECK_MODEL = "claude-haiku-5-5";
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
-const MAX_REPLY_TOKENS = 1024;
+// Thinking counts toward this, so it leaves room for that and the reading.
+const MAX_REPLY_TOKENS = 16_000;
+// Haiku 5.5 thinks by default. With thinking off at low effort it flagged 89 of the 200 sample
+// notes, 33 of them for a figure the note calls pay; thinking first at its default effort it
+// flagged 28, none for pay, and still caught 67 of 68 known wrong, lost or added facts.
+const EFFORT = "medium";
 // Structured outputs add a system prompt of their own, of unpublished size, to every request.
 const SCHEMA_PROMPT_ALLOWANCE = 2000;
 const CALL_TIMEOUT_MS = 60_000;
@@ -66,12 +72,28 @@ export async function runSpotCheck(deps: SpotCheckDeps, notes: SpotNote[]): Prom
   return { results: results.sort((a, b) => order(a) - order(b)), unread: notes.length - results.length, stoppedBy };
 }
 
+// What the spot check finds in a note: facts that leaked in or got lost. Whether a sentence reads
+// clearly is a matter of style, which the notes job's own reading gates. Haiku also lists a job
+// with no function and no level, such as "her current job": that states no fact (a company name
+// that should not be there is the word scan's to find).
+export function spotFindings(reading: NoteReading, note: NoteInput): Finding[] {
+  const jobs = reading.jobs.filter((job) => job.function !== "not stated" || job.level !== "not stated");
+  return compareReading({ ...reading, jobs }, note).filter((finding) => finding.kind !== "unclear sentence");
+}
+
 // The reply to one note could not be used; other notes can still be read.
 class NoteUnreadable extends Error {}
 
 async function readNote(deps: SpotCheckDeps, note: SpotNote): Promise<SpotResult> {
   const user = `A ${note.kind === "call" ? "summary of a phone call" : "note"} about ${note.name}, written on ${note.writtenOn}:\n\n${note.text}`;
-  const key = createHash("sha256").update(JSON.stringify([SPOT_CHECK_MODEL, READING_INSTRUCTIONS, READING_SCHEMA, user])).digest("hex").slice(0, 16);
+  const body = JSON.stringify({
+    model: SPOT_CHECK_MODEL,
+    max_tokens: MAX_REPLY_TOKENS,
+    output_config: { effort: EFFORT, format: { type: "json_schema", schema: READING_SCHEMA } },
+    system: READING_INSTRUCTIONS,
+    messages: [{ role: "user", content: user }],
+  });
+  const key = createHash("sha256").update(body).digest("hex").slice(0, 16);
   const path = join(deps.cacheDir, `${note.personId}-${note.seq}-${key}.json`);
   const cached = await readFile(path, "utf8").then(
     (text) => Cached.parse(JSON.parse(text)),
@@ -82,14 +104,6 @@ async function readNote(deps: SpotCheckDeps, note: SpotNote): Promise<SpotResult
   );
   if (cached) return { note, ...cached };
 
-  const body = JSON.stringify({
-    model: SPOT_CHECK_MODEL,
-    max_tokens: MAX_REPLY_TOKENS,
-    thinking: { type: "disabled" },
-    output_config: { effort: "low", format: { type: "json_schema", schema: READING_SCHEMA } },
-    system: READING_INSTRUCTIONS,
-    messages: [{ role: "user", content: user }],
-  });
   // A token is never shorter than one byte, so the request's bytes bound its input tokens.
   const inputBound = Buffer.byteLength(body, "utf8") + SCHEMA_PROMPT_ALLOWANCE;
   const maxCostUsd = anthropicCostUsd(SPOT_CHECK_MODEL, { input_tokens: inputBound, output_tokens: MAX_REPLY_TOKENS }, "standard");
