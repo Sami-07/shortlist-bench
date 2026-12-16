@@ -10,12 +10,14 @@ import { randomFor, shuffle } from "./random";
 // a person against every criterion of a search, so it makes several pairs.
 
 const COMPANY_DETAIL = { funding_stage: "stage", ownership: "ownership", revenue: "revenue" } as const;
+// Whether a field is a company detail a CRM record can leave out (funding stage, ownership, revenue).
+const isCompanyDetail = (field: Criterion["field"]): field is keyof typeof COMPANY_DETAIL => field in COMPANY_DETAIL;
 const NOTE_FACT = { relocation: "relocation", availability: "availability", pay: "pay", next_role: "next_seat" } as const;
 
 // Whether the person's visible record can show the criterion's truth, so a judge that reads it
-// well gets it right. The visible record never states a wrong fact; it only leaves facts out:
+// well gets it right. The record leaves facts out, and a stale profile row can state a wrong one:
 // - A job criterion needs every job the person held in the profile or in a stored note. A job
-//   missing from both makes the one before it read as current.
+//   missing from both leaves the profile's row for the job before it reading as current.
 // - A true funding stage, ownership or revenue needs that detail, from the CRM's record or a stored
 //   note, for every job at a company that has it. Left out, the record says nothing, which reads
 //   as a fail, so a false one is always shown.
@@ -36,7 +38,7 @@ export function recordShows(criterion: Criterion, isTrue: boolean, personId: num
 
   const everyJobShown = person.seats.every((_, i) => i < visible.workHistory.length || noted(`seat:${i + 1}`));
   if (!everyJobShown) return false;
-  if (!isTrue || !(field === "funding_stage" || field === "ownership" || field === "revenue")) return true;
+  if (!isTrue || !isCompanyDetail(field)) return true;
   const attribute = COMPANY_DETAIL[field];
   return person.seats.every((seat) => {
     const company = firm.companies[seat.companyId - 1];
@@ -68,7 +70,7 @@ export function evidencePlace(criterion: Criterion, personId: number, firm: Firm
   const inNotes = person.seats.some((seat, i) => {
     if (!seatMeets(criterion, seat, companies)) return false;
     if (i >= visible.workHistory.length) return true;
-    return (field === "funding_stage" || field === "ownership" || field === "revenue") && planned(`company:${seat.companyId}:${COMPANY_DETAIL[field]}`);
+    return isCompanyDetail(field) && planned(`company:${seat.companyId}:${COMPANY_DETAIL[field]}`);
   });
   return inNotes ? "notes" : "profile";
 }
@@ -96,7 +98,12 @@ export function drawJudgeCases(searches: JudgeSearch[], firm: Firm, storedNotes:
       const truth = criteriaTruth(search.criteria, person, search.rule, facts);
       if (!truth.every((isTrue): isTrue is boolean => isTrue !== null)) continue;
       const notes = storedNotes.get(person.id) ?? new Set<number>();
-      if (!search.criteria.every((criterion, i) => recordShows(criterion, truth[i] ?? false, person.id, firm, notes))) continue;
+      const shown = search.criteria.every((criterion, i) => {
+        const isTrue = truth[i];
+        if (isTrue === undefined) throw new Error(`${search.id} has no truth for criterion ${i + 1}`);
+        return recordShows(criterion, isTrue, person.id, firm, notes);
+      });
+      if (!shown) continue;
       byKind.get(indexes.filter((i) => !truth[i]).join(","))?.push({ personId: person.id, truth });
     }
     for (const [kind, people] of byKind) {
