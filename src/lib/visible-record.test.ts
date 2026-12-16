@@ -36,4 +36,22 @@ describe("a person's visible record for the criteria check", () => {
     expect(renderRecord(record ?? { personId: 0, name: "", parts: [] })).toContain("[note 2] a call summary written on 2025-09-08\nNew job:");
     await close();
   });
+
+  it("finds a company a note names only as whole words, and not a shorter name inside a longer one", async () => {
+    const { owner, pipeline, close } = await openTestDatabases();
+    await writeFirm(owner, fixture, BRIEFS);
+    await owner
+      .insertInto("visible.company")
+      .values({ id: 9, name: "Ochre Works Health", industry: "healthtech", stage: null, ownership: null, revenue: null, headcount: "under 50", hq: "Boston" })
+      .execute();
+    await owner
+      .insertInto("visible.chunk")
+      .values({ person_id: 1, kind: "note", note_seq: 1, body: "Amara Okafor · VP Sales · note · 2024-05-02\nNow at Ochre Works Health. Turned down Kestrel Labsworth." })
+      .execute();
+
+    const record = (await readRecords(pipeline, [1])).get(1);
+
+    expect(record?.parts.filter((part) => part.id.startsWith("company")).map((part) => part.evidence)).toEqual([{ kind: "company", name: "Ochre Works Health" }]);
+    await close();
+  });
 });
