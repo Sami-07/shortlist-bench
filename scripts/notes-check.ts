@@ -150,7 +150,8 @@ try {
               costUsd: [...tried, ...allReadings].reduce((sum, call) => sum + (call.reply?.costUsd ?? 0), 0),
               write: usageOf(good?.reply?.body),
               read: usageOf(good?.readings?.findLast((reading) => reading.reply)?.reply?.body),
-              sentBack: paid.filter((attempt) => attempt !== good).map((attempt) => attempt.problems ?? [attempt.error ?? "no reply was saved"]),
+              // A write accepted when --failed checked it again was still sent back the first time.
+              sentBack: paid.flatMap((attempt) => (attempt.firstProblems ? [attempt.firstProblems] : attempt === good ? [] : [attempt.problems ?? [attempt.error ?? "no reply was saved"]])),
               startedAt: [...paid, ...readings].map((call) => call.startedAt),
             }
           : null,

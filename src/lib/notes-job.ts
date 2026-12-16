@@ -81,8 +81,9 @@ export type NotesJobReport = {
   written: number[];
   rebuilt: number[];
   unchanged: number;
-  // People never accepted, and people skipped because their saved record cannot be used.
-  failed: { personId: number; problems: string[] }[];
+  // People never accepted, and people skipped because their saved record cannot be used;
+  // retryable when retryFailed can still give them a second round.
+  failed: { personId: number; problems: string[]; retryable: boolean }[];
   // People whose stored notes were written from other facts: their plan changed since.
   stale: number[];
   // Calls that got no reply, or a 408, 429 or 5xx. Each may have been billed and stays counted
@@ -109,6 +110,8 @@ const Attempt = HiveCall.extend({
   readings: z.array(HiveCall).optional(),
   // What was wrong with the notes; empty once they are accepted, unset until they are checked.
   problems: z.array(z.string()).optional(),
+  // What the first check found, kept when retryFailed checks the write again.
+  firstProblems: z.array(z.string()).optional(),
   // Unset for the first round of writes, 2 for the round retryFailed gives.
   round: z.literal(2).optional(),
 });
@@ -437,15 +440,19 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
         report.written.push(personId);
       };
       const firstRound = record.attempts.filter((attempt) => current(attempt) && attempt.round === undefined);
+      const secondRoundStarted = record.attempts.some((attempt) => attempt.promptVersion === PROMPT_VERSION && attempt.inputHash === inputHash && attempt.round === 2);
       const round: Attempt["round"] = options.retryFailed && firstRound.length >= MAX_ATTEMPTS ? 2 : undefined;
-      // The checks may have changed since the first round, so its writes are checked again, newest
-      // first, before writing more: a reading already saved is used, and one is paid for only when
-      // the word scan now passes.
-      if (round === 2) {
+      // The checks may have changed since the first round, so its rejected writes are checked again,
+      // newest first, before the second round starts: a reading already saved is used, and one is
+      // paid for only when the word scan now passes.
+      if (round === 2 && !secondRoundStarted) {
         for (const attempt of firstRound.reverse()) {
+          if (attempt.problems?.length === 0) continue;
           const written = readReply(attempt, input);
           const scanned = written.ok ? scan(input, written.notes) : written.problems;
-          attempt.problems = scanned.length > 0 ? scanned : await check(input, record, attempt);
+          const problems = scanned.length > 0 ? scanned : await check(input, record, attempt);
+          attempt.firstProblems ??= attempt.problems;
+          attempt.problems = problems;
           await saveRecord(rawDir, record);
           if (attempt.problems.length === 0) return accept(attempt);
         }
@@ -470,7 +477,11 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
         await saveRecord(rawDir, record);
         if (attempt.problems.length === 0) return accept(attempt);
       }
-      report.failed.push({ personId, problems: record.attempts.filter(current).map((attempt) => (attempt.problems ?? []).join("; ")) });
+      report.failed.push({
+        personId,
+        problems: record.attempts.filter(current).map((attempt) => (attempt.problems ?? []).join("; ")),
+        retryable: round === undefined && !secondRoundStarted,
+      });
     };
 
     const progress = () => {
@@ -497,7 +508,7 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
           run.handled++;
         } catch (error) {
           if (error instanceof PersonRecordError) {
-            report.failed.push({ personId, problems: [`skipped: ${error.message}`] });
+            report.failed.push({ personId, problems: [`skipped: ${error.message}`], retryable: false });
             run.handled++;
           } else if (!(error instanceof JobStopped)) {
             stop(error instanceof Error ? error : new Error(String(error)));

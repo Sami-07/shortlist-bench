@@ -70,11 +70,12 @@ try {
     console.log(`${report.unansweredCalls} calls got no reply, or a 408, 429 or 5xx; each may have been billed and is counted at its maximum.`);
   }
   for (const failure of report.failed) console.log(`FAILED person ${failure.personId}: ${failure.problems.join("; ")}`);
-  if (report.failed.length > 0 && !values.failed) console.log("Run the same command with --failed to give the people who used up their writes ten more, once.");
+  const retryable = report.failed.filter((failure) => failure.retryable).map((failure) => failure.personId);
+  if (retryable.length > 0) console.log(`Run the same command with --failed to give the ${retryable.length} people who used up their first ten writes ten more, once: ${retryable.join(", ")}.`);
   if (report.stale.length > 0) {
     console.log(`${report.stale.length} people have notes written from facts that have since changed: ${report.stale.join(", ")}. Run with --rewrite to write them again.`);
   }
-  if (report.reordered) console.log("Everyone has notes now, so all note chunks were stored again in person order.");
+  if (report.reordered) console.log("This run went through everyone, so all stored note chunks were stored again in person order.");
   console.log(`The notes job has spent ${usd(await jobSpentUsd(db, "notes"))} in total.`);
   if (report.stopped) {
     console.log(`STOPPED before going through everyone: ${report.stopped.message}`);

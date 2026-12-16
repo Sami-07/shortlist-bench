@@ -313,6 +313,43 @@ describe("the notes job", () => {
     expect((await storedNotes()).filter((note) => note.person_id === 5)).toHaveLength(planFor(5).length);
   });
 
+  it("with retryFailed, keeps the first round's problems of each write it checks again, and pays nothing once a second round exists", async () => {
+    const wrong = () => hiveReply(readings(5, addsAFact));
+    const first = await run(fakeHive({}, { 5: Array.from({ length: 10 }, wrong) }).fetch);
+    expect(first.failed.map((failure) => [failure.personId, failure.retryable])).toEqual([[5, true]]);
+    const before = await readRecord(rawDir, 5);
+    const second = await runNotesJob(deps(fakeHive({}, { 5: Array.from({ length: 20 }, wrong) }).fetch), { personIds: people, rewrite: false, retryFailed: true, requestsPerSecond: 1000 });
+    expect(second.failed.map((failure) => [failure.personId, failure.retryable])).toEqual([[5, false]]);
+    const after = await readRecord(rawDir, 5);
+    expect(after?.attempts.slice(0, 10).map((attempt) => attempt.firstProblems)).toEqual(before?.attempts.map((attempt) => attempt.problems));
+
+    // A first-round write an older word scan rejected, never read back, would need a paid reading.
+    const record = await readRecord(rawDir, 5);
+    const fourth = record?.attempts[3];
+    if (!record || !fourth) throw new Error("person 5 has no fourth write");
+    fourth.readings = [];
+    fourth.problems = ["note 1: added company: Ashbury Solutions"];
+    await writeFile(join(rawDir, "00005.json"), JSON.stringify(record));
+    const third = fakeHive();
+    const report = await runNotesJob(deps(third.fetch), { personIds: people, rewrite: false, retryFailed: true, requestsPerSecond: 1000 });
+    expect(third.calls).toHaveLength(0);
+    expect(report.failed.map((failure) => failure.personId)).toEqual([5]);
+  });
+
+  it("with rewrite and retryFailed, never takes acceptance away from a write it accepted", async () => {
+    const wrong = () => hiveReply(readings(5, addsAFact));
+    await run(fakeHive({}, { 5: Array.from({ length: 9 }, wrong) }).fetch);
+    // The accepted tenth write no longer passes the word scan, so a rewrite writes person 5 again.
+    const record = await readRecord(rawDir, 5);
+    const tenth = record?.attempts[9];
+    if (!record || tenth?.problems?.length !== 0 || !tenth.reply) throw new Error("person 5's tenth write was not accepted");
+    tenth.reply.body = await hiveReply(JSON.stringify(Object.fromEntries(inputFor(5).notes.map((note) => [`note_${note.seq}`, words(50)])))).text();
+    await writeFile(join(rawDir, "00005.json"), JSON.stringify(record));
+
+    await runNotesJob(deps(fakeHive({}, { 5: Array.from({ length: 10 }, wrong) }).fetch), { personIds: [5], rewrite: true, retryFailed: true, requestsPerSecond: 1000 });
+    expect((await readRecord(rawDir, 5))?.attempts[9]?.problems).toEqual([]);
+  });
+
   it("gives a person who used four writes, all read back wrong, more writes on the next run", async () => {
     const wrong = () => hiveReply(readings(5, addsAFact));
     const good = () => hiveReply(JSON.stringify(goodNotes(5)));
@@ -401,7 +438,7 @@ describe("the notes job", () => {
     const hive = fakeHive({ 5: bad.map((reply) => hiveReply(reply)) });
     const report = await run(hive.fetch);
 
-    expect(report.failed).toEqual([{ personId: 5, problems: ["the reply is blank", "the reply is not notes json", "the reply is not valid json", ...Array.from({ length: 7 }, () => "the reply is blank")] }]);
+    expect(report.failed).toEqual([{ personId: 5, problems: ["the reply is blank", "the reply is not notes json", "the reply is not valid json", ...Array.from({ length: 7 }, () => "the reply is blank")], retryable: true }]);
     expect((await storedNotes()).some((note) => note.person_id === 5)).toBe(false);
 
     const again = fakeHive();
@@ -511,7 +548,7 @@ describe("the notes job", () => {
     const report = await run(hive.fetch);
 
     expect(report.written.sort((a, b) => a - b)).toEqual([3, 8]);
-    expect(report.failed).toEqual([{ personId: 5, problems: [expect.stringContaining("damaged")] }]);
+    expect(report.failed).toEqual([{ personId: 5, problems: [expect.stringContaining("damaged")], retryable: false }]);
     expect(hive.calls.some((call) => call.personId === 5)).toBe(false);
   });
 
@@ -526,7 +563,7 @@ describe("the notes job", () => {
 
     const hive = fakeHive();
     const report = await run(hive.fetch);
-    expect(report.failed).toEqual([{ personId: 5, problems: [expect.stringContaining("no longer reads as notes")] }]);
+    expect(report.failed).toEqual([{ personId: 5, problems: [expect.stringContaining("no longer reads as notes")], retryable: false }]);
     expect(report.unchanged).toBe(2);
     expect(hive.calls).toHaveLength(0);
   });
