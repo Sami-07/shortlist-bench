@@ -3,9 +3,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BRIEFS } from "./briefs";
 import type { Database, PipelineDatabase } from "./db";
 import { generateFirm, writeFirm } from "./firm";
+import { embedChunks } from "./embed";
 import { search } from "./pipelines";
 import { openTestDatabases } from "./test-database";
 import { fixture } from "./test-firm";
+import { fakeVoyage } from "./test-voyage";
+import { voyageClient, type Voyage } from "./voyage";
 
 const T1_SENTENCE = "Was VP Engineering at a Series B fintech between 2019 and 2022";
 
@@ -19,6 +22,15 @@ describe("pipelines", () => {
   afterEach(async () => {
     await close();
   });
+
+  const job = { name: "test", budgetUsd: 1, log: () => {} };
+  const connectVoyage = (): Voyage => voyageClient({ fetch: fakeVoyage().fetch, apiKey: "test-key", ledger: owner, job, tier: "1" });
+  // Amara Okafor lives in New York, and only a note says she would move to London.
+  const addRelocationNote = () =>
+    owner
+      .insertInto("visible.chunk")
+      .values({ person_id: 1, kind: "note", note_seq: 1, body: "Amara Okafor · VP Sales · note · 2026\nOpen to relocating to London, her sister lives there." })
+      .execute();
 
   it("cannot read hidden facts or answer keys through the connection they search with", async () => {
     await writeFirm(owner, generateFirm({ seed: 1, size: 20, briefs: BRIEFS }), BRIEFS);
@@ -71,5 +83,111 @@ describe("pipelines", () => {
     expect(result.people).toHaveLength(2);
     expect(result.latencyMs).toBeGreaterThan(0);
     expect(result.usage).toEqual({ costUsd: 0, calls: [] });
+  });
+
+  it("Vector finds a fact that only a note holds, which a strict filter on the structured fields misses", async () => {
+    await writeFirm(owner, fixture, BRIEFS);
+    await addRelocationNote();
+    const voyage = connectVoyage();
+    await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
+
+    const result = await search(pipeline, { pipeline: "vector", query: "Open to relocating to London", limit: 10 }, voyage);
+    const strict = await pipeline.selectFrom("visible.person").select("id").where("location", "=", "London").execute();
+
+    expect(result.people[0]?.personId).toBe(1);
+    expect(strict).toEqual([]);
+  });
+
+  it("Vector scores a person by their best chunk plus 10% for each other matching chunk", async () => {
+    await writeFirm(owner, fixture, BRIEFS);
+    const note = "Wants to lead a platform team next";
+    await owner
+      .insertInto("visible.chunk")
+      .values([
+        { person_id: 2, kind: "note", note_seq: 1, body: note },
+        { person_id: 2, kind: "note", note_seq: 2, body: note },
+        { person_id: 4, kind: "note", note_seq: 1, body: note },
+      ])
+      .execute();
+    const voyage = connectVoyage();
+    await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
+
+    const result = await search(pipeline, { pipeline: "vector", query: note, limit: 10 }, voyage);
+
+    expect(result.people.slice(0, 2).map((person) => person.personId)).toEqual([2, 4]);
+    expect(result.people[0]?.score).toBeCloseTo(1.1, 2);
+    expect(result.people[1]?.score).toBeCloseTo(1.0, 2);
+  });
+
+  it("Hybrid fuses Keyword's and Vector's rankings of people with reciprocal rank fusion", async () => {
+    await writeFirm(owner, fixture, BRIEFS);
+    await addRelocationNote();
+    const voyage = connectVoyage();
+    await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
+    const query = "Open to relocating to London";
+
+    const keyword = await search(pipeline, { pipeline: "keyword", query, limit: 10 });
+    const vector = await search(pipeline, { pipeline: "vector", query, limit: 10 }, voyage);
+    const hybrid = await search(pipeline, { pipeline: "hybrid", query, limit: 10 }, voyage);
+
+    const ids = (result: typeof hybrid) => result.people.map((person) => person.personId);
+    expect(ids(keyword)[0]).toBe(1);
+    expect(ids(vector)[0]).toBe(1);
+    expect(hybrid.people[0]).toEqual({ personId: 1, score: expect.closeTo(1 / 61 + 1 / 61, 9) });
+    const vectorOnly = ids(vector).filter((id) => !ids(keyword).includes(id));
+    expect(vectorOnly.length).toBeGreaterThan(0);
+    for (const id of vectorOnly) {
+      const score = hybrid.people.find((person) => person.personId === id)?.score;
+      expect(score).toBeCloseTo(1 / (60 + ids(vector).indexOf(id) + 1), 9);
+    }
+  });
+
+  it("Hybrid + rerank reorders Hybrid's top people by the reranker's reading of each whole record", async () => {
+    await writeFirm(owner, fixture, BRIEFS);
+    // Hybrid ties Lars and Rosa and keeps Lars first. Only Rosa's whole record, profile and note
+    // together, holds every word of the query, which is what the stand-in reranker scores.
+    await owner
+      .insertInto("visible.chunk")
+      .values([
+        { person_id: 2, kind: "note", note_seq: 1, body: "Lars Jensen · Head of Engineering · note · 2026\nRelocating the London office: London, London, London." },
+        { person_id: 4, kind: "note", note_seq: 1, body: "Rosa Silva · Director of Marketing · note · 2026\nWould consider relocating, maybe London." },
+      ])
+      .execute();
+    const fake = fakeVoyage();
+    const voyage = voyageClient({ fetch: fake.fetch, apiKey: "test-key", ledger: owner, job, tier: "1" });
+    await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
+    const query = "relocating marketing to London";
+
+    const hybrid = await search(pipeline, { pipeline: "hybrid", query, limit: 10 }, voyage);
+    const reranked = await search(pipeline, { pipeline: "hybrid_rerank", query, limit: 10 }, voyage);
+
+    expect(hybrid.people.map((person) => person.personId)).toEqual([2, 4, 1, 3]);
+    expect(reranked.people.map((person) => person.personId)).toEqual([4, 2, 1, 3]);
+    expect(reranked.people[0]?.score).toBe(1);
+    const sent = fake.requests.at(-1)?.body;
+    expect(sent).toMatchObject({ query, model: "rerank-3" });
+    expect(JSON.stringify(sent)).toContain("Location: New York\\nWork history:\\nDirector of Marketing, Umber Digital");
+  });
+
+  it("records the tokens, cost and time of every paid call, and the same calls in the spend ledger", async () => {
+    await writeFirm(owner, fixture, BRIEFS);
+    const voyage = connectVoyage();
+    await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
+    const before = await owner.selectFrom("spend").select(["model", "cost_usd"]).where("job", "=", job.name).execute();
+
+    const result = await search(pipeline, { pipeline: "hybrid_rerank", query: T1_SENTENCE, limit: 10 }, voyage);
+
+    const call = { provider: "voyage", inputTokens: expect.any(Number), outputTokens: 0, costUsd: expect.any(Number), latencyMs: expect.any(Number), waitedMs: 0 };
+    expect(result.usage.calls).toEqual([
+      { ...call, model: "voyage-4" },
+      { ...call, model: "rerank-3" },
+    ]);
+    for (const made of result.usage.calls) {
+      expect(made.inputTokens).toBeGreaterThan(0);
+      expect(made.costUsd).toBeCloseTo((made.inputTokens * (made.model === "voyage-4" ? 0.06 : 0.05)) / 1e6, 12);
+    }
+    expect(result.usage.costUsd).toBeCloseTo(result.usage.calls.reduce((sum, made) => sum + made.costUsd, 0), 12);
+    const after = await owner.selectFrom("spend").select(["model", "cost_usd"]).where("job", "=", job.name).execute();
+    expect(after.slice(before.length)).toEqual(result.usage.calls.map((made) => ({ model: made.model, cost_usd: made.costUsd })));
   });
 });

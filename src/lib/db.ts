@@ -77,6 +77,8 @@ interface VisibleTables {
     note_seq: ColumnType<number | null, number | null | undefined, number | null>;
     body: string;
   };
+  // body_hash is the SHA-256 of a chunk's text as UTF-8; embedding is pgvector's text form.
+  "visible.chunk_embedding": { body_hash: Buffer; embedding: string };
 }
 
 interface BenchTables {
@@ -99,6 +101,7 @@ interface BenchTables {
     latency_ms: number;
     cost_usd: number;
     ranked_person_ids: number[];
+    usage: ColumnType<unknown, string, never>;
   };
 }
 
@@ -436,6 +439,108 @@ const migrations: Record<string, Migration> = {
           add column note_seq smallint,
           add check ((kind = 'note') = (note_seq is not null))`.execute(db);
       await sql`create unique index chunk_note on visible.chunk (person_id, note_seq) where kind = 'note'`.execute(db);
+    },
+  },
+  // Embeddings are keyed by the SHA-256 of the chunk's text, not by chunk id, and live beside the
+  // chunks rather than in them: the notes job replaces note chunks under new ids, and an embedding
+  // paid for must still find its text afterwards. visible.chunk itself is not altered. Search
+  // runs in the database as functions the pipeline login may execute, each granted on purpose
+  // and running with the caller's own rights. See docs/providers.md for the vector size.
+  "0007_vector_search": {
+    async up(db) {
+      await sql`set local lock_timeout = '5s'`.execute(db);
+      await sql`create schema if not exists extensions`.execute(db);
+      await sql`create extension if not exists vector with schema extensions`.execute(db);
+      // The pipeline login needs pgvector's types and operators. Supabase grants this schema to its
+      // public API roles already, so this gives bench_pipeline nothing they lack.
+      await sql`grant usage on schema extensions to bench_pipeline`.execute(db);
+      // 0002 revoked execute from everyone on functions this login creates, pgvector's included.
+      await sql`grant execute on function extensions.cosine_distance(extensions.halfvec, extensions.halfvec) to bench_pipeline`.execute(db);
+      await sql`
+        create table visible.chunk_embedding (
+          body_hash bytea primary key,
+          embedding extensions.halfvec(512) not null
+        )`.execute(db);
+      await sql`grant select on visible.chunk_embedding to bench_pipeline`.execute(db);
+
+      // Keyword, moved here unchanged from the query the pipeline used to send, so Hybrid can use it.
+      // people limits the search to those people; null searches everyone.
+      await sql`
+        create function visible.keyword_people(query text, people integer[], max_people integer)
+        returns table (person_id integer, score double precision)
+        language sql stable as $$
+          with terms as (
+            select (
+              select string_agg(format('%L', lexeme), ' | ')
+              from unnest(tsvector_to_array(to_tsvector('english', query))) as lexeme
+            )::tsquery as terms
+          )
+          select chunk.person_id,
+            max(ts_rank(to_tsvector('english', chunk.body), terms.terms))::float8 * (1 + 0.1 * (count(*) - 1))::float8 as score
+          from visible.chunk as chunk, terms
+          where to_tsvector('english', chunk.body) @@ terms.terms
+            and (people is null or chunk.person_id = any(people))
+          group by chunk.person_id
+          order by score desc, chunk.person_id
+          limit max_people
+        $$`.execute(db);
+
+      // Cosine similarity of each chunk to the query, rolled up the way Keyword does: the best chunk,
+      // plus 10% for each other chunk that matches, where a chunk matches when it is at least
+      // match_similarity similar. Every person with an embedded chunk is ranked.
+      await sql`
+        create function visible.vector_people(
+          query_embedding extensions.halfvec(512), match_similarity double precision, people integer[], max_people integer
+        )
+        returns table (person_id integer, score double precision)
+        language sql stable as $$
+          with scored as (
+            select chunk.person_id,
+              1 - (embedding.embedding operator(extensions.<=>) query_embedding) as similarity
+            from visible.chunk as chunk
+            join visible.chunk_embedding as embedding on embedding.body_hash = sha256(convert_to(chunk.body, 'UTF8'))
+            where people is null or chunk.person_id = any(people)
+          )
+          select scored.person_id,
+            max(similarity)::float8 * (1 + 0.1 * greatest(count(*) filter (where similarity >= match_similarity) - 1, 0))::float8 as score
+          from scored
+          group by scored.person_id
+          order by score desc, scored.person_id
+          limit max_people
+        $$`.execute(db);
+
+      // Reciprocal rank fusion of the two rankings of people: each lane's top lane_depth people,
+      // each scoring 1 / (60 + rank) in each lane it ranks them, summed.
+      await sql`
+        create function visible.hybrid_people(
+          query text, query_embedding extensions.halfvec(512), match_similarity double precision,
+          people integer[], lane_depth integer, max_people integer
+        )
+        returns table (person_id integer, score double precision)
+        language sql stable as $$
+          with lanes as (
+            select keyword.person_id, row_number() over (order by keyword.score desc, keyword.person_id) as rank
+            from visible.keyword_people(query, people, lane_depth) as keyword
+            union all
+            select vector.person_id, row_number() over (order by vector.score desc, vector.person_id) as rank
+            from visible.vector_people(query_embedding, match_similarity, people, lane_depth) as vector
+          )
+          select lanes.person_id, sum(1.0 / (60 + lanes.rank))::float8 as score
+          from lanes
+          group by lanes.person_id
+          order by score desc, lanes.person_id
+          limit max_people
+        $$`.execute(db);
+      await sql`grant execute on function visible.keyword_people(text, integer[], integer) to bench_pipeline`.execute(db);
+      await sql`
+        grant execute on function visible.vector_people(extensions.halfvec, double precision, integer[], integer) to bench_pipeline
+      `.execute(db);
+      await sql`
+        grant execute on function visible.hybrid_people(text, extensions.halfvec, double precision, integer[], integer, integer)
+        to bench_pipeline`.execute(db);
+
+      // Each paid call a search made: provider, model, tokens, cost and time.
+      await sql`alter table bench.result add column usage jsonb not null default '[]'`.execute(db);
     },
   },
 };

@@ -16,6 +16,7 @@
     "notes": "tsx scripts/notes.ts",
     "notes:check": "tsx scripts/notes-check.ts",
     "notes:eval": "tsx scripts/notes-reading-eval.ts",
+    "embed": "tsx scripts/embed.ts",
     "bench": "tsx scripts/bench.ts",
     "bench:publish": "tsx scripts/publish.ts"
   },

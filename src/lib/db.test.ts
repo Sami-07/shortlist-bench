@@ -1,4 +1,5 @@
 import { PGlite } from "@electric-sql/pglite";
+import { vector } from "@electric-sql/pglite-pgvector";
 import { Kysely, PGliteDialect, sql } from "kysely";
 import { describe, expect, it } from "vitest";
 import { migrateToLatest, type Database } from "./db";
@@ -8,7 +9,7 @@ const RESERVE_SPEND = "reserve_spend('anthropic', 'job', 'model', 0.01, 15, 1)";
 
 describe("database permissions", () => {
   it("gives Supabase's Data API roles no access to anything this project creates", async () => {
-    const pglite = await PGlite.create();
+    const pglite = await PGlite.create({ extensions: { vector } });
     // What a Supabase project sets up before any migration: the API roles, and default grants on
     // everything created in the public schema.
     await pglite.exec(`
@@ -75,6 +76,21 @@ describe("database permissions", () => {
 
     await sql`grant execute on function visible.count_seats() to bench_pipeline`.execute(owner);
     await expect(sql`select visible.count_seats() as seats`.execute(pipeline)).resolves.toMatchObject({ rows: [{ seats: 0 }] });
+    await close();
+  });
+
+  it("runs every search function in the visible schema with the caller's rights, so a pipeline still sees only the visible record", async () => {
+    const { owner, close } = await openTestDatabases();
+
+    const { rows } = await sql<{ name: string; definer: boolean }>`
+      select proname as name, prosecdef as definer from pg_proc where pronamespace = 'visible'::regnamespace order by proname
+    `.execute(owner);
+
+    expect(rows).toEqual([
+      { name: "hybrid_people", definer: false },
+      { name: "keyword_people", definer: false },
+      { name: "vector_people", definer: false },
+    ]);
     await close();
   });
 });
