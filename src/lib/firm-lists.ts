@@ -214,10 +214,10 @@ export const RECRUITERS = [
   },
   {
     name: "Ravi Menon-Clarke",
-    style: "plain, neutral summaries in complete sentences and the past tense, in the first person; calm and precise, few adjectives",
+    style: "plain, neutral summaries in complete sentences and the past tense; calm and precise, few adjectives",
     habits: [
       "reports what the person said in indirect speech",
-      "adds one sentence of his own assessment",
+      "adds one sentence of his own assessment, in the first person",
       "writes short paragraphs",
       "attributes most statements with 'said'",
       "uses no adjectives about the person's character",
