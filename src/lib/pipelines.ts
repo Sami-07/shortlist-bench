@@ -1,15 +1,18 @@
 import { sql, type Kysely } from "kysely";
 import type { PipelineDatabase } from "./db";
+import { funnel } from "./funnel";
+import type { Criterion, QueryParser } from "./funnel-criteria";
 import type { ProviderCall } from "./spend";
 import type { Voyage } from "./voyage";
 
-export const PIPELINE_NAMES = ["keyword", "vector", "hybrid", "hybrid_rerank"] as const;
+export const PIPELINE_NAMES = ["keyword", "vector", "hybrid", "hybrid_rerank", "funnel"] as const;
 export type PipelineName = (typeof PIPELINE_NAMES)[number];
 const PIPELINE_LABELS: Record<PipelineName, string> = {
   keyword: "Keyword",
   vector: "Vector",
   hybrid: "Hybrid",
   hybrid_rerank: "Hybrid + rerank",
+  funnel: "Funnel retrieval",
 };
 
 export function pipelineLabel(name: string): string {
@@ -31,16 +34,25 @@ export type RankedPerson = { personId: number; score: number };
 export type Usage = { costUsd: number; calls: ProviderCall[] };
 // latencyMs is the whole search less what each paid call's latency leaves out (see ProviderCall):
 // the rate limit comes from the account's tier and the ledger is our bookkeeping, not the pipeline.
-export type SearchResult = { pipeline: PipelineName; people: RankedPerson[]; latencyMs: number; usage: Usage };
+// The funnel also returns the criteria it parsed and the people each of its lanes found.
+export type SearchResult = {
+  pipeline: PipelineName;
+  people: RankedPerson[];
+  latencyMs: number;
+  usage: Usage;
+  criteria?: Criterion[];
+  lanes?: { structured: number[]; notes: number[] };
+};
 
 // The one interface every pipeline shares. The benchmark harness, and later the live search,
 // call only this, with a connection that can read the visible record and nothing else. Pipelines
-// that embed or rerank also need a Voyage client.
+// that embed or rerank also need a Voyage client, and the funnel a query parser.
 export async function search(
   db: Kysely<PipelineDatabase>,
   request: SearchRequest,
   voyage?: Voyage,
   now: () => number = () => performance.now(),
+  parse?: QueryParser,
 ): Promise<SearchResult> {
   const started = now();
   const people = request.people ?? null;
@@ -56,6 +68,7 @@ export async function search(
   };
 
   let ranked: { person_id: number; score: number }[];
+  let funnelDetails: Pick<SearchResult, "criteria" | "lanes"> = {};
   switch (request.pipeline) {
     case "keyword":
       ranked = (
@@ -81,6 +94,13 @@ export async function search(
       ranked = await rerank(db, needVoyage(), request.query, top, calls);
       break;
     }
+    case "funnel": {
+      if (!parse) throw new Error("The Funnel retrieval pipeline needs a query parser");
+      const found = await funnel(db, { query: request.query, limit: request.limit, people }, { voyage: needVoyage(), parse, calls });
+      ranked = found.people.map((person) => ({ person_id: person.personId, score: person.score }));
+      funnelDetails = { criteria: found.criteria, lanes: found.lanes };
+      break;
+    }
   }
 
   const excludedMs = calls.reduce((sum, call) => sum + call.excludedMs, 0);
@@ -89,6 +109,7 @@ export async function search(
     people: ranked.map((row) => ({ personId: row.person_id, score: row.score })),
     latencyMs: now() - started - excludedMs,
     usage: { costUsd: calls.reduce((sum, call) => sum + call.costUsd, 0), calls },
+    ...funnelDetails,
   };
 }
 
@@ -103,7 +124,7 @@ async function hybrid(db: Kysely<PipelineDatabase>, query: string, embedding: st
 
 // Reorders people by the reranker's relevance of their whole visible record to the query: every
 // chunk of theirs, profile first, then past searches, then notes in order. Ties keep Hybrid's order.
-async function rerank(db: Kysely<PipelineDatabase>, voyage: Voyage, query: string, top: { person_id: number }[], calls: ProviderCall[]) {
+export async function rerank(db: Kysely<PipelineDatabase>, voyage: Voyage, query: string, top: { person_id: number }[], calls: ProviderCall[]) {
   if (top.length === 0) return [];
   const chunks = await db
     .selectFrom("visible.chunk")

@@ -1,0 +1,157 @@
+import type { Kysely } from "kysely";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { BRIEFS } from "./briefs";
+import type { Database, PipelineDatabase } from "./db";
+import { embedChunks } from "./embed";
+import type { PersonFacts } from "./facts";
+import { writeFirm, type Firm } from "./firm";
+import type { VisiblePerson } from "./firm-visible";
+import { FUNNEL_SETTINGS, funnel } from "./funnel";
+import type { Criterion, QueryParser } from "./funnel-criteria";
+import { search } from "./pipelines";
+import { openTestDatabases } from "./test-database";
+import { fixture } from "./test-firm";
+import { fakeVoyage } from "./test-voyage";
+import { voyageClient, type Voyage } from "./voyage";
+
+const facts = (id: number, seats: PersonFacts["seats"]): PersonFacts => ({
+  id,
+  seats,
+  location: "Chicago",
+  relocatesTo: [],
+  availability: "open",
+  payFromK: 300,
+  wantsNext: { function: "Sales", level: "VP" },
+  candidacies: [],
+});
+const visible = (id: number, name: string, workHistory: VisiblePerson["workHistory"]): VisiblePerson => {
+  const current = workHistory.at(-1);
+  return { id, name, headline: `${current?.title} at company ${current?.companyId}`, location: "Chicago", workHistory, pastSearches: [] };
+};
+
+// The test fixture plus two people. Ivo Petrov was VP Engineering at the Series B fintech Kestrel
+// Labs, but from 2010 to 2014. Nadia Haddad's profile is stale: it still shows her Director of
+// Sales job at Umber Digital, and only a note says she is now VP Sales at a cybersecurity company.
+const firm: Firm = {
+  ...fixture,
+  people: [
+    ...fixture.people,
+    facts(5, [
+      { function: "Engineering", level: "VP", companyId: 1, startYear: 2010, endYear: 2014 },
+      { function: "Engineering", level: "Director", companyId: 4, startYear: 2014, endYear: null },
+    ]),
+    facts(6, [{ function: "Sales", level: "Director", companyId: 4, startYear: 2019, endYear: null }]),
+  ],
+  notePlans: [...fixture.notePlans, [], []],
+  visible: {
+    ...fixture.visible,
+    people: [
+      ...fixture.visible.people,
+      visible(5, "Ivo Petrov", [
+        { companyId: 1, title: "VP Engineering", startYear: 2010, endYear: 2014 },
+        { companyId: 4, title: "Director of Engineering", startYear: 2014, endYear: null },
+      ]),
+      visible(6, "Nadia Haddad", [{ companyId: 4, title: "Director of Sales", startYear: 2019, endYear: null }]),
+    ],
+  },
+};
+
+const PAST_SEAT_QUERY = "VP Engineering at a Series B fintech, 2019 to 2022";
+const pastSeat: Criterion[] = [
+  { kind: "structured", field: "years", value: ["2019-2022"], mustHave: true },
+  { kind: "structured", field: "function", value: ["Engineering"], mustHave: true },
+  { kind: "structured", field: "level", value: ["VP"], mustHave: true },
+  { kind: "structured", field: "industry", value: ["fintech"], mustHave: true },
+  { kind: "structured", field: "funding_stage", value: ["Series B"], mustHave: true },
+];
+
+// Stands in for Claude at the parser's own interface, answering with the criteria a test gives.
+const parsingAs = (criteria: Criterion[]): QueryParser => async () => ({
+  criteria,
+  call: { provider: "anthropic", model: "claude-haiku-5-5", inputTokens: 2000, outputTokens: 150, costUsd: 0.000275, latencyMs: 900, excludedMs: 5 },
+});
+
+describe("the funnel", () => {
+  let owner: Kysely<Database>;
+  let pipeline: Kysely<PipelineDatabase>;
+  let voyage: Voyage;
+  let close: () => Promise<void>;
+  beforeEach(async () => {
+    ({ owner, pipeline, close } = await openTestDatabases());
+    await writeFirm(owner, firm, BRIEFS);
+    await owner
+      .insertInto("visible.chunk")
+      .values({ person_id: 6, kind: "note", note_seq: 1, body: "Nadia Haddad · Director of Sales · note · 2026\nNow VP Sales at Ferro Shield, a cybersecurity company." })
+      .execute();
+    const job = { name: "test", budgetUsd: 1, log: () => {} };
+    voyage = voyageClient({ fetch: fakeVoyage().fetch, apiKey: "test-key", ledger: owner, job, tier: "1" });
+    await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
+  });
+  afterEach(async () => {
+    await close();
+  });
+
+  const ids = (people: { personId: number }[]) => people.map((person) => person.personId);
+
+  it("finds someone who held a past seat in the time window and has since moved on", async () => {
+    const result = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, voyage, undefined, parsingAs(pastSeat));
+
+    expect(result.people[0]?.personId).toBe(3);
+    expect(result.criteria).toEqual(pastSeat);
+  });
+
+  it("drops someone whose seat falls outside the year range from the structured lane", async () => {
+    const result = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, voyage, undefined, parsingAs(pastSeat));
+
+    expect(result.lanes?.structured).toContain(3);
+    expect(result.lanes?.structured).not.toContain(5);
+  });
+
+  it("keeps a title variant: a Head of Engineering is not excluded from a search for a VP", async () => {
+    const result = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, voyage, undefined, parsingAs(pastSeat));
+
+    expect(result.lanes?.structured).toEqual([3, 2]);
+    expect(ids(result.people)).toContain(2);
+  });
+
+  it("rescues a stale profile through the notes lane, which ignores the hard filters", async () => {
+    const currentSeat: Criterion[] = [
+      { kind: "structured", field: "years", value: ["current"], mustHave: true },
+      { kind: "structured", field: "function", value: ["Sales"], mustHave: true },
+      { kind: "structured", field: "level", value: ["VP"], mustHave: true },
+      { kind: "structured", field: "industry", value: ["cybersecurity"], mustHave: true },
+    ];
+    const query = "VP Sales at a cybersecurity company now";
+
+    const result = await search(pipeline, { pipeline: "funnel", query, limit: 10 }, voyage, undefined, parsingAs(currentSeat));
+
+    expect(result.lanes?.structured).toEqual([]);
+    expect(result.lanes?.notes).toContain(6);
+    expect(result.people[0]?.personId).toBe(6);
+  });
+
+  it("reranks only the top of the pool, both depths set in the funnel's settings", async () => {
+    const settings = { ...FUNNEL_SETTINGS, poolSize: 4, rerankDepth: 2 };
+    const calls: Parameters<typeof funnel>[2]["calls"] = [];
+
+    const found = await funnel(pipeline, { query: PAST_SEAT_QUERY, limit: 10, people: null }, { voyage, parse: parsingAs(pastSeat), calls }, settings);
+
+    expect(found.people).toHaveLength(4);
+    const rerank = calls.filter((call) => call.model === "rerank-3");
+    expect(rerank).toHaveLength(1);
+    expect(rerank[0]?.inputTokens).toBeGreaterThan(0);
+    expect(found.reranked).toBe(2);
+  });
+
+  it("reports the parse, embedding and rerank calls with their cost, and its latency", async () => {
+    const result = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, voyage, undefined, parsingAs(pastSeat));
+
+    expect(result.usage.calls.map((call) => call.model).toSorted()).toEqual(["claude-haiku-5-5", "rerank-3", "voyage-4"]);
+    expect(result.usage.costUsd).toBeCloseTo(result.usage.calls.reduce((sum, call) => sum + call.costUsd, 0), 12);
+    expect(result.latencyMs).toBeGreaterThan(0);
+  });
+
+  it("needs a query parser", async () => {
+    await expect(search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, voyage)).rejects.toThrow(/needs a query parser/);
+  });
+});
