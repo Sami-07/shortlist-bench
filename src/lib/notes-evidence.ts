@@ -2,7 +2,7 @@ import { z } from "zod";
 import { candidacyMatches, indexFacts, seatMatches, type Rule } from "./briefs";
 import type { Firm } from "./firm";
 import { factCode, type NoteFact } from "./note-plan";
-import { replyObject } from "./notes-job";
+import { replyObject } from "./notes-hive";
 import { EMPTY_READING, NoteReading } from "./notes-reading";
 
 // A saved blind reading of each note, or what is wrong with it. Readings made before the reading

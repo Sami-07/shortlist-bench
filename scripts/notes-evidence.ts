@@ -5,7 +5,10 @@ import { connectDatabase } from "../src/lib/db";
 import { readDatabaseUrl } from "../src/lib/env";
 import { generateFirm } from "../src/lib/firm";
 import { notesInput } from "../src/lib/notes";
-import { acceptedWrite, answered, noteChunks, notesInputHash, readRecord, readReply } from "../src/lib/notes-job";
+import { answered } from "../src/lib/notes-hive";
+import { acceptedWrite, notesInputHash, readRecord } from "../src/lib/notes-record";
+import { noteChunks } from "../src/lib/notes-store";
+import { readReply } from "../src/lib/notes-write-check";
 import { compareReading, EMPTY_READING } from "../src/lib/notes-reading";
 import { readSavedReading, unsupportedFacts } from "../src/lib/notes-evidence";
 
