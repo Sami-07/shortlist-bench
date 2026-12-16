@@ -1,6 +1,6 @@
 import { sql, type Kysely } from "kysely";
 import type { PipelineDatabase } from "./db";
-import type { CriteriaChecker } from "./criteria-check";
+import type { CriteriaChecker, PersonCheck } from "./criteria-check";
 import { fullFunnel } from "./full-funnel";
 import { funnel } from "./funnel";
 import type { QueryParser } from "./funnel-criteria";
@@ -51,16 +51,22 @@ export type SearchResult = {
 };
 
 // What a search may need: a Voyage client for the pipelines that embed or rerank, a query parser
-// for the funnels, a criteria checker for each full funnel, and a clock for latency, which tests
-// replace.
-export type SearchDeps = { voyage?: Voyage; parse?: QueryParser; checkers?: Partial<Record<FullFunnelName, CriteriaChecker>>; clock?: () => number };
+// for the funnels, a criteria checker for each full funnel, a callback that receives each person's
+// check as soon as it is done, and a clock for latency, which tests replace.
+export type SearchDeps = {
+  voyage?: Voyage;
+  parse?: QueryParser;
+  checkers?: Partial<Record<FullFunnelName, CriteriaChecker>>;
+  onCheck?: (check: PersonCheck) => void;
+  clock?: () => number;
+};
 
 // The one interface every pipeline shares. The benchmark harness, and later the live search,
 // call only this, with a connection that can read the visible record and nothing else.
 export async function search(
   db: Kysely<PipelineDatabase>,
   request: SearchRequest,
-  { voyage, parse, checkers, clock = () => performance.now() }: SearchDeps = {},
+  { voyage, parse, checkers, onCheck, clock = () => performance.now() }: SearchDeps = {},
 ): Promise<SearchResult> {
   const people = request.people ?? null;
   const needVoyage = () => {
@@ -79,7 +85,7 @@ export async function search(
   if (isFullFunnel(request.pipeline)) {
     const checker = checkers?.[request.pipeline];
     if (!parse || !checker) throw new Error(`The ${pipelineLabel(request.pipeline)} pipeline needs a query parser and a criteria checker`);
-    const found = await fullFunnel(db, { query: request.query, limit: request.limit, people }, { voyage: needVoyage(), parse, checker, clock }, undefined, request.checkDepth);
+    const found = await fullFunnel(db, { query: request.query, limit: request.limit, people }, { voyage: needVoyage(), parse, checker, onCheck, clock }, undefined, request.checkDepth);
     return { pipeline: request.pipeline, people: found.people, latencyMs: found.latencyMs, usage: usage(found.calls), detail: found.detail };
   }
 

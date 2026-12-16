@@ -264,13 +264,14 @@ describe("the funnel", () => {
     const read: VisibleRecord[][] = [];
     const checker: CriteriaChecker = {
       settings: CHECK_SETTINGS.haiku,
-      async check(_query, criteria, records) {
+      async check(_query, criteria, records, onCheck) {
         read.push(records);
         const checks = records.map((record): PersonCheck => {
           if (record.personId === refusing) return { personId: record.personId, outcome: "refused", problem: "refused", results: [] };
           const pass = passing.includes(record.personId);
           return { personId: record.personId, outcome: "checked", problem: null, results: criteria.map(() => ({ pass, quote: null, source: null, unproven: false })) };
         });
+        checks.forEach((check) => onCheck?.(check));
         const call = { provider: "anthropic" as const, model: "claude-haiku-5-5", inputTokens: 3000, outputTokens: 400, costUsd: 0.0005, latencyMs: 2000, excludedMs: 0 };
         return { checks, calls: records.map(() => call), latencyMs: 2000 };
       },
@@ -300,6 +301,20 @@ describe("the funnel", () => {
       ...order.slice(3).map((id, i) => [id, i + 4, "checked", false]),
     ]);
     expect(result.usage.calls).toHaveLength(plain.usage.calls.length + order.length);
+  });
+
+  it("hands each person's check to the caller as it arrives", async () => {
+    const { checker, read } = checkingAs([]);
+    const arrived: number[] = [];
+
+    await search(
+      pipeline,
+      { pipeline: "full_funnel_haiku", query: PAST_SEAT_QUERY, limit: 10 },
+      { voyage, parse: parsingAs(pastSeat), checkers: { full_funnel_haiku: checker }, onCheck: (check) => arrived.push(check.personId) },
+    );
+
+    expect(arrived).toEqual(read[0]?.map((record) => record.personId));
+    expect(arrived.length).toBeGreaterThan(0);
   });
 
   it("checks only the reranked people, up to the depth the run sets", async () => {

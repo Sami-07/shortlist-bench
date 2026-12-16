@@ -1,5 +1,5 @@
 import type { Kysely } from "kysely";
-import type { CriteriaChecker } from "./criteria-check";
+import type { CriteriaChecker, PersonCheck } from "./criteria-check";
 import type { PipelineDatabase } from "./db";
 import { FUNNEL_SETTINGS, funnel, type FunnelDeps, type FunnelRequest, type FunnelSettings } from "./funnel";
 import type { RankedPerson } from "./hybrid";
@@ -10,7 +10,8 @@ import { readRecords } from "./visible-record";
 // How many of the reranked people the criteria check reads, in rerank order. A run saves it.
 export const CHECK_DEPTH = 50;
 
-export type FullFunnelDeps = FunnelDeps & { checker: CriteriaChecker };
+// onCheck receives each checked person's result as soon as it is done.
+export type FullFunnelDeps = FunnelDeps & { checker: CriteriaChecker; onCheck?: (check: PersonCheck) => void };
 export type FullFunnelResult = { people: RankedPerson[]; detail: SearchDetail; latencyMs: number; calls: ProviderCall[] };
 
 // The full funnel: the funnel's retrieval, then a model checks the top people against the
@@ -41,6 +42,7 @@ export async function fullFunnel(
       if (!record) throw new Error(`Person ${person.personId} has no visible record`);
       return record;
     }),
+    deps.onCheck,
   );
 
   // 6. Order: those who pass every must-have criterion first, by rerank score, then the rest as

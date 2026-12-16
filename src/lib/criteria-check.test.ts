@@ -163,6 +163,23 @@ describe("the live checker", () => {
     expect(spend).toEqual([{ cost_usd: expect.closeTo(run.calls.reduce((sum, call) => sum + call.costUsd, 0) + lost, 12) }]);
   });
 
+  it("hands each person's check to onCheck as soon as it is read, before slower people are answered", async () => {
+    const events: string[] = [];
+    const fetch: typeof globalThis.fetch = async (_input, init) => {
+      if (String(init?.body).includes("Person 2")) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        events.push("answer 2");
+      }
+      return ok();
+    };
+    const job = { name: "check-test", budgetUsd: 1, log: () => {} };
+    const checker = liveChecker({ fetch, apiKey: "k", ledger, job, settings: CHECK_SETTINGS.haiku });
+
+    await checker.check("VPs at logistics companies", criteria, [1, 2].map(record), (check) => events.push(`check ${check.personId}`));
+
+    expect(events).toEqual(["check 1", "answer 2", "check 2"]);
+  });
+
   it("times every call and the stage on the clock it is given", async () => {
     let now = 0;
     const fetch: typeof globalThis.fetch = async () => {

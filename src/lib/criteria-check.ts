@@ -193,8 +193,9 @@ export function readCheckReply(message: MessageReply, criteria: Criterion[], rec
 export type CheckRun = { checks: PersonCheck[]; calls: ProviderCall[]; latencyMs: number };
 export type CriteriaChecker = {
   settings: CheckSettings;
-  // Checks each person, returning a check for every one in the order given.
-  check: (query: string, criteria: Criterion[], records: VisibleRecord[]) => Promise<CheckRun>;
+  // Checks each person, returning a check for every one in the order given, and hands each check to
+  // onCheck as soon as it is done, so a live search can show people as their checks finish.
+  check: (query: string, criteria: Criterion[], records: VisibleRecord[], onCheck?: (check: PersonCheck) => void) => Promise<CheckRun>;
 };
 export type LiveCheckerDeps = {
   fetch: typeof globalThis.fetch;
@@ -224,7 +225,7 @@ export function liveChecker(deps: LiveCheckerDeps): CriteriaChecker {
   const clock = deps.clock ?? (() => performance.now());
   return {
     settings,
-    async check(query, criteria, records) {
+    async check(query, criteria, records, onCheck) {
       if (records.length === 0) return { checks: [], calls: [], latencyMs: 0 };
       const requests = records.map((record) => checkRequest(settings, query, criteria, record));
       const maxCosts = requests.map((request) => maxCheckCostUsd(settings, request, "standard"));
@@ -246,6 +247,7 @@ export function liveChecker(deps: LiveCheckerDeps): CriteriaChecker {
           const maxCostUsd = maxCosts[i];
           if (record === undefined || request === undefined || maxCostUsd === undefined) throw new Error(`No request for person number ${i}`);
           const callStarted = clock();
+          let check: PersonCheck;
           try {
             const { message, latencyMs } = await sendCheck(deps, clock, request);
             const callCostUsd = anthropicCostUsd(settings.model, message.usage, "standard");
@@ -253,7 +255,7 @@ export function liveChecker(deps: LiveCheckerDeps): CriteriaChecker {
             const call = { ...usageCall(settings.model, message.usage, callCostUsd, latencyMs), excludedMs: clock() - callStarted - latencyMs };
             calls.push(call);
             excludedMs += call.excludedMs;
-            checks.set(record.personId, readCheckReply(message, criteria, record));
+            check = readCheckReply(message, criteria, record);
           } catch (error) {
             costUsd += maxCostUsd;
             if (!(error instanceof LostRequestError)) {
@@ -261,7 +263,13 @@ export function liveChecker(deps: LiveCheckerDeps): CriteriaChecker {
               break;
             }
             excludedMs += clock() - callStarted - error.latencyMs;
-            checks.set(record.personId, { personId: record.personId, outcome: "failed", problem: `no answer: ${error.message}`, results: [] });
+            check = { personId: record.personId, outcome: "failed", problem: `no answer: ${error.message}`, results: [] };
+          }
+          checks.set(record.personId, check);
+          try {
+            onCheck?.(check);
+          } catch (error) {
+            stoppedBy ??= error;
           }
         }
         return clock() - started - excludedMs;
