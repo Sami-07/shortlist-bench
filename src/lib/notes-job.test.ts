@@ -886,9 +886,10 @@ describe("the notes job", () => {
       expect(lines.some((line) => line.includes("answering again"))).toBe(true);
       expect(report.written.sort((a, b) => a - b)).toEqual(everyone);
       for (const id of everyone) expect(answered.filter((call) => call.personId === id && call.role === "write"), `person ${id}`).toHaveLength(1);
-      const notes = await cuttable.db.selectFrom("visible.chunk").select(["person_id", "note_seq"]).where("kind", "=", "note").execute();
-      expect(notes).toHaveLength(everyone.reduce((sum, id) => sum + planFor(id).length, 0));
-      expect(report.reordered).toBe(true);
+      // Whether storing in person order had to move anything depends on the order people finished
+      // in and on which query a cut landed on, so the end state is checked instead.
+      const inIdOrder = await cuttable.db.selectFrom("visible.chunk").select(["person_id", "note_seq"]).where("kind", "=", "note").orderBy("id").execute();
+      expect(inIdOrder).toEqual(everyone.flatMap((id) => planFor(id).map((note) => ({ person_id: id, note_seq: note.seq }))));
       // Each answered call is settled at its cost; a call with no answer stays at its maximum.
       const ledger = await cuttable.db.selectFrom("spend").select(["cost_usd", "reserved_usd"]).execute();
       expect(ledger.filter((row) => row.cost_usd !== null && row.cost_usd < row.reserved_usd)).toHaveLength(answered.length);
