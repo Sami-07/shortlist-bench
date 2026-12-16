@@ -1,0 +1,168 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import type { ShownPerson } from "@/lib/examples";
+import type { Criterion } from "@/lib/funnel-criteria";
+import type { CheckedPerson } from "@/lib/search-detail";
+import { CriteriaChips, RankedPeople, SearchCost } from "./search-result";
+
+const criteria: Criterion[] = [
+  { kind: "structured", field: "level", value: ["VP", "SVP"], mustHave: true },
+  { kind: "structured", field: "years", value: ["2019-2022"], mustHave: true },
+  { kind: "semantic", field: "relocation", value: ["Singapore"], mustHave: false },
+];
+
+const person = (personId: number, name: string): ShownPerson => ({
+  personId,
+  name,
+  headline: `VP Sales at Company ${personId}`,
+  parts: [
+    { id: "profile", evidence: { kind: "profile" }, heading: "the CRM's profile", text: `VP Sales at Company ${personId}\nLocation: Austin` },
+    { id: "note 1", evidence: { kind: "note", date: "2025-03-02" }, heading: "a recruiter's note written on 2025-03-02", text: "Happy to move to Singapore." },
+  ],
+});
+
+const checked = (personId: number, rank: number, rest: Partial<CheckedPerson>): CheckedPerson => ({
+  personId,
+  rank,
+  rerankScore: 0.5,
+  outcome: "checked",
+  problem: null,
+  results: criteria.map(() => ({ pass: false, quote: null, source: null, unproven: false })),
+  passesMustHaves: false,
+  ...rest,
+});
+
+const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+
+describe("the criteria chips", () => {
+  it("put must-haves apart from preferences, in plain words", () => {
+    const shown = text(renderToStaticMarkup(<CriteriaChips criteria={criteria} />));
+
+    expect(shown).toContain("Must have Level VP or SVP Years 2019 to 2022 Preferences Would move to Singapore");
+  });
+
+  it("say a current seat is now", () => {
+    const current: Criterion = { kind: "structured", field: "years", value: ["current"], mustHave: true };
+
+    expect(text(renderToStaticMarkup(<CriteriaChips criteria={[current]} />))).toContain("Years now");
+  });
+});
+
+describe("the ranked people", () => {
+  // Shows Amara Okafor (7) and Lars Jensen (9), when they were checked.
+  const render = (people: CheckedPerson[]) => {
+    const shown = [person(7, "Amara Okafor"), person(9, "Lars Jensen")].filter((one) => people.some((entry) => entry.personId === one.personId));
+    return text(renderToStaticMarkup(<RankedPeople criteria={criteria} checked={people} people={shown} />));
+  };
+
+  it("show each person's pass or fail per criterion with the quote and where in the record it was found", () => {
+    const shown = render([
+      checked(7, 1, {
+        passesMustHaves: true,
+        results: [
+          { pass: true, quote: "VP Sales", source: { kind: "profile" }, unproven: false },
+          { pass: true, quote: "2019 to 2022", source: { kind: "past_search", year: 2021 }, unproven: false },
+          { pass: true, quote: "Happy to move to Singapore.", source: { kind: "note", date: "2025-03-02" }, unproven: false },
+        ],
+      }),
+      checked(9, 2, {
+        results: [
+          { pass: false, quote: null, source: null, unproven: false },
+          { pass: true, quote: "Kestrel Labs (fintech, Series B)", source: { kind: "company", name: "Kestrel Labs" }, unproven: false },
+          { pass: false, quote: null, source: null, unproven: false },
+        ],
+      }),
+    ]);
+
+    expect(shown).toContain("1 Amara Okafor VP Sales at Company 7 Meets every must-have");
+    expect(shown).toContain("Meets Level VP or SVP “VP Sales” Profile");
+    expect(shown).toContain("Meets Years 2019 to 2022 “2019 to 2022” Past search, 2021");
+    expect(shown).toContain("Meets Would move to Singapore (preference) “Happy to move to Singapore.” Note, 2 Mar 2025");
+    expect(shown).toContain("2 Lars Jensen VP Sales at Company 9 Misses a must-have");
+    expect(shown).toContain("Does not meet Level VP or SVP No evidence in the record");
+    expect(shown).toContain("“Kestrel Labs (fintech, Series B)” Company record: Kestrel Labs");
+  });
+
+  it("never show a quote that was not found in the record as evidence", () => {
+    const shown = render([
+      checked(7, 1, {
+        results: [
+          { pass: false, quote: "SVP Sales since 2019", source: null, unproven: true },
+          { pass: false, quote: "left in 2018", source: null, unproven: false },
+          { pass: false, quote: null, source: null, unproven: false },
+        ],
+      }),
+    ]);
+
+    expect(shown).not.toContain("SVP Sales since 2019");
+    expect(shown).not.toContain("left in 2018");
+    expect(shown).toContain("Does not meet Level VP or SVP The model quoted words that are not in the record, so this counts as not met");
+  });
+
+  it("say plainly which people could not be checked, and why", () => {
+    const shown = render([
+      checked(7, 1, { outcome: "refused", problem: "The model declined to answer." }),
+      checked(9, 2, { outcome: "cut_off", problem: "The reply reached its token limit." }),
+    ]);
+
+    expect(shown).toContain("Amara Okafor VP Sales at Company 7 Could not be checked The model declined to answer.");
+    expect(shown).toContain("Lars Jensen VP Sales at Company 9 Could not be checked The reply reached its token limit.");
+  });
+
+  it("count the people checked and those who meet every must-have", () => {
+    const shown = render([checked(7, 1, { passesMustHaves: true }), checked(9, 2, {}), checked(11, 3, {})]);
+
+    expect(shown).toContain("3 people checked, 1 meets every must-have. The first 2 are shown.");
+  });
+
+  it("let each person be opened to read their full record", () => {
+    const html = renderToStaticMarkup(
+      <RankedPeople criteria={criteria} checked={[checked(7, 1, {})]} people={[person(7, "Amara Okafor")]} />,
+    );
+
+    expect(html).toContain("<details");
+    expect(text(html)).toContain("Full record of Amara Okafor Profile VP Sales at Company 7 Location: Austin Note, 2 Mar 2025 Happy to move to Singapore.");
+  });
+});
+
+describe("an opened record", () => {
+  it("marks the quotes found in it, and no quote that was not found", () => {
+    const html = renderToStaticMarkup(
+      <RankedPeople
+        criteria={criteria}
+        checked={[
+          checked(7, 1, {
+            results: [
+              { pass: true, quote: "VP Sales", source: { kind: "profile" }, unproven: false },
+              { pass: false, quote: "Location: Austin", source: null, unproven: true },
+              { pass: true, quote: "“move to  Singapore”", source: { kind: "note", date: "2025-03-02" }, unproven: false },
+            ],
+          }),
+        ]}
+        people={[person(7, "Amara Okafor")]}
+      />,
+    );
+    const marked = [...html.matchAll(/<mark[^>]*>(.*?)<\/mark>/g)].map((match) => match[1]);
+
+    expect(marked).toEqual(["VP Sales", "move to Singapore"]);
+  });
+});
+
+describe("the search's time and cost", () => {
+  it("show how long it took, what it cost and the models it called", () => {
+    const shown = text(
+      renderToStaticMarkup(
+        <SearchCost
+          latencyMs={4_230}
+          usage={[
+            { provider: "anthropic", model: "claude-haiku-5-5", inputTokens: 1, outputTokens: 1, costUsd: 0.004, latencyMs: 1, excludedMs: 0 },
+            { provider: "voyage", model: "voyage-4", inputTokens: 1, outputTokens: 0, costUsd: 0.0002, latencyMs: 1, excludedMs: 0 },
+            { provider: "anthropic", model: "claude-haiku-5-5", inputTokens: 1, outputTokens: 1, costUsd: 0.006, latencyMs: 1, excludedMs: 0 },
+          ]}
+        />,
+      ),
+    );
+
+    expect(shown).toContain("Time 4.2 s Cost $0.01 Models called claude-haiku-5-5, voyage-4");
+  });
+});
