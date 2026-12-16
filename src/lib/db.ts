@@ -108,6 +108,8 @@ interface BenchTables {
     detail: ColumnType<unknown, string | null | undefined, never>;
     criteria_truth: ColumnType<unknown, string | null | undefined, never>;
   };
+  // One stored example search for the Search page, in the shape of StoredExample (src/lib/examples.ts).
+  "bench.example": { brief_id: string; position: number; example: ColumnType<unknown, string, never> };
 }
 
 // What each login can see. The database enforces it: see migration 0003_firm.
@@ -663,6 +665,20 @@ const migrations: Record<string, Migration> = {
   "0009_search_detail": {
     async up(db) {
       await sql`alter table bench.result add column detail jsonb, add column criteria_truth jsonb`.execute(db);
+    },
+  },
+  // The Search page's example searches. The site's login reads only the bench schema, so each
+  // example holds everything the page shows, the people's visible records included. It never holds
+  // hidden facts: the examples command reads records through the pipeline login.
+  "0010_example": {
+    async up(db) {
+      await sql`
+        create table bench.example (
+          brief_id text primary key,
+          position smallint not null,
+          example jsonb not null
+        )`.execute(db);
+      await sql`grant select on bench.example to bench_site`.execute(db);
     },
   },
 };
