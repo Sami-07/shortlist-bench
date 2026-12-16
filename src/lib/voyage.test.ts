@@ -37,13 +37,14 @@ describe("the Voyage client", () => {
   it("scores a rerank too large for one free-tier request over several, each document keeping its own score", async () => {
     const fake = fakeVoyage();
     const voyage = voyageClient({ fetch: fake.fetch, apiKey: "k", ledger, job, ...freeTier() });
-    // About 4,000 tokens each at 3 bytes a token, so two fit a request of at most 9,000.
+    // About 4,000 tokens each at 3 bytes a token, so two fit a request of at most 9,000. In each
+    // two-document request the second scores higher, and Voyage answers best first.
     const pad = "z".repeat(12_000);
-    const documents = [`london ${pad}`, `paris ${pad}`, `london move ${pad}`, `berlin ${pad}`, `move ${pad}`];
+    const documents = [`paris ${pad}`, `london ${pad}`, `berlin ${pad}`, `london move ${pad}`, `move ${pad}`];
 
     const { scores, calls } = await voyage.rerank("london move", documents);
 
-    expect(scores).toEqual([0.5, 0, 1, 0, 0.5]);
+    expect(scores).toEqual([0, 0.5, 0, 1, 0.5]);
     expect(calls).toHaveLength(3);
     expect(fake.requests.map((request) => z.object({ documents: z.array(z.string()) }).parse(request.body).documents.length)).toEqual([2, 2, 1]);
   });
