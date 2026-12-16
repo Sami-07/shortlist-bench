@@ -9,7 +9,7 @@ import { answerKey, type Brief } from "./briefs";
 import { retryOnLostConnection, type Database } from "./db";
 import { notePlanProblem, type Firm } from "./firm";
 import { wait } from "./http";
-import { notesInput, notesPrompt, PROMPT_VERSION, type NotesInput } from "./notes";
+import { notesInput, notesPrompt, PROMPT_VERSION, type FactDetail, type NotesInput } from "./notes";
 import { compareReading, EMPTY_READING, NoteReading, readingPrompt } from "./notes-reading";
 import { scanNote } from "./notes-scan";
 import { deepseekCostUsd } from "./prices";
@@ -497,14 +497,19 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
   }
 }
 
-// What was wrong with the previous write, as the problems the checks wrote down, told to the
-// writer as one line per problem. A fact that did not come across is named only where the
-// writer's facts give its words (a company, a year, a city): a fact put another way is given
-// without its plain words. Problems that are not the writer's, such as an unusable reading, get
-// no line, and with no line the prompt is left as it was.
-export function correction(input: NotesInput, problems: string[]): string {
+// The planned fact a reading's added fact of each kind may be a misreading of. A relocation is
+// quoted in the note's own words, which the word scan has already checked.
+const PLANNED_AS: Record<string, FactDetail["kind"]> = { job: "seat", "past search": "candidacy", "job search": "availability", "next role": "next seat", "company detail": "company", pay: "pay" };
+
+// One line per problem, after the whole first-write prompt. A line never quotes the plain words of
+// a fact meant to be put another way, so it cannot hand the writer the words it must avoid; a
+// misread job or past search is told by which part read back wrong, as the rest came across.
+function correction(input: NotesInput, problems: string[]): string {
   const first = input.name.split(" ")[0] ?? input.name;
   const pronouns = input.pronoun === "she" ? "she/her" : "he/him";
+  const factsOf = (seq: string) => input.notes.find((note) => String(note.seq) === seq)?.facts ?? [];
+  const jobsOf = (seq: string) => factsOf(seq).flatMap((fact) => (fact.kind === "seat" || fact.kind === "candidacy" ? [fact] : []));
+  const readAt = (company: string, detail: string) => detail.toLowerCase().includes(` at ${company.toLowerCase()}`);
   const lines = problems.flatMap((problem) => {
     const length = problem.match(/^note (\d+) has (\d+) words$/);
     if (length) return [`Note ${length[1]} had ${length[2]} words: keep it to its length line.`];
@@ -513,6 +518,11 @@ export function correction(input: NotesInput, problems: string[]): string {
     if (!found) return [];
     const [, seq = "", change = "", kind = "", detail = ""] = found;
     const note = `Note ${seq}`;
+    if (change === "lost" && (kind === "seat" || kind === "past search")) {
+      const fact = jobsOf(seq).find((fact) => (fact.kind === "seat" ? detail === `${fact.level} ${fact.function} at ${fact.company}` : detail.startsWith(`${fact.company} ${fact.year} `)));
+      const misread = `note ${seq}: added ${kind === "seat" ? "job" : kind}: `;
+      if (fact && problems.some((other) => other.startsWith(misread) && readAt(fact.company, other))) return [];
+    }
     if (change !== "added" || kind === "unclear") {
       const fact = { seat: "job", unclear: "level, function, city or job-search status" }[kind] ?? kind;
       const named = ["company", "year", "relocation"].includes(kind) ? ` (${detail})` : "";
@@ -525,8 +535,31 @@ export function correction(input: NotesInput, problems: string[]): string {
     if (kind === "plain words") return [`${note} used "${detail}" for a fact it was told to put another way: follow that fact's wording instruction alone.`];
     if (kind === "unclear sentence") return [`${note} has a sentence a reader cannot follow on a first read: "${detail}". Write it as clear, complete English.`];
     if (kind === "ending") return [`${note} ended on "${detail}": end it on ${first}, the work or the plans.`];
-    if (["job", "relocation", "job search", "next role", "company detail", "past search", "pay"].includes(kind)) {
+    if (kind === "job" || kind === "past search") {
+      const planned = jobsOf(seq).find((fact) => fact.kind === PLANNED_AS[kind] && readAt(fact.company, detail));
+      if (planned) {
+        const at = detail.toLowerCase().indexOf(` at ${planned.company.toLowerCase()}`);
+        const title = detail.slice(0, at);
+        const [stage = "", ...reason] = detail.slice(at + ` at ${planned.company}, `.length).split(", ");
+        const ofRole = kind === "job" ? "" : " for the role";
+        const off = [
+          ...(title.startsWith(`${planned.level} `) ? [] : [`a different level${ofRole}`]),
+          ...(title.endsWith(` ${planned.function}`) ? [] : [`a different function${ofRole}`]),
+          ...(planned.kind === "candidacy" && stage !== planned.stage ? ["a different furthest stage"] : []),
+          ...(planned.kind === "candidacy" && (reason.join(", ") || null) !== planned.reason ? ["a different reason it did not end in a placement"] : []),
+        ];
+        const rest = planned.kind === "seat" ? "different years, or as held now when it ended or the other way round" : planned.reason === null ? "a different year, or as not placed" : "a different year";
+        return [`In note ${seq}, the ${kind} at ${planned.company} read back with ${off.join(" and ") || rest}: give it as its wording instruction says, so that a careful reader takes it in exactly one way.`];
+      }
+    }
+    if (kind === "relocation" || kind in PLANNED_AS) {
+      if (factsOf(seq).some((fact) => fact.kind === PLANNED_AS[kind] && fact.say === "indirect")) {
+        return [`${note} reads as giving a ${kind} other than the one its facts give: convey it as its wording instruction says, so that a careful reader takes it in exactly one way.`];
+      }
       return [`${note} reads as giving ${kind} "${detail}", which is not what its facts give: leave it out or make it match them.`];
+    }
+    if (kind === "step up") {
+      return [`${note} reads as framing a level as a step up for ${first}: "${detail}". Put a wanted role only as its wording instruction asks, never as a level ${first} has yet to reach.`];
     }
     const words = kind === "other" ? detail.replace(/^[a-z ]+: /, "") : detail;
     return [`${note} wrote "${words}", which is not among its facts or is ruled out above: leave it out or put it another way.`];

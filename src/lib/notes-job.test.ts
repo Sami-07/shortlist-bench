@@ -225,6 +225,42 @@ describe("the notes job", () => {
     expect(correction(read, 5)).not.toMatch(/added|next role:/);
   });
 
+  it("tells a rewrite which part of a fact read back wrong, without the plain words of a fact meant to be put another way", async () => {
+    const readingsWith = (personId: number, change: (reading: NoteReading, seq: number) => NoteReading) =>
+      hiveReply(JSON.stringify(Object.fromEntries(inputFor(personId).notes.map((note) => [`note_${note.seq}`, change(faithfulReading(note), note.seq)]))));
+    const hive = fakeHive(
+      {},
+      {
+        // Person 11's first note plans a past search at Ploverlea Grid in 2015, put another way.
+        11: [readingsWith(11, (reading, seq) => (seq === 1 ? { ...reading, past_searches: reading.past_searches.map((search) => ({ ...search, year: 2016 })) } : reading))],
+        // Person 12's first note plans a job at Merrowstead Networks since 2023.
+        12: [readingsWith(12, (reading, seq) => (seq === 1 ? { ...reading, jobs: reading.jobs.map((job) => ({ ...job, start_year: 2022 })) } : reading))],
+        // Person 5's second note plans "settled" put another way, and the third a wanted role in the
+        // writer's own words.
+        5: [
+          readingsWith(5, (reading, seq) =>
+            seq === 2
+              ? { ...reading, job_search: "open" }
+              : seq === 3
+                ? { ...reading, step_up: ["Longer term she wants to lead customer success next as a senior director"] }
+                : reading,
+          ),
+        ],
+      },
+    );
+    await run(hive.fetch, { personIds: [5, 11, 12] });
+
+    const correction = (personId: number) => (hive.writes(personId)[1]?.user ?? "").slice(notesPrompt(inputFor(personId)).user.length);
+    expect(correction(11)).toContain("In note 1, the past search at Ploverlea Grid read back with a different year:");
+    expect(correction(11)).not.toMatch(/contacted|compensation|not what its facts give|did not come across/);
+    expect(correction(12)).toContain("In note 1, the job at Merrowstead Networks read back with different years");
+    expect(correction(12)).not.toMatch(/not what its facts give|did not come across/);
+    expect(correction(5)).toContain("Note 2 reads as giving a job search other than the one its facts give");
+    expect(correction(5)).not.toMatch(/"open"|"settled"/);
+    expect(correction(5)).toContain("Note 3 reads as framing a level as a step up for Camille");
+    expect(correction(5)).not.toMatch(/not among its facts/);
+  });
+
   it("gives up after ten tries that read back wrong, says what was wrong, saves nothing for them and pays no more on a rerun", async () => {
     const wrong = () => hiveReply(readings(5, addsAFact));
     const hive = fakeHive({}, { 5: Array.from({ length: 10 }, wrong) });
