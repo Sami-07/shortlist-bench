@@ -227,6 +227,27 @@ simply has none until `pnpm embed` runs again. A text no chunk holds any more ke
 vector in `visible.chunk`, this costs about 33 bytes a row for the hash and a 5 MB primary key at 84,300 texts, and
 it leaves `visible.chunk` unaltered.
 
+**Measured embedding the 200-person sample (2026-12-16):** 890 distinct chunk texts, 427,828 bytes, 109,789 tokens
+(3.90 bytes a token), $0.0066 at list price, 17 requests in about 22 minutes at the free tier's limit. Running it again
+embedded nothing and made no call.
+
+**When a chunk matches in Vector (`MATCH_SIMILARITY`), set on the dev set.** On the sample, a dev brief's sentence has
+a median cosine similarity of 0.24 to 0.35 with the sample's chunks, a 99th percentile of 0.45 to 0.65 and a best of
+0.55 to 0.72. Scored on the 10 dev briefs over the sample (each brief has exactly 6 answer-key people there):
+
+| A chunk matches at | Precision in the top 10 | In the top 30 | Recall in the top 100 |
+| --- | --- | --- | --- |
+| 0.20 to 0.30 (almost every chunk) | 0.42 | 0.187 | 1.00 |
+| 0.40 | 0.42 | 0.197 | 1.00 |
+| 0.45 | 0.39 | 0.193 | 1.00 |
+| 0.50 | 0.45 | 0.197 | 1.00 |
+| **0.55** | **0.49** | **0.197** | 1.00 |
+| never (best chunk only) | 0.51 | 0.197 | 1.00 |
+
+0.55, about the top 1% of chunks for a dev sentence, is the best value that keeps the bonus. The differences are a few
+people in 100 top-10 places, so check again on the full firm. The bonus helps Keyword, where a match means a shared
+word, more than it helps Vector, where every chunk is somewhat similar.
+
 **Not built yet, for the full index:** the HNSW index on `chunk_embedding`, which pgvector advises building after the
 data is loaded, and an index on `sha256(convert_to(body, 'UTF8'))` over `visible.chunk`, without which a search over
 the whole firm hashes every chunk's text. On the 200-person sample the search is exact over about 900 chunks. Both

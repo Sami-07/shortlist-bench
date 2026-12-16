@@ -19,8 +19,8 @@ export function pipelineLabel(name: string): string {
 
 // A chunk counts as matching a query in Vector when its cosine similarity is at least this, the
 // way a chunk matches in Keyword when it shares a word: each matching chunk past a person's best
-// adds 10%. Set on the dev set (docs/providers.md).
-export const MATCH_SIMILARITY = 0.5;
+// adds 10%. Set on the dev set, where it is about the top 1% of chunks (docs/providers.md).
+export const MATCH_SIMILARITY = 0.55;
 // How many people of each lane's ranking Hybrid fuses.
 export const HYBRID_LANE_DEPTH = 200;
 // How many of Hybrid's top people the reranker reorders; Hybrid + rerank returns at most these.
