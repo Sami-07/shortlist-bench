@@ -107,7 +107,7 @@ function millions(text: string): { millions: number; words: string }[] {
   });
   for (let i = amounts.length - 2; i >= 0; i--) {
     const [amount, next] = [amounts[i], amounts[i + 1]];
-    if (amount && next && amount.scale === null && /^\s*(?:and|to|or|-|–)\s*$/i.test(text.slice(amount.end, next.start))) amount.scale = next.scale;
+    if (amount && next && amount.scale === null && /^\s*(?:and|to|or|-|–)\s*\$?$/i.test(text.slice(amount.end, next.start))) amount.scale = next.scale;
   }
   return amounts.flatMap((amount) => (amount.scale === null ? [] : [{ millions: amount.value * amount.scale, words: amount.words }]));
 }

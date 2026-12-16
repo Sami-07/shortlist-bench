@@ -231,6 +231,7 @@ describe("the word scan's wording rules", () => {
       ["$10-50M", "Kestrelmead Labs brings in between ten and fifteen million dollars a year in sales.", ["missing revenue"]],
       ["$10-50M", "Kestrelmead Labs does between ten million and fifty million dollars a year in sales.", []],
       ["$10-50M", "Kestrelmead Labs does somewhere between twenty and thirty million dollars a year.", ["missing revenue"]],
+      ["$10-50M", "Kestrelmead Labs does between $20 and $50 million a year.", ["missing revenue"]],
       ["$10-50M", "Kestrelmead Labs does between ten and twenty-five million dollars a year in sales.", ["missing revenue"]],
       ["$50-100M", "Kestrelmead Labs does between fifty and a hundred million dollars a year in sales.", []],
       ["$50-100M", "Kestrelmead Labs does between fifty and eighty million dollars a year in sales.", ["missing revenue"]],
