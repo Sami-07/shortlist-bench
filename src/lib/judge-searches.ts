@@ -11,14 +11,15 @@ export type JudgeSearch = { id: string; family: number; sentence: string; criter
 const job = (field: Criterion["field"], ...value: string[]): Criterion => ({ kind: "structured", field, value, mustHave: true });
 const said = (field: Criterion["field"], value: string): Criterion => ({ kind: "semantic", field, value: [value], mustHave: true });
 
-// Three criteria each, three of every field across the fourteen, with values chosen from the
-// fields' own lists and none that a dev brief or the prompts' examples use.
+// Three criteria each and three of every field across the fourteen. Each sentence says exactly what
+// its criteria accept: a job criterion with no years is met by any job the person held, so the
+// sentence says "has worked", and a level or availability is the very values listed.
 export const JUDGE_SEARCHES: JudgeSearch[] = [
   {
     id: "J01",
     family: 5,
     sentence: "Heads of product at some point between 2012 and 2015",
-    criteria: [job("years", "2012-2015"), job("function", "Product"), job("level", "VP")],
+    criteria: [job("years", "2012-2015"), job("function", "Product"), job("level", "VP", "SVP")],
     rule: {},
   },
   {
@@ -29,37 +30,30 @@ export const JUDGE_SEARCHES: JudgeSearch[] = [
     rule: {},
   },
   {
-    id: "J03",
-    family: 6,
-    sentence: "From a Series C company with $50-100M revenue, wanting an SVP product job next",
-    criteria: [job("funding_stage", "Series C"), job("revenue", "$50-100M"), said("next_role", "SVP Product")],
-    rule: { wantsNext: { function: "Product", level: "SVP" } },
-  },
-  {
     id: "J04",
     family: 2,
-    sentence: "Customer success people who are open to a move and would relocate to Denver",
+    sentence: "Has worked in customer success, is open to hearing about jobs but not actively looking, and would relocate to Denver",
     criteria: [job("function", "Customer Success"), said("availability", "open"), said("relocation", "Denver")],
     rule: { availability: "open", relocatesTo: "Denver" },
   },
   {
     id: "J05",
     family: 2,
-    sentence: "Chief officers who are settled where they are and expect under $400k",
+    sentence: "Has been a chief officer, is settled where they are and expects under $400k",
     criteria: [job("level", "C-level"), said("availability", "settled"), said("pay", "under $400k")],
     rule: { availability: "settled", payUnderK: 400 },
   },
   {
     id: "J06",
     family: 2,
-    sentence: "Edtech people expecting under $350k who would move to San Francisco",
+    sentence: "Has worked at an edtech company, expects under $350k and would move to San Francisco",
     criteria: [job("industry", "edtech"), said("pay", "under $350k"), said("relocation", "San Francisco")],
     rule: { payUnderK: 350, relocatesTo: "San Francisco" },
   },
   {
     id: "J07",
     family: 3,
-    sentence: "Interviewed for one of our VP finance searches but not placed over compensation, from a company headquartered in New York, expecting under $400k",
+    sentence: "Interviewed for one of our VP finance searches but not placed over compensation, has worked at a company headquartered in New York, and expects under $400k",
     criteria: [
       said("past_search", "interviewed or further in a VP Finance search, not placed, because of compensation"),
       job("headquarters", "New York"),
@@ -68,23 +62,9 @@ export const JUDGE_SEARCHES: JudgeSearch[] = [
     rule: { candidacy: { search: { function: "Finance", level: "VP" }, reached: "interviewed", reason: "compensation" }, payUnderK: 400 },
   },
   {
-    id: "J08",
-    family: 3,
-    sentence: "Shortlisted for one of our VP sales searches where the client chose someone else, from a venture-backed company, wanting an SVP sales job next",
-    criteria: [
-      said("past_search", "shortlisted or further in a VP Sales search, not placed, because the client chose someone else"),
-      job("ownership", "venture-backed"),
-      said("next_role", "SVP Sales"),
-    ],
-    rule: {
-      candidacy: { search: { function: "Sales", level: "VP" }, reached: "shortlisted", reason: "client chose someone else" },
-      wantsNext: { function: "Sales", level: "SVP" },
-    },
-  },
-  {
     id: "J09",
     family: 3,
-    sentence: "Screened for one of our VP customer success searches and withdrew, now settled, from a company with $100-500M revenue",
+    sentence: "Screened for one of our VP customer success searches and withdrew, now settled, and has worked at a company with $100-500M revenue",
     criteria: [
       said("past_search", "screened or further in a VP Customer Success search, not placed, because the candidate withdrew"),
       said("availability", "settled"),
@@ -93,38 +73,59 @@ export const JUDGE_SEARCHES: JudgeSearch[] = [
     rule: { candidacy: { search: { function: "Customer Success", level: "VP" }, reached: "screened", reason: "candidate withdrew" }, availability: "settled" },
   },
   {
-    id: "J10",
-    family: 4,
-    sentence: "Currently an SVP at a healthtech company",
-    criteria: [job("years", "current"), job("level", "SVP"), job("industry", "healthtech")],
-    rule: {},
-  },
-  {
-    id: "J11",
-    family: 6,
-    sentence: "People in sales at bootstrapped companies of 50 to 199 people",
-    criteria: [job("function", "Sales"), job("ownership", "bootstrapped"), job("headcount", "50 to 199")],
-    rule: {},
-  },
-  {
     id: "J12",
     family: 6,
-    sentence: "From a Series D+ company with $10-50M revenue who would move to Austin",
+    sentence: "Has worked at a Series D+ company with $10-50M revenue and would move to Austin",
     criteria: [job("funding_stage", "Series D+"), job("revenue", "$10-50M"), said("relocation", "Austin")],
     rule: { relocatesTo: "Austin" },
   },
   {
-    id: "J13",
+    id: "J14",
     family: 6,
-    sentence: "From public companies of 1,001 to 5,000 people headquartered in Los Angeles",
-    criteria: [job("ownership", "public"), job("headcount", "1,001 to 5,000"), job("headquarters", "Los Angeles")],
+    sentence: "Has worked at a Seed-stage company headquartered in Seattle and wants a senior director of engineering job next",
+    criteria: [job("funding_stage", "Seed"), job("headquarters", "Seattle"), said("next_role", "Senior Director Engineering")],
+    rule: { wantsNext: { function: "Engineering", level: "Senior Director" } },
+  },
+  {
+    id: "J15",
+    family: 4,
+    sentence: "Currently a senior director at a logistics company",
+    criteria: [job("years", "current"), job("level", "Senior Director"), job("industry", "logistics")],
     rule: {},
   },
   {
-    id: "J14",
+    id: "J16",
+    family: 3,
+    sentence: "Contacted for one of our SVP marketing searches and not placed because of location, has worked at a public company, and wants an SVP marketing job next",
+    criteria: [
+      said("past_search", "contacted or further in an SVP Marketing search, not placed, because of location"),
+      job("ownership", "public"),
+      said("next_role", "SVP Marketing"),
+    ],
+    rule: {
+      candidacy: { search: { function: "Marketing", level: "SVP" }, reached: "contacted", reason: "location" },
+      wantsNext: { function: "Marketing", level: "SVP" },
+    },
+  },
+  {
+    id: "J17",
     family: 6,
-    sentence: "From Seed-stage companies headquartered in Seattle, wanting a senior director of engineering job next",
-    criteria: [job("funding_stage", "Seed"), job("headquarters", "Seattle"), said("next_role", "Senior Director Engineering")],
-    rule: { wantsNext: { function: "Engineering", level: "Senior Director" } },
+    sentence: "Has worked in finance at a bootstrapped company headquartered in Chicago",
+    criteria: [job("function", "Finance"), job("ownership", "bootstrapped"), job("headquarters", "Chicago")],
+    rule: {},
+  },
+  {
+    id: "J18",
+    family: 6,
+    sentence: "Has worked at a Series B company with $10-50M revenue and 200 to 500 people",
+    criteria: [job("funding_stage", "Series B"), job("revenue", "$10-50M"), job("headcount", "200 to 500")],
+    rule: {},
+  },
+  {
+    id: "J19",
+    family: 6,
+    sentence: "Has worked at a venture-backed company of under 50 people and wants a VP engineering job next",
+    criteria: [job("ownership", "venture-backed"), job("headcount", "under 50"), said("next_role", "VP Engineering")],
+    rule: { wantsNext: { function: "Engineering", level: "VP" } },
   },
 ];
