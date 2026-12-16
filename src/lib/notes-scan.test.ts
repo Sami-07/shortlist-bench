@@ -195,12 +195,28 @@ describe("the word scan's wording rules", () => {
     expect(kinds(scan(`Kestrelmead Labs is publicly listed and publicly traded. ${filler}`, [listed, traded]))).toEqual(["added plain words"]);
     const vc = company("Kestrelmead Labs", "ownership", "venture-backed", "plain");
     const funded = company("Ashgrove Systems", "ownership", "venture-backed", "indirect");
-    expect(kinds(scan(`Ashgrove Systems, funded by venture capital, then the venture-backed Kestrelmead Labs. ${filler}`, [funded, vc]))).toEqual([]);
-    expect(kinds(scan(`Ashgrove Systems, VC-backed, then the venture-backed Kestrelmead Labs. ${filler}`, [funded, vc]))).toEqual(["added plain words"]);
+    expect(kinds(scan(`Ashgrove Systems is funded by venture capital. Then the venture-backed Kestrelmead Labs. ${filler}`, [funded, vc]))).toEqual([]);
+    expect(kinds(scan(`Ashgrove Systems is VC-backed. Then the venture-backed Kestrelmead Labs. ${filler}`, [funded, vc]))).toEqual(["added plain words"]);
     const lateStage = company("Kestrelmead Labs", "stage", "Series D+", "plain");
     const roundC = company("Ashgrove Systems", "stage", "Series C", "indirect");
     expect(kinds(scan(`Ashgrove Systems has raised its C round; Kestrelmead Labs is Series D or later. ${filler}`, [roundC, lateStage]))).toEqual([]);
     expect(kinds(scan(`Ashgrove Systems is Series C; Kestrelmead Labs is Series D+. ${filler}`, [roundC, lateStage]))).toEqual(["added plain words"]);
+  });
+
+  it("lets a company detail said plainly claim its words only in a sentence that names its own company and not the other one", () => {
+    const company = (name: string, attribute: "stage" | "ownership", value: string, say: "plain" | "indirect"): FactDetail => ({ kind: "company", company: name, attribute, value, worksThere: true, say, how: "" });
+    const vc = company("Kestrelmead Labs", "ownership", "venture-backed", "plain");
+    const funded = company("Ashgrove Systems", "ownership", "venture-backed", "indirect");
+    expect(kinds(scan(`Kestrelmead Labs and Ashgrove Systems are both venture-backed. ${filler}`, [funded, vc]))).toEqual(["added plain words"]);
+    expect(kinds(scan(`Ashgrove Systems, funded by venture capital, then the venture-backed Kestrelmead Labs. ${filler}`, [funded, vc]))).toEqual(["added plain words"]);
+    expect(kinds(scan(`Ashgrove Systems is venture-backed; Kestrelmead Labs runs on money from venture capital funds. ${filler}`, [funded, vc]))).toEqual(["added plain words"]);
+    const roundB = company("Kestrelmead Labs", "stage", "Series B", "plain");
+    const raisedB = company("Ashgrove Systems", "stage", "Series B", "indirect");
+    expect(kinds(scan(`Kestrelmead Labs and Ashgrove Systems each closed a Series B. ${filler}`, [roundB, raisedB]))).toEqual(["added plain words"]);
+    expect(kinds(scan(`Kestrelmead Labs closed a Series B. Ashgrove Systems has raised its B round. ${filler}`, [roundB, raisedB]))).toEqual([]);
+    const listed = company("Kestrelmead Labs", "stage", "Public", "plain");
+    const traded = company("Ashgrove Systems", "ownership", "public", "indirect");
+    expect(kinds(scan(`Ashgrove Systems is publicly listed, and so is Kestrelmead Labs, as I said. ${filler}`, [listed, traded]))).toEqual(["added plain words"]);
   });
 
   it("does not take a company's first word inside a city's other name as that company", () => {

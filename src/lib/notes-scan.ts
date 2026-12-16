@@ -154,11 +154,21 @@ export function scanNote(text: string, note: NoteInput, person: { name: string; 
 
   // A company detail said plainly is written in words that may also be the plain words of one said
   // another way, as for two venture-backed companies, or a listed company's stage and ownership.
-  // Each detail said plainly owns the first place its words appear that no other one owns.
+  // Each detail said plainly owns the first place its words appear that no other one owns, in a
+  // sentence that names its company and no other company with a detail said another way.
+  const sentenceEnds = [...text.matchAll(/[.;!?](?=\s|$)|\n/g)].map((match) => match.index);
+  const sentenceAt = (at: number) => text.slice((sentenceEnds.findLast((end) => end < at) ?? -1) + 1, sentenceEnds.find((end) => end >= at) ?? text.length);
+  const indirectCompanies = note.facts.flatMap((fact) => (fact.kind === "company" && fact.say === "indirect" ? [fact.company] : []));
   const plainAt = new Set<number>();
   for (const fact of note.facts) {
     if (fact.kind !== "company" || fact.say !== "plain") continue;
-    const starts = detailWords(fact).flatMap((words) => [...text.matchAll(new RegExp(escape(words), "gi"))].map((match) => match.index));
+    const ownSentence = (at: number) => {
+      const sentence = sentenceAt(at);
+      return mentions(sentence, fact.company) && !indirectCompanies.some((company) => company !== fact.company && mentions(sentence, company));
+    };
+    const starts = detailWords(fact)
+      .flatMap((words) => [...text.matchAll(new RegExp(escape(words), "gi"))].map((match) => match.index))
+      .filter(ownSentence);
     const first = starts.filter((start) => !plainAt.has(start)).sort((a, b) => a - b)[0];
     if (first !== undefined) plainAt.add(first);
   }
