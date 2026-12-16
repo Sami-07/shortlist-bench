@@ -114,6 +114,28 @@ describe("comparing a blind reading of a note with its plan", () => {
     expect(compare(reading, [publicStage])).toEqual(["lost company detail", "added company detail"]);
   });
 
+  it("takes a job read with no function and no level, such as 'her current job', as no fact", () => {
+    const job = { company: "not stated", start_year: null, end_year: null, current: true };
+    expect(compare({ job_search: "settled", jobs: [{ ...job, function: "not stated", level: "not stated" }] }, [settled])).toEqual([]);
+    expect(compare({ job_search: "settled", jobs: [{ ...job, function: "Finance", level: "not stated" }] }, [settled])).toEqual(["added job"]);
+  });
+
+  it("takes the job held on the note's date, filled in from another note, as no fact only when the note names neither its company nor its title", () => {
+    const heldThen = { company: "Kestrelmead Labs", function: "Engineering" as const, level: "VP" as const, startYear: 2021 };
+    const borrowed = { company: "Kestrelmead Labs", function: "Engineering" as const, level: "VP" as const, start_year: 2021, end_year: null, current: true };
+    const read = (text: string, jobs: NoteReading["jobs"], held: typeof heldThen | null = heldThen) =>
+      compareReading({ ...nothing, job_search: "settled", jobs }, note([settled], null), "Mina Okafor", { text, heldThen: held }).map((finding) => `${finding.problem} ${finding.kind}`);
+    const staying = "Mina means to stay in her current job and is not weighing other roles.";
+    expect(read(staying, [borrowed])).toEqual([]);
+    expect(read(staying, [{ ...borrowed, company: "not stated", start_year: null }])).toEqual([]);
+    expect(read(staying, [borrowed], null)).toEqual(["added job"]);
+    expect(read(`${staying} She is VP Engineering.`, [borrowed])).toEqual(["added job"]);
+    expect(read(`${staying} Kestrelmead Labs suits her.`, [borrowed])).toEqual(["added job"]);
+    expect(read(staying, [{ ...borrowed, level: "SVP" }])).toEqual(["added job"]);
+    expect(read(staying, [{ ...borrowed, current: false, end_year: 2024 }])).toEqual(["added job"]);
+    expect(read(staying, [{ ...borrowed, company: "Garnet Works" }])).toEqual(["added job"]);
+  });
+
   it("loses a current job read as ended", () => {
     const ended = { company: "Kestrelmead Labs", function: "Engineering" as const, level: "VP" as const, start_year: 2021, end_year: 2024, current: false };
     expect(compare({ jobs: [ended] }, [seat])).toEqual(["lost seat", "added job"]);

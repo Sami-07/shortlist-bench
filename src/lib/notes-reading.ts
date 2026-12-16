@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { CITIES, FUNCTIONS, LEVELS, OWNERSHIPS, REASONS, REVENUE_BANDS, SEARCH_STAGES, STAGES, type City } from "./facts";
+import { CITIES, FUNCTIONS, LEVELS, OWNERSHIPS, REASONS, REVENUE_BANDS, SEARCH_STAGES, STAGES, type City, type JobFunction, type Level } from "./facts";
+import { titleVariants } from "./firm-visible";
 import { CITY_POINTERS, cityNames, nextSeatWordings, RELATIONS, type FactDetail, type NoteInput } from "./notes";
-import { escape } from "./notes-scan";
+import { escape, mentions } from "./notes-scan";
 
 // A blind reading of one note: the tested facts it states, read without its plan, in the same
 // closed vocabulary as the hidden facts, so code can compare it with the plan exactly. The notes
@@ -190,16 +191,34 @@ function relocationCity(place: string): City | typeof UNCLEAR | null {
   return named.filter((entry) => entry.any).length > 1 ? UNCLEAR : null;
 }
 
+// The note's text and the job the person held on its date, when the reading was made of all of a
+// person's notes at once.
+export type ReadAlongside = { text: string; heldThen: { company: string; function: JobFunction; level: Level; startYear: number } | null };
+
 // Compares a reading with the note's plan: planned facts the reading lacks are lost, and facts it
-// holds that the plan does not are added.
-export function compareReading(reading: NoteReading, note: NoteInput, name: string): Finding[] {
+// holds that the plan does not are added. A job read with no function and no level, such as "her
+// current job", states no fact; a company name that should not be there is the word scan's to
+// find. A reader of all of a person's notes at once fills such a job in from another note, so the
+// job the person held on the note's date counts as no fact either when the note names neither its
+// company nor any of its titles: whatever the note says of it is then true on its date.
+export function compareReading(reading: NoteReading, note: NoteInput, name: string, alongside?: ReadAlongside): Finding[] {
   const findings: Finding[] = [];
   const add = (kind: string, detail: string) => findings.push({ problem: "added", kind, detail });
   const lose = (kind: string, detail: string) => findings.push({ problem: "lost", kind, detail });
   const facts = note.facts;
   const planned = (kind: FactDetail["kind"]) => facts.some((fact) => fact.kind === kind);
 
-  const jobs = [...reading.jobs];
+  const held = alongside?.heldThen;
+  const unnamed = held && alongside && !mentions(alongside.text, held.company) && !titleVariants(held.function, held.level).some((title) => mentions(alongside.text, title));
+  const filledIn = (job: NoteReading["jobs"][number]) =>
+    unnamed &&
+    job.current &&
+    job.end_year === null &&
+    [held.startYear, null].includes(job.start_year) &&
+    [held.company, NOT_STATED].some((company) => same(job.company, company)) &&
+    [held.function, NOT_STATED].includes(job.function) &&
+    [held.level, NOT_STATED].includes(job.level);
+  const jobs = reading.jobs.filter((job) => (job.function !== NOT_STATED || job.level !== NOT_STATED) && !filledIn(job));
   for (const fact of facts) {
     if (fact.kind !== "seat") continue;
     const match = jobs.findIndex(
