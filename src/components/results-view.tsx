@@ -94,9 +94,14 @@ function RunFigures({ view }: { view: View }) {
     { value: view.pipelines.length, label: "pipelines compared" },
   ];
   return (
-    <dl className="mt-12 grid grid-cols-3 gap-4 border-y py-8 sm:gap-6">
+    <dl className="mt-12 grid gap-4 border-y py-8 sm:grid-cols-3 sm:gap-6">
       {figures.map((figure) => (
-        <div key={figure.label} className="flex flex-col-reverse justify-end gap-1">
+        // On a phone each figure takes a line, number then label: three columns are too narrow
+        // there for a number such as 20,000.
+        <div
+          key={figure.label}
+          className="flex flex-row-reverse items-baseline justify-end gap-3 sm:flex-col-reverse sm:items-start sm:gap-1"
+        >
           <dt className="text-xs leading-5 text-muted-foreground sm:text-sm">{figure.label}</dt>
           <dd className="text-3xl font-semibold tracking-tight sm:text-5xl">
             <AnimatedNumber value={figure.value} />
@@ -157,10 +162,11 @@ const headCell = "py-3 pr-4 text-right font-medium";
 const firstCell = "sticky left-0 bg-background py-3 pr-4";
 
 // A wide table scrolls inside its own box on a narrow screen. The box takes keyboard focus so it
-// can be scrolled without a mouse.
+// can be scrolled without a mouse. It is positioned so the table's screen-reader-only text, which
+// is positioned absolutely, stays inside it instead of widening the page.
 function TableScroller({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div role="region" aria-label={label} tabIndex={0} className="mt-8 overflow-x-auto">
+    <div role="region" aria-label={label} tabIndex={0} className="relative mt-8 overflow-x-auto">
       {children}
     </div>
   );
