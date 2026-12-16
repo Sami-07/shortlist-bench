@@ -212,6 +212,8 @@ describe("the notes job", () => {
     const first = inputFor(3).name.split(" ")[0] ?? "";
     const lowercased = goodNotes(3);
     lowercased.note_1 = `${first.toLowerCase()} ${lowercased.note_1 ?? ""}`;
+    // Note 4 is told to open with the first name, note 1 with the personal topic.
+    lowercased.note_4 = `${first.toLowerCase()} ${lowercased.note_4 ?? ""}`;
     const hive = fakeHive({ 3: [hiveReply(JSON.stringify(lowercased))] }, { 5: [hiveReply(readings(5, addsAFact))] });
     await run(hive.fetch);
 
@@ -221,6 +223,7 @@ describe("the notes job", () => {
     expect(read.startsWith(notesPrompt(inputFor(5)).user)).toBe(true);
     const correction = (user: string, personId: number) => user.slice(notesPrompt(inputFor(personId)).user.length);
     expect(correction(scanned, 3)).toContain(`Note 1 wrote "${first.toLowerCase()}" for "${first}": write "${first}" with its capital letter every time, and do not begin the note with ${first}'s name.`);
+    expect(correction(scanned, 3)).toContain(`Note 4 wrote "${first.toLowerCase()}" for "${first}": write "${first}" with its capital letter every time, as the note's first word too.`);
     expect(correction(read, 5)).toContain(`Note 1 reads as giving next role "SVP Sales", which is not what its facts give`);
     expect(correction(read, 5)).not.toMatch(/added|next role:/);
   });
@@ -418,7 +421,10 @@ describe("the notes job", () => {
 
     expect(hive.writes(3)).toHaveLength(3);
     expect(hive.writes(5)).toHaveLength(2);
-    expect(hive.writes(5)[1]?.user).toContain("Note 1 had 12 words, and every note needs at least 50 whatever the voice");
+    const first = inputFor(5).name.split(" ")[0] ?? "";
+    expect(hive.writes(5)[1]?.user).toContain(
+      `Note 1 had 12 words, and every note needs at least 50 whatever the voice: write it to its length line with more of the recruiter's impression of ${first} and the tone of the talk, adding no fact.`,
+    );
     expect(hive.writes(8)).toHaveLength(3);
     expect(report.failed).toEqual([]);
     expect((await storedNotes()).every((note) => note.body.endsWith(`p${note.person_id}`))).toBe(true);

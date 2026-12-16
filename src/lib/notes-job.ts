@@ -9,7 +9,7 @@ import { answerKey, type Brief } from "./briefs";
 import { retryOnLostConnection, type Database } from "./db";
 import { notePlanProblem, type Firm } from "./firm";
 import { wait } from "./http";
-import { notesInput, notesPrompt, PROMPT_VERSION, seatOn, type FactDetail, type NotesInput } from "./notes";
+import { notesInput, notesPrompt, OPEN_WITH_NAME, PROMPT_VERSION, seatOn, type FactDetail, type NotesInput } from "./notes";
 import { compareReading, EMPTY_READING, NoteReading, readingPrompt } from "./notes-reading";
 import { scanNote } from "./notes-scan";
 import { deepseekCostUsd } from "./prices";
@@ -555,9 +555,11 @@ function correction(input: NotesInput, problems: string[]): string {
   const readAt = (company: string, detail: string) => detail.toLowerCase().includes(` at ${company.toLowerCase()}`);
   const lines = problems.flatMap((problem) => {
     const length = problem.match(/^note (\d+) has (\d+) words$/);
-    // Terse voices wrote notes with no work subject or personal topic far too short, write after write.
+    // Terse voices wrote notes with no work subject or personal topic far too short, write after
+    // write. It asks for the 50 words every length line starts at, not the MIN_WORDS that rejects a
+    // note, and for more of what adds no fact: more of what the person did invited new work facts.
     if (length && Number(length[2]) < MIN_WORDS) {
-      return [`Note ${length[1]} had ${length[2]} words, and every note needs at least 50 whatever the voice: write it to its length line by telling more of what ${first} did and the recruiter's impression of ${first}, adding no fact.`];
+      return [`Note ${length[1]} had ${length[2]} words, and every note needs at least 50 whatever the voice: write it to its length line with more of the recruiter's impression of ${first} and the tone of the talk, adding no fact.`];
     }
     if (length) return [`Note ${length[1]} had ${length[2]} words: keep it to its length line.`];
     if (problem.startsWith("expected note_")) return ["The reply did not hold every note: reply with exactly the keys asked for."];
@@ -579,9 +581,10 @@ function correction(input: NotesInput, problems: string[]): string {
       const named = ["company", "year", "relocation"].includes(kind) ? ` (${detail})` : "";
       return [`In note ${seq}, the ${fact}${named} its facts give did not come across: convey it as its wording instruction says, so that a careful reader takes it in exactly one way.`];
     }
-    // A lowercase voice told to open with the first name kept writing it in lower case.
+    // A lowercase voice kept writing the first name in lower case, most often as the note's first word.
     if (kind === "case" && detail === first.toLowerCase()) {
-      return [`${note} wrote "${detail}" for "${first}": write "${first}" with its capital letter every time, and do not begin the note with ${first}'s name.`];
+      const opensWithName = input.notes.find((entry) => String(entry.seq) === seq)?.opening === OPEN_WITH_NAME;
+      return [`${note} wrote "${detail}" for "${first}": write "${first}" with its capital letter every time, ${opensWithName ? "as the note's first word too" : `and do not begin the note with ${first}'s name`}.`];
     }
     if (kind === "case") return [`${note} wrote "${detail}" without its capital letters: names of people and companies, and titles, keep them, even in a lowercase voice.`];
     if (kind === "pronoun" || detail === "the recruiter" || detail.startsWith("the recruiter's name")) {

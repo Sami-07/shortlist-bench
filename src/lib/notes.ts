@@ -284,11 +284,8 @@ const WORK_TOPIC_SHARE = 0.85;
 
 // Ways to begin a note, so no recruiter starts every note the same way. A note with a work topic,
 // facts or a personal topic may also open with one of those.
-const OPENINGS = [
-  "Open with something the person said, in the recruiter's words.",
-  "Open with an impression of the person, shown through what they did.",
-  "Open with the person's first name.",
-];
+export const OPEN_WITH_NAME = "Open with the person's first name.";
+const OPENINGS = ["Open with something the person said, in the recruiter's words.", "Open with an impression of the person, shown through what they did.", OPEN_WITH_NAME];
 const OPEN_WITH_FACT = "Open with the first of this note's own facts.";
 const HABITS_PER_NOTE = 2;
 
