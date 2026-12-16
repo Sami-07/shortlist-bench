@@ -110,6 +110,19 @@ interface BenchTables {
   };
   // One stored example search for the Search page, in the shape of StoredExample (src/lib/examples.ts).
   "bench.example": { brief_id: string; position: number; example: ColumnType<unknown, string, never> };
+  // One person a search missed, or a full funnel's check wrongly failed, with the reason and the
+  // evidence (src/lib/misses.ts).
+  "bench.miss": {
+    run_id: number;
+    brief_id: string;
+    pipeline: string;
+    person_id: number;
+    reason: string;
+    detail: string;
+    name: string;
+    headline: string;
+    evidence: ColumnType<unknown, string, never>;
+  };
 }
 
 // What each login can see. The database enforces it: see migration 0003_firm.
@@ -679,6 +692,28 @@ const migrations: Record<string, Migration> = {
           example jsonb not null
         )`.execute(db);
       await sql`grant select on bench.example to bench_site`.execute(db);
+    },
+  },
+  // Who each search missed and why, worked out by the scorer from hidden facts and saved here, so
+  // the site can show it without reading hidden facts. One row per person: someone outside the top
+  // 100, or someone a full funnel's check wrongly failed inside it.
+  "0011_misses": {
+    async up(db) {
+      await sql`
+        create table bench.miss (
+          run_id integer not null,
+          brief_id text not null,
+          pipeline text not null,
+          person_id integer not null,
+          reason text not null,
+          detail text not null,
+          name text not null,
+          headline text not null,
+          evidence jsonb not null,
+          primary key (run_id, brief_id, pipeline, person_id),
+          foreign key (run_id, brief_id, pipeline) references bench.result
+        )`.execute(db);
+      await sql`grant select on bench.miss to bench_site`.execute(db);
     },
   },
 };

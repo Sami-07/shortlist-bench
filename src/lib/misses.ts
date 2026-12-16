@@ -1,13 +1,16 @@
+import type { Insertable, Kysely } from "kysely";
 import { z } from "zod";
-import type { Rule } from "./briefs";
+import { answerKey, dataHash, readRun } from "./bench";
+import { BRIEFS, type Rule } from "./briefs";
+import type { Database, PipelineDatabase, SiteDatabase } from "./db";
 import type { Firm } from "./firm";
 import { titleVariants } from "./firm-visible";
-import { isHardFilter } from "./funnel";
+import { isHardFilter, passHardFilters } from "./funnel";
 import type { Criterion } from "./funnel-criteria";
 import type { NoteFact } from "./note-plan";
 import { testedFacts, type Support, type TestedFact } from "./notes-evidence";
-import { EvidenceSource, type CriteriaTruth, type SearchDetail } from "./search-detail";
-import type { RecordPart, VisibleRecord } from "./visible-record";
+import { CriteriaTruth, EvidenceSource, SearchDetail } from "./search-detail";
+import { readRecords, type RecordPart, type VisibleRecord } from "./visible-record";
 
 // How many places of a ranking recall is measured in. A miss is an answer-key person outside them.
 const CUTOFF = 100;
@@ -55,6 +58,72 @@ export type MissInput = {
   // The answer-key people with a work-history row that passes the funnel's hard filters.
   passHardFilters: Set<number>;
 };
+
+// Works out the misses of every search in a finished run and saves them in place of any it had,
+// touching no other run. Free: it reads the saved run, the firm's hidden facts and the visible
+// record, which must be the run's own, and calls no provider. Returns how many it saved.
+export async function saveMisses(db: { owner: Kysely<Database>; pipeline: Kysely<PipelineDatabase> }, runId: number, firm: Firm): Promise<number> {
+  const { owner, pipeline } = db;
+  const run = await readRun(owner, runId);
+  if (!run) throw new Error(`Run ${runId} does not exist`);
+  if (run.status !== "finished") throw new Error(`Run ${runId} is ${run.status}, not finished, so it has no misses to work out`);
+  const { settings } = run;
+  if (settings.firm.seed !== firm.seed || settings.firm.people !== firm.people.length) throw new Error(`Run ${runId} searched another firm than this one`);
+  if (settings.data === null || settings.data !== (await dataHash(owner))) {
+    throw new Error(`The chunks or embeddings have changed since run ${runId}, or it did not record them, so its misses would quote a record it did not search`);
+  }
+
+  const results = await owner
+    .selectFrom("bench.result")
+    .select(["brief_id", "pipeline", "answer_key_size", "ranked_person_ids", "detail", "criteria_truth"])
+    .where("run_id", "=", runId)
+    .execute();
+  const rows: Insertable<Database["bench.miss"]>[] = [];
+  for (const brief of settings.briefs) {
+    const rule = BRIEFS.find((known) => known.id === brief.id && known.sentence === brief.sentence)?.rule;
+    if (!rule) throw new Error(`Brief ${brief.id} has changed since run ${runId}, or this code does not have it`);
+    const key = await answerKey(owner, brief.id, settings.people);
+    const records = await readRecords(pipeline, key);
+    for (const result of results.filter((row) => row.brief_id === brief.id)) {
+      if (result.answer_key_size !== key.length) throw new Error(`The answer key of ${brief.id} has changed since run ${runId}`);
+      const detail = result.detail === null ? null : SearchDetail.parse(result.detail);
+      const truth = result.criteria_truth === null ? null : CriteriaTruth.parse(result.criteria_truth);
+      const passing = detail ? await passHardFilters(pipeline, detail.criteria, key) : new Set<number>();
+      const misses = workOutMisses({ rule, firm, ranking: result.ranked_person_ids, answerKey: key, detail, truth, records, passHardFilters: passing });
+      rows.push(
+        ...misses.map((miss) => ({
+          run_id: runId,
+          brief_id: brief.id,
+          pipeline: result.pipeline,
+          person_id: miss.personId,
+          reason: miss.reason,
+          detail: miss.detail,
+          name: miss.name,
+          headline: miss.headline,
+          evidence: JSON.stringify(miss.evidence),
+        })),
+      );
+    }
+  }
+  await owner.transaction().execute(async (trx) => {
+    await trx.deleteFrom("bench.miss").where("run_id", "=", runId).execute();
+    for (let i = 0; i < rows.length; i += 500) await trx.insertInto("bench.miss").values(rows.slice(i, i + 500)).execute();
+  });
+  return rows.length;
+}
+
+// The saved misses of one search of a run, through the site's login, by person.
+export async function readMisses(site: Kysely<SiteDatabase>, runId: number, briefId: string, pipeline: string): Promise<Miss[]> {
+  const rows = await site
+    .selectFrom("bench.miss")
+    .select(["person_id", "name", "headline", "reason", "detail", "evidence"])
+    .where("run_id", "=", runId)
+    .where("brief_id", "=", briefId)
+    .where("pipeline", "=", pipeline)
+    .orderBy("person_id")
+    .execute();
+  return rows.map((row) => Miss.parse({ personId: row.person_id, name: row.name, headline: row.headline, reason: row.reason, detail: row.detail, evidence: row.evidence }));
+}
 
 // The answer-key people the pipeline missed, each with one reason, and for a full funnel the people
 // in its top 100 whose check wrongly failed them, in answer-key order.

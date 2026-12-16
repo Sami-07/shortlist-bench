@@ -189,7 +189,7 @@ async function holdingBenchLock<T>(owner: Kysely<Database>, work: (owner: Kysely
 
 // A hash of every chunk's id and text, and of which texts have an embedding. An embedding is never
 // replaced, only added or deleted, so the same hash means the same chunks and embeddings.
-async function dataHash(owner: Kysely<Database>): Promise<string> {
+export async function dataHash(owner: Kysely<Database>): Promise<string> {
   const { hash } = await owner
     .selectNoFrom(
       sql<string>`md5(
@@ -228,7 +228,7 @@ async function checkReady(owner: Kysely<Database>, settings: RunSettings): Promi
 }
 
 // The brief's answer key, cut to the people in play when the run is limited to some.
-async function answerKey(owner: Kysely<Database>, briefId: string, people: number[] | null): Promise<number[]> {
+export async function answerKey(owner: Kysely<Database>, briefId: string, people: number[] | null): Promise<number[]> {
   const rows = await owner.selectFrom("hidden.answer_key").select("person_id").where("brief_id", "=", briefId).execute();
   const inPlay = people === null ? null : new Set(people);
   return rows.map((row) => row.person_id).filter((id) => inPlay === null || inPlay.has(id));

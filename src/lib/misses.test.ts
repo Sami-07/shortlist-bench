@@ -1,11 +1,12 @@
-import type { Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { answerKey, BRIEFS } from "./briefs";
-import type { Database, PipelineDatabase } from "./db";
+import { runBenchmark } from "./bench";
+import type { Database, PipelineDatabase, SiteDatabase } from "./db";
 import { writeFirm, type Firm } from "./firm";
 import { passHardFilters } from "./funnel";
 import type { Criterion } from "./funnel-criteria";
-import { workOutMisses } from "./misses";
+import { readMisses, saveMisses, workOutMisses } from "./misses";
 import { saveNotes, type WrittenNote } from "./notes-job";
 import type { CriteriaTruth, SearchDetail } from "./search-detail";
 import { openTestDatabases } from "./test-database";
@@ -168,5 +169,62 @@ describe("working out a pipeline's misses", () => {
     ({ owner, pipeline, close } = await openTestDatabases());
     const unknown = { ...wrong, truth: [{ personId: MEI, truth: [true, null, true] }] };
     expect(await searchMisses(fixture, [2, 1, MEI], unknown)).toEqual([]);
+  });
+});
+
+describe("saving a run's misses", () => {
+  let owner: Kysely<Database>;
+  let pipeline: Kysely<PipelineDatabase>;
+  let site: Kysely<SiteDatabase>;
+  let close: () => Promise<void>;
+  beforeEach(async () => {
+    ({ owner, pipeline, site, close } = await openTestDatabases());
+    await writeFirm(owner, fixture, BRIEFS);
+  });
+  afterEach(async () => {
+    await close();
+  });
+
+  // A finished Keyword run of T1 whose saved ranking left Mei out.
+  async function runMissingMei(): Promise<number> {
+    const runId = await runBenchmark({ owner, pipeline }, { briefs: BRIEFS.filter((brief) => brief.id === "T1"), pipelines: ["keyword"], commit: "abc123", people: null });
+    await sql`update bench.result set ranked_person_ids = '{2,1}' where run_id = ${runId}`.execute(owner);
+    return runId;
+  }
+
+  it("saves each miss with its reason and evidence, for the site to read", async () => {
+    const runId = await runMissingMei();
+    expect(await saveMisses({ owner, pipeline }, runId, fixture)).toBe(1);
+    expect(await readMisses(site, runId, "T1", "keyword")).toEqual([
+      {
+        personId: MEI,
+        name: "Mei Tanaka",
+        headline: "CTO at Ochre Works",
+        reason: "no_clear_reason",
+        detail: "Their profile states what the brief asks in plain words. This pipeline saves only its top 100, so how far down it ranked them is not known.",
+        evidence: [{ source: { kind: "profile" }, text: KESTREL_LINE }],
+      },
+    ]);
+  });
+
+  it("works a run's misses out again in place, leaving other runs' misses alone", async () => {
+    const first = await runMissingMei();
+    const second = await runMissingMei();
+    await saveMisses({ owner, pipeline }, first, fixture);
+    await saveMisses({ owner, pipeline }, second, fixture);
+    await saveMisses({ owner, pipeline }, second, fixture);
+
+    expect(await readMisses(site, first, "T1", "keyword")).toHaveLength(1);
+    expect(await readMisses(site, second, "T1", "keyword")).toHaveLength(1);
+  });
+
+  it("refuses a run that is not finished, or whose record has changed since it ran", async () => {
+    const runId = await runMissingMei();
+    await sql`update bench.run set status = 'failed' where id = ${runId}`.execute(owner);
+    await expect(saveMisses({ owner, pipeline }, runId, fixture)).rejects.toThrow(`Run ${runId} is failed, not finished`);
+
+    await sql`update bench.run set status = 'finished' where id = ${runId}`.execute(owner);
+    await owner.insertInto("visible.chunk").values({ person_id: 1, kind: "past_search", body: "Amara Okafor · VP Sales · past search · 2020\nA new line" }).execute();
+    await expect(saveMisses({ owner, pipeline }, runId, fixture)).rejects.toThrow(`The chunks or embeddings have changed since run ${runId}`);
   });
 });

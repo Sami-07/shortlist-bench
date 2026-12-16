@@ -20,7 +20,8 @@
     "embed": "tsx scripts/embed.ts",
     "bench": "tsx scripts/bench.ts",
     "bench:publish": "tsx scripts/publish.ts",
-    "examples": "tsx scripts/examples.ts"
+    "examples": "tsx scripts/examples.ts",
+    "bench:misses": "tsx scripts/misses.ts"
   },
   "dependencies": {
     "cn": "^0.5.2",
