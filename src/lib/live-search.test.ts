@@ -1,0 +1,260 @@
+import { sql, type Kysely } from "kysely";
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { createAccessKey, revokeAccessKey } from "./access-keys";
+import type { Database } from "./db";
+import { embedChunks } from "./embed";
+import { writeFirm } from "./firm";
+import { LIVE_SEARCH_BUDGET, LIVE_SEARCH_JOB, openLiveSearch, readQuery, runLiveSearch, type LiveEvent, type LiveSearchDeps } from "./live-search";
+import { jobSpentUsd } from "./spend";
+import { openTestDatabases } from "./test-database";
+import { fixture } from "./test-firm";
+import { fakeVoyage } from "./test-voyage";
+import { voyageClient } from "./voyage";
+
+const QUERY = "fintech engineering leaders";
+const NOT_WORKING = "This link does not work. Ask the sender for a new one.";
+
+// The Messages API as it answered on 2026-12-16, in the shape queryParser and the criteria check
+// read: the parse request reads every query as one fintech must-have, and the check fails every
+// criterion with nothing quoted. answer can replace any reply, by the request's body.
+function fakeAnthropic(answer: (body: string) => Response | null = () => null) {
+  const reply = (text: string, inputTokens: number) =>
+    new Response(
+      JSON.stringify({
+        content: [{ type: "text", text }],
+        stop_reason: "end_turn",
+        usage: { input_tokens: inputTokens, output_tokens: 100, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+      }),
+      { status: 200 },
+    );
+  return async (body: string): Promise<Response> => {
+    const replaced = answer(body);
+    if (replaced) return replaced;
+    // Only the parse request has its instructions as one string.
+    if (typeof z.object({ system: z.unknown() }).parse(JSON.parse(body)).system === "string") {
+      return reply(JSON.stringify({ criteria: [{ field: "industry", value: ["fintech"], must_have: true }] }), 2000);
+    }
+    return reply(JSON.stringify({ checks: [{ criterion: 1, source: "", quote: "", pass: false }] }), 1000);
+  };
+}
+
+// The fixture firm, embedded, with an active key for one test recipient, and a fetch that sends
+// Anthropic's requests to fakeAnthropic and Voyage's to fakeVoyage, counting every request.
+async function setUp({ anthropic = fakeAnthropic(), voyageAnswer }: { anthropic?: (body: string) => Promise<Response>; voyageAnswer?: (url: string) => Response | null } = {}) {
+  const databases = await openTestDatabases();
+  await writeFirm(databases.owner, fixture, []);
+  const voyage = fakeVoyage();
+  const embedJob = { name: "embed", budgetUsd: 1, log: () => {} };
+  await embedChunks({ db: databases.owner, voyage: voyageClient({ fetch: voyage.fetch, apiKey: "k", ledger: databases.owner, job: embedJob, tier: "1" }), log: () => {} }, { personIds: null });
+  const key = await createAccessKey(databases.owner, "test-a");
+  const requests: string[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    requests.push(url);
+    if (url === "https://api.anthropic.com/v1/messages") return anthropic(String(init?.body));
+    return voyageAnswer?.(url) ?? voyage.fetch(input, init);
+  };
+  const deps: LiveSearchDeps = { pipeline: databases.pipeline, live: databases.live, fetch, anthropicKey: "a", voyageKey: "v" };
+  return { ...databases, key, deps, requests };
+}
+
+const searchLog = (owner: Kysely<Database>) =>
+  owner.selectFrom("live.search").innerJoin("live.access_key", "live.access_key.id", "live.search.key_id").select(["label", "query", "outcome", "started_at", "finished_at", "latency_ms", "cost_usd"]).orderBy("live.search.id").execute();
+
+// Opens and runs a search to its end, collecting what it streams.
+async function search(deps: LiveSearchDeps, key: string, signal = new AbortController().signal) {
+  const opened = await openLiveSearch(deps.live, key, QUERY);
+  if (!opened.ok) throw new Error(opened.message);
+  const events: LiveEvent[] = [];
+  await runLiveSearch(deps, opened.search, (event) => events.push(event), signal);
+  return events;
+}
+
+describe("a live search's query", () => {
+  it("is trimmed, and refused when empty, longer than 300 characters or holding control characters, with a sentence saying why", () => {
+    expect(readQuery("  VPs of Sales in fintech  ")).toEqual({ ok: true, query: "VPs of Sales in fintech" });
+    expect(readQuery("   ")).toEqual({ ok: false, message: "Type a search first." });
+    expect(readQuery(undefined)).toEqual({ ok: false, message: "Type a search first." });
+    expect(readQuery("a".repeat(300))).toMatchObject({ ok: true });
+    expect(readQuery("a".repeat(301))).toEqual({ ok: false, message: "A search can be at most 300 characters long; this one has 301." });
+    for (const text of ["VPs\nof Sales", "VPs\u0000", "VPs \u001b[31m"]) {
+      expect(readQuery(text)).toEqual({ ok: false, message: "A search must be plain text on one line." });
+    }
+  });
+});
+
+describe("opening a live search", () => {
+  it("refuses no key, an unknown key and a revoked key on the server, the last two in the same words, and logs nothing", async () => {
+    const { owner, live, key, close } = await setUp();
+    await revokeAccessKey(owner, "test-a");
+
+    expect(await openLiveSearch(live, undefined, QUERY)).toEqual({
+      ok: false,
+      status: 401,
+      message: "Live search needs an invite link. The examples below work for everyone.",
+    });
+    const unknown = await openLiveSearch(live, "a".repeat(43), QUERY);
+    const revoked = await openLiveSearch(live, key, QUERY);
+    expect(unknown).toEqual({ ok: false, status: 403, message: NOT_WORKING });
+    expect(revoked).toEqual(unknown);
+    expect(await searchLog(owner)).toEqual([]);
+    await close();
+  });
+
+  it("refuses a query it cannot take before checking the key", async () => {
+    const { live, close } = await setUp();
+
+    expect(await openLiveSearch(live, "a".repeat(43), "x".repeat(301))).toEqual({
+      ok: false,
+      status: 400,
+      message: "A search can be at most 300 characters long; this one has 301.",
+    });
+    await close();
+  });
+
+  it("refuses a key's searches past its daily limit, counted from midnight UTC, and logs each refusal", async () => {
+    const { owner, live, key, deps, close } = await setUp();
+    await owner.updateTable("live.access_key").set({ daily_limit: 2 }).execute();
+    await search(deps, key);
+    await owner.updateTable("live.search").set({ started_at: sql<Date>`date_trunc('day', now() at time zone 'UTC') at time zone 'UTC' - interval '1 second'` }).execute();
+    await search(deps, key);
+    await search(deps, key);
+
+    expect(await openLiveSearch(live, key, QUERY)).toEqual({
+      ok: false,
+      status: 429,
+      message: "This link has used all of today's searches. More are allowed after midnight UTC.",
+    });
+    expect((await searchLog(owner)).map((row) => row.outcome)).toEqual(["done", "done", "done", "over_daily_limit"]);
+    await close();
+  });
+
+  it("holds the daily limit when several searches start at the same moment", async () => {
+    const { owner, live, key, close } = await setUp();
+    await owner.updateTable("live.access_key").set({ daily_limit: 3, at_once_limit: 10 }).execute();
+
+    const opened = await Promise.all(Array.from({ length: 6 }, () => openLiveSearch(live, key, QUERY)));
+
+    expect(opened.filter((attempt) => attempt.ok)).toHaveLength(3);
+    expect(opened.filter((attempt) => !attempt.ok && attempt.status === 429)).toHaveLength(3);
+    await close();
+  });
+
+  it("refuses a key's third search while two still run, and takes it once one ends", async () => {
+    const { live, key, deps, close } = await setUp();
+    const first = await openLiveSearch(live, key, QUERY);
+    await openLiveSearch(live, key, QUERY);
+
+    expect(await openLiveSearch(live, key, QUERY)).toEqual({
+      ok: false,
+      status: 429,
+      message: "Searches from this link are already running. Wait for one to finish, then try again.",
+    });
+    if (!first.ok) throw new Error(first.message);
+    await runLiveSearch(deps, first.search, () => {}, new AbortController().signal);
+    expect(await openLiveSearch(live, key, QUERY)).toMatchObject({ ok: true });
+    await close();
+  });
+});
+
+describe("running a live search", () => {
+  it("streams the criteria, the people found, then the result with its time and cost, and logs the search", async () => {
+    const { owner, key, deps, close } = await setUp();
+
+    const events = await search(deps, key);
+
+    expect(events.map((event) => event.stage)).toEqual(["criteria", "people", "done"]);
+    const [criteria, people, done] = events;
+    expect(criteria).toEqual({ stage: "criteria", criteria: [{ kind: "structured", field: "industry", value: ["fintech"], mustHave: true }] });
+    if (people?.stage !== "people" || done?.stage !== "done") throw new Error("The stages came out of order");
+    // Vector ranks everyone with an embedded chunk, so all four people of the fixture are found.
+    expect(people.people.map((person) => person.name).toSorted()).toEqual(["Amara Okafor", "Lars Jensen", "Mei Tanaka", "Rosa Silva"]);
+    expect(people.people.find((person) => person.name === "Mei Tanaka")?.headline).toBe("CTO at Ochre Works");
+    expect(done.detail.checked.map((person) => person.outcome)).toEqual(["checked", "checked", "checked", "checked"]);
+    expect(done.shown.toSorted()).toEqual(people.people.map((person) => person.personId).toSorted());
+    const costUsd = done.usage.reduce((sum, call) => sum + call.costUsd, 0);
+    expect(costUsd).toBeGreaterThan(0);
+
+    const [logged] = await searchLog(owner);
+    expect(logged).toMatchObject({ label: "test-a", query: QUERY, outcome: "done" });
+    expect(logged?.finished_at?.getTime()).toBeGreaterThanOrEqual(logged?.started_at.getTime() ?? Infinity);
+    expect(logged?.latency_ms).toBeGreaterThan(0);
+    expect(logged?.cost_usd).toBeCloseTo(costUsd, 12);
+    expect(logged?.cost_usd).toBeCloseTo(await jobSpentUsd(owner, LIVE_SEARCH_JOB.name), 12);
+    await close();
+  });
+
+  it("stops before any paid call once live search's budget for the day is used up, and says so plainly", async () => {
+    const { owner, key, deps, requests, close } = await setUp();
+    await owner
+      .insertInto("spend")
+      .values({ provider: "anthropic", job: LIVE_SEARCH_JOB.name, model: "claude-haiku-5-5", reserved_usd: LIVE_SEARCH_BUDGET.dayUsd, cost_usd: LIVE_SEARCH_BUDGET.dayUsd })
+      .execute();
+    const before = requests.length;
+
+    const events = await search(deps, key);
+
+    expect(events).toEqual([
+      { stage: "failed", message: "Live search has reached its spending limit for now, so this search was stopped. The examples below still work." },
+    ]);
+    expect(requests.length).toBe(before);
+    expect((await searchLog(owner)).map((row) => [row.outcome, row.cost_usd])).toEqual([["budget", 0]]);
+    await close();
+  });
+
+  it("tells the visitor in a plain sentence when a provider fails part way, and logs what the search cost so far", async () => {
+    const voyageAnswer = (url: string) => (url.endsWith("/rerank") ? new Response("upstream says: secret detail", { status: 400 }) : null);
+    const { owner, key, deps, close } = await setUp({ voyageAnswer });
+
+    const events = await search(deps, key);
+
+    expect(events.map((event) => event.stage)).toEqual(["criteria", "failed"]);
+    expect(events[1]).toEqual({ stage: "failed", message: "A service the search relies on failed, so the search stopped. Try again in a minute." });
+    expect(JSON.stringify(events)).not.toContain("secret detail");
+    const [logged] = await searchLog(owner);
+    expect(logged?.outcome).toBe("failed");
+    expect(logged?.cost_usd).toBeGreaterThan(0);
+    expect(logged?.cost_usd).toBeCloseTo(await jobSpentUsd(owner, LIVE_SEARCH_JOB.name), 12);
+    await close();
+  });
+
+  it("shows a person whose check got no answer as not checked, and finishes the search", async () => {
+    const anthropic = fakeAnthropic((body) => {
+      // What Node's fetch throws when the connection drops before the reply.
+      if (body.includes("Person: Mei Tanaka")) throw new TypeError("fetch failed");
+      return null;
+    });
+    const { key, deps, close } = await setUp({ anthropic });
+
+    const done = (await search(deps, key)).at(-1);
+
+    if (done?.stage !== "done") throw new Error("The search did not finish");
+    expect(done.detail.checked.map((person) => person.outcome).toSorted()).toEqual(["checked", "checked", "checked", "failed"]);
+    await close();
+  });
+
+  it("starts no new paid call once the visitor leaves, and logs the search as stopped", async () => {
+    const { owner, key, deps, requests, close } = await setUp();
+    const visitor = new AbortController();
+    const opened = await openLiveSearch(deps.live, key, QUERY);
+    if (!opened.ok) throw new Error(opened.message);
+    let checksAsked = 0;
+
+    await runLiveSearch(
+      deps,
+      opened.search,
+      (event) => {
+        if (event.stage === "people") {
+          checksAsked = requests.length;
+          visitor.abort();
+        }
+      },
+      visitor.signal,
+    );
+
+    expect(requests.length).toBe(checksAsked);
+    expect((await searchLog(owner)).map((row) => row.outcome)).toEqual(["stopped"]);
+    await close();
+  });
+});

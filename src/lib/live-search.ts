@@ -1,0 +1,183 @@
+import { sql, type Kysely } from "kysely";
+import { hashKey } from "./access-keys";
+import { DEPTH } from "./bench";
+import { CHECK_SETTINGS, liveChecker, type CriteriaChecker } from "./criteria-check";
+import type { LiveDatabase, LiveSearchOutcome, PipelineDatabase } from "./db";
+import { SHOWN_PEOPLE, type ShownPerson } from "./examples";
+import { QueryParseError, queryParser, type Criterion, type QueryParser } from "./funnel-criteria";
+import { search } from "./pipelines";
+import type { SearchDetail } from "./search-detail";
+import { BudgetExceededError, type Job, type ProviderCall } from "./spend";
+import type { VisibleRecord } from "./visible-record";
+import { voyageClient } from "./voyage";
+
+// Live search: a visitor with an access link types a search, which runs through the full funnel
+// on Haiku, as the stored examples did, and streams its stages to the page. The website reaches
+// the database through two logins: bench_pipeline to search the visible record, and bench_live,
+// which can only call live search's and the spend ledger's functions (migration 0012_live_search).
+
+// Live search's own job in the spend ledger, so visitors cannot spend the benchmark's budget.
+// A search costs about $0.03, but while it runs it holds a reservation of the most its calls could
+// cost, about $0.30, most of it the criteria check of 50 people reserved at once. So two searches
+// at once need about $0.60 of room under the day's budget, and the last $0.30 of the total cannot
+// be reached. Days are counted in UTC.
+export const LIVE_SEARCH_BUDGET = { totalUsd: 1.5, dayUsd: 1 };
+export const LIVE_SEARCH_JOB = { name: "live-search", budgetUsd: LIVE_SEARCH_BUDGET.totalUsd, dayBudgetUsd: LIVE_SEARCH_BUDGET.dayUsd };
+
+// A search runs 10 to 35 seconds. Past this it is stopped: it starts no new paid call and ends
+// with what it has. The route's maxDuration leaves room for calls in flight to finish.
+export const SEARCH_TIME_LIMIT_MS = 90_000;
+
+// Voyage's rate limits depend on the account. Without a payment method it allows 3 requests a
+// minute, and one search's rerank alone takes several minutes, so live search assumes Tier 1.
+const VOYAGE_TIER = "1";
+
+export const MAX_QUERY_LENGTH = 300;
+
+// A query is untrusted text. It only ever reaches the model as quoted data to be read into
+// criteria, which code then checks against fixed fields and values.
+export function readQuery(value: unknown): { ok: true; query: string } | { ok: false; message: string } {
+  const query = typeof value === "string" ? value.trim() : "";
+  if (query === "") return { ok: false, message: "Type a search first." };
+  if (query.length > MAX_QUERY_LENGTH) {
+    return { ok: false, message: `A search can be at most ${MAX_QUERY_LENGTH} characters long; this one has ${query.length}.` };
+  }
+  if (/\p{Cc}/u.test(query)) return { ok: false, message: "A search must be plain text on one line." };
+  return { ok: true, query };
+}
+
+// Whether a key opens live search: it exists and has not been revoked.
+export async function keyWorks(live: Kysely<LiveDatabase>, key: string): Promise<boolean> {
+  const { rows } = await sql<{ works: boolean }>`select live.key_works(${hashKey(key)}) as works`.execute(live);
+  return rows[0]?.works === true;
+}
+
+export type OpenedSearch = { id: number; label: string; query: string };
+export type Opened = { ok: true; search: OpenedSearch } | { ok: false; status: 400 | 401 | 403 | 429; message: string };
+
+const REFUSALS = {
+  refused: { status: 403, message: "This link does not work. Ask the sender for a new one." },
+  over_daily_limit: { status: 429, message: "This link has used all of today's searches. More are allowed after midnight UTC." },
+  too_many_at_once: { status: 429, message: "Searches from this link are already running. Wait for one to finish, then try again." },
+} as const;
+
+// Checks the query, then the key and its limits on the server, and logs the search, all before
+// anything is spent. The cookie that carries the key decides nothing by itself.
+export async function openLiveSearch(live: Kysely<LiveDatabase>, key: string | undefined, rawQuery: unknown): Promise<Opened> {
+  if (key === undefined) return { ok: false, status: 401, message: "Live search needs an invite link. The examples below work for everyone." };
+  const query = readQuery(rawQuery);
+  if (!query.ok) return { ok: false, status: 400, message: query.message };
+  const { rows } = await sql<{ search_id: number | null; label: string | null; refusal: keyof typeof REFUSALS | null }>`
+    select * from live.start_search(${hashKey(key)}, ${query.query})
+  `.execute(live);
+  const started = rows[0];
+  if (!started) throw new Error("live.start_search returned no row");
+  if (started.refusal !== null) return { ok: false, ...REFUSALS[started.refusal] };
+  if (started.search_id === null || started.label === null) throw new Error("live.start_search started a search with no id or label");
+  return { ok: true, search: { id: started.search_id, label: started.label, query: query.query } };
+}
+
+// What the page is sent, one line of JSON each, in this order: the criteria read from the query,
+// the people found and sent to the criteria check, then the result, or a sentence saying why the
+// search stopped. shown lists the people to show, in the final ranking's order.
+export type LiveEvent =
+  | { stage: "criteria"; criteria: Criterion[] }
+  | { stage: "people"; people: ShownPerson[] }
+  | { stage: "done"; detail: SearchDetail; shown: number[]; latencyMs: number; usage: ProviderCall[] }
+  | { stage: "failed"; message: string };
+
+export type LiveSearchDeps = {
+  pipeline: Kysely<PipelineDatabase>;
+  live: Kysely<LiveDatabase>;
+  fetch: typeof globalThis.fetch;
+  anthropicKey: string;
+  voyageKey: string;
+};
+
+// Runs an opened search, sends each stage to emit as it ends, and logs how it ended, its time
+// from start to end and what it counts in the spend ledger. A failure reaches the visitor as a
+// plain sentence, never a provider's words; this throws only when the log cannot be written. When visitorLeft fires, or the time limit
+// passes, it starts no new paid call; calls in flight finish and are paid for.
+export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, emit: (event: LiveEvent) => void, visitorLeft: AbortSignal): Promise<void> {
+  const started = performance.now();
+  const timeLimit = AbortSignal.timeout(SEARCH_TIME_LIMIT_MS);
+  let countedUsd = 0;
+  const job: Job = {
+    ...LIVE_SEARCH_JOB,
+    log: console.log,
+    quiet: true,
+    signal: AbortSignal.any([visitorLeft, timeLimit]),
+    count: (usd) => {
+      countedUsd += usd;
+    },
+  };
+  const parse = queryParser({ fetch: deps.fetch, apiKey: deps.anthropicKey, ledger: deps.live, job });
+  const checker = liveChecker({ fetch: deps.fetch, apiKey: deps.anthropicKey, ledger: deps.live, job, settings: CHECK_SETTINGS.haiku });
+  // The parser and the checker are wrapped only to send their stage as soon as it ends.
+  const parseAndSend: QueryParser = async (query) => {
+    const parsed = await parse(query);
+    emit({ stage: "criteria", criteria: parsed.criteria });
+    return parsed;
+  };
+  const checkAndSend: CriteriaChecker = {
+    settings: checker.settings,
+    async check(query, criteria, records) {
+      emit({ stage: "people", people: await withHeadlines(deps.pipeline, records) });
+      return checker.check(query, criteria, records);
+    },
+  };
+
+  let outcome: LiveSearchOutcome;
+  try {
+    const result = await search(
+      deps.pipeline,
+      { pipeline: "full_funnel_haiku", query: opened.query, limit: DEPTH },
+      {
+        voyage: voyageClient({ fetch: deps.fetch, apiKey: deps.voyageKey, ledger: deps.live, job, tier: VOYAGE_TIER }),
+        parse: parseAndSend,
+        checkers: { full_funnel_haiku: checkAndSend },
+      },
+    );
+    if (!result.detail) throw new Error("The full funnel returned no criteria check");
+    const shown = result.detail.checked
+      .toSorted((a, b) => a.rank - b.rank)
+      .slice(0, SHOWN_PEOPLE)
+      .map((person) => person.personId);
+    emit({ stage: "done", detail: result.detail, shown, latencyMs: result.latencyMs, usage: result.usage.calls });
+    outcome = "done";
+  } catch (error) {
+    if (error instanceof BudgetExceededError) {
+      outcome = "budget";
+      emit({ stage: "failed", message: "Live search has reached its spending limit for now, so this search was stopped. The examples below still work." });
+    } else if (timeLimit.aborted) {
+      outcome = "stopped";
+      emit({ stage: "failed", message: "The search took too long, so it was stopped. Try again in a minute." });
+    } else if (visitorLeft.aborted) {
+      outcome = "stopped";
+    } else {
+      outcome = "failed";
+      console.error(`Live search ${opened.id} failed:`, error);
+      emit({
+        stage: "failed",
+        message:
+          error instanceof QueryParseError
+            ? "The search could not be read into criteria. Try putting it another way."
+            : "A service the search relies on failed, so the search stopped. Try again in a minute.",
+      });
+    }
+  }
+  await sql`select live.finish_search(${opened.id}, ${outcome}, ${performance.now() - started}, ${countedUsd})`.execute(deps.live);
+}
+
+// The people sent to the criteria check, as the page draws them: the records the check reads,
+// with each person's headline.
+async function withHeadlines(pipeline: Kysely<PipelineDatabase>, records: VisibleRecord[]): Promise<ShownPerson[]> {
+  if (records.length === 0) return [];
+  const ids = records.map((record) => record.personId);
+  const people = await pipeline.selectFrom("visible.person").select(["id", "headline"]).where("id", "in", ids).execute();
+  return records.map((record) => {
+    const headline = people.find((person) => person.id === record.personId)?.headline;
+    if (headline === undefined) throw new Error(`Person ${record.personId} has no visible record`);
+    return { personId: record.personId, name: record.name, headline, parts: record.parts };
+  });
+}
