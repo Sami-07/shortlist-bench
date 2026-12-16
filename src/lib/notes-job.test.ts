@@ -225,20 +225,33 @@ describe("the notes job", () => {
     expect(correction(read, 5)).not.toMatch(/added|next role:/);
   });
 
-  it("gives up after four tries that read back wrong, says what was wrong, saves nothing for them and pays no more on a rerun", async () => {
+  it("gives up after ten tries that read back wrong, says what was wrong, saves nothing for them and pays no more on a rerun", async () => {
     const wrong = () => hiveReply(readings(5, addsAFact));
-    const hive = fakeHive({}, { 5: [wrong(), wrong(), wrong(), wrong()] });
+    const hive = fakeHive({}, { 5: Array.from({ length: 10 }, wrong) });
     const report = await run(hive.fetch);
 
-    expect(hive.writes(5)).toHaveLength(4);
+    expect(hive.writes(5)).toHaveLength(10);
     expect(report.failed.map((failure) => failure.personId)).toEqual([5]);
-    expect(report.failed[0]?.problems).toHaveLength(4);
+    expect(report.failed[0]?.problems).toHaveLength(10);
     expect(report.failed[0]?.problems[0]).toContain("added next role: SVP Sales");
     expect((await storedNotes()).some((note) => note.person_id === 5)).toBe(false);
 
     const again = fakeHive();
     await run(again.fetch);
     expect(again.calls).toHaveLength(0);
+  });
+
+  it("gives a person who used four writes, all read back wrong, more writes on the next run", async () => {
+    const wrong = () => hiveReply(readings(5, addsAFact));
+    const good = () => hiveReply(JSON.stringify(goodNotes(5)));
+    const hive = fakeHive({ 5: [good(), good(), good(), good(), new Response("no credit", { status: 405 })] }, { 5: [wrong(), wrong(), wrong(), wrong()] });
+    expect((await run(hive.fetch)).stopped?.message).toContain("out of credit");
+
+    const again = fakeHive();
+    const report = await run(again.fetch);
+    expect(again.writes(5)).toHaveLength(1);
+    expect(report.written).toContain(5);
+    expect(report.failed).toEqual([]);
   });
 
   it("writes again without paying for a reading when the word scan finds a planned company or year missing", async () => {
@@ -310,11 +323,12 @@ describe("the notes job", () => {
     expect((await storedNotes()).filter((note) => note.person_id === 5).map((note) => note.note_seq)).toEqual(planFor(5).map((note) => note.seq));
   });
 
-  it("gives up on a person after four bad replies, reports why, writes nothing for them and does not retry on a rerun", async () => {
-    const hive = fakeHive({ 5: [hiveReply(""), hiveReply("[]"), hiveReply("{not json"), hiveReply("")] });
+  it("gives up on a person after ten bad replies, reports why, writes nothing for them and does not retry on a rerun", async () => {
+    const bad = ["", "[]", "{not json", "", "", "", "", "", "", ""];
+    const hive = fakeHive({ 5: bad.map((reply) => hiveReply(reply)) });
     const report = await run(hive.fetch);
 
-    expect(report.failed).toEqual([{ personId: 5, problems: ["the reply is blank", "the reply is not notes json", "the reply is not valid json", "the reply is blank"] }]);
+    expect(report.failed).toEqual([{ personId: 5, problems: ["the reply is blank", "the reply is not notes json", "the reply is not valid json", ...Array.from({ length: 7 }, () => "the reply is blank")] }]);
     expect((await storedNotes()).some((note) => note.person_id === 5)).toBe(false);
 
     const again = fakeHive();
@@ -595,7 +609,7 @@ describe("the notes job", () => {
   });
 
   it("reports everyone it gave up on even when the job stops early", async () => {
-    const hive = fakeHive({ 3: [hiveReply(""), hiveReply(""), hiveReply(""), hiveReply("")], 5: [new Response("no credit", { status: 405 })] });
+    const hive = fakeHive({ 3: Array.from({ length: 10 }, () => hiveReply("")), 5: [new Response("no credit", { status: 405 })] });
     const report = await runNotesJob(deps(hive.fetch), { personIds: [3, 5, 8], rewrite: false, requestsPerSecond: 1000, concurrency: 1 });
 
     expect(report.stopped?.message).toContain("out of credit");

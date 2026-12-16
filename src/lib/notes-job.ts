@@ -29,8 +29,10 @@ const REQUEST_TIMEOUT_MS = 120_000;
 // often, and one that was in flight when the laptop slept times out soon after it wakes.
 const WATCH_EVERY_MS = 1_000;
 // Writes that got an answer, per person and prompt, whatever was wrong with them, before the
-// person is reported and not tried again.
-const MAX_ATTEMPTS = 4;
+// person is reported and not tried again. A rewrite is told what was wrong, and even at the lowest
+// acceptance measured for a third or fourth write, about a third, ten writes leave about 3 in
+// 1,000 people never accepted, for about $0.0005 per extra write and reading.
+const MAX_ATTEMPTS = 10;
 // Readings that got an answer, per write, when a reading's reply cannot be used.
 const MAX_READINGS = 2;
 // While Hive does not answer, the whole job waits, then sends a single call, doubling the wait
@@ -139,7 +141,7 @@ export type WrittenNote = { seq: number; text: string };
 // - One call writes all of a person's notes. The word scan then looks for planned companies,
 //   years, pay and cities, and a second call, which sees the notes but not their plan, reads
 //   their facts back; code compares that reading with the plan. Notes are accepted only when
-//   both find nothing, and written again otherwise, up to four times per person and prompt.
+//   both find nothing, and written again otherwise, up to ten times per person and prompt.
 // - A person counts as done once accepted notes are saved on disk. A rerun never calls for them
 //   again, and only rewrites their note chunks if the database lost them. A write whose
 //   reading was never made is read on the next run, without writing again.
