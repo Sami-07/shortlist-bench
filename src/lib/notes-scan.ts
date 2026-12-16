@@ -1,6 +1,6 @@
 import { CITIES } from "./facts";
 import { titleVariants } from "./firm-visible";
-import { cityNames, type NoteInput } from "./notes";
+import { cityNames, detailWords, type NoteInput } from "./notes";
 
 // A fact a note states that its plan does not give ("added"), or a planned fact it does not state
 // in the words this scan can see ("missing").
@@ -78,12 +78,20 @@ export function scanNote(text: string, note: NoteInput, person: { name: string; 
 
   const plannedCompanies = new Set(note.facts.flatMap((fact) => (fact.kind === "seat" || fact.kind === "candidacy" || fact.kind === "company" ? [fact.company] : [])));
   for (const company of plannedCompanies) if (!mentions(text, company)) miss("company", company);
-  // A planned company's first word may start another company's name too, so planned names are
-  // taken out before looking for the others.
-  const rest = [...plannedCompanies].reduce((remaining, company) => remaining.replace(new RegExp(escape(company), "gi"), " "), text);
+  // A planned company's first word may start another company's name too, and a city's other name
+  // may hold one ("Haight-Ashbury"), so those are taken out before looking for the others. The
+  // places themselves are checked below.
+  const rest = CITIES.flatMap(cityNames).reduce(
+    (remaining, place) => remaining.replace(new RegExp(`(?<![A-Za-z])${escape(place)}(?![A-Za-z])`, "g"), " "),
+    [...plannedCompanies].reduce((remaining, company) => remaining.replace(new RegExp(escape(company), "gi"), " "), text),
+  );
+  // Either test needs the company's first word as a whole word, so the words present are looked up
+  // first: a firm-wide scan reads 60,000 notes against 3,000 companies.
+  const present = new Set(rest.toLowerCase().split(/[^a-z]+/));
   for (const company of allCompanies) {
-    if (plannedCompanies.has(company)) continue;
-    if (mentions(rest, company) || mentions(rest, company.split(" ")[0] ?? company, "")) add("company", company);
+    const first = company.split(" ")[0] ?? company;
+    if (plannedCompanies.has(company) || (/^[A-Za-z]+$/.test(first) && !present.has(first.toLowerCase()))) continue;
+    if (mentions(rest, company) || mentions(rest, first, "")) add("company", company);
   }
 
   const plannedYears = new Set(
@@ -144,6 +152,16 @@ export function scanNote(text: string, note: NoteInput, person: { name: string; 
     }
   }
 
+  // A company detail said plainly is written in words that may also be the plain words of one said
+  // another way, as for two venture-backed companies, or a listed company's stage and ownership.
+  // Each detail said plainly owns the first place its words appear that no other one owns.
+  const plainAt = new Set<number>();
+  for (const fact of note.facts) {
+    if (fact.kind !== "company" || fact.say !== "plain") continue;
+    const starts = detailWords(fact).flatMap((words) => [...text.matchAll(new RegExp(escape(words), "gi"))].map((match) => match.index));
+    const first = starts.filter((start) => !plainAt.has(start)).sort((a, b) => a - b)[0];
+    if (first !== undefined) plainAt.add(first);
+  }
   for (const fact of note.facts) {
     if (fact.say !== "indirect") continue;
     const plainWords =
@@ -160,7 +178,7 @@ export function scanNote(text: string, note: NoteInput, person: { name: string; 
                   : fact.kind === "company"
                     ? /\b(?:venture|VC|PE|private[- ]equity)[- ]backed\b|\bpublicly (?:listed|traded)\b|\bbootstrapped\b/i
                     : null;
-    const found = plainWords && text.match(plainWords);
+    const found = plainWords && [...text.matchAll(new RegExp(plainWords.source, `${plainWords.flags}g`))].find((match) => !plainAt.has(match.index));
     if (found) add("plain words", found[0]);
     // Pay put another way has no "$", "k" or "thousand".
     if (fact.kind === "pay" && figures.length > 0) add("plain words", figures.map((k) => `${k}k`).join(", "));

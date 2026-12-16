@@ -55,6 +55,9 @@ export type NoteInput = {
 
 export type NotesInput = { personId: number; name: string; pronoun: "she" | "he"; notes: NoteInput[] };
 
+// The seat a person holds on a date: the last one started by that year.
+export const seatOn = <T extends { startYear: number }>(seats: T[], writtenOn: string) => seats.findLast((seat) => seat.startYear <= Number(writtenOn.slice(0, 4)));
+
 export function notesInput(firm: Firm, personId: number): NotesInput {
   const person = firm.people[personId - 1];
   const visible = firm.visible.people[personId - 1];
@@ -67,7 +70,7 @@ export function notesInput(firm: Firm, personId: number): NotesInput {
   };
   const stale = visible.workHistory.length < person.seats.length;
   const detail = (fact: (typeof plan)[number]["facts"][number], writtenOn: string): FactData => {
-    const jobThen = person.seats.findLast((seat) => seat.startYear <= Number(writtenOn.slice(0, 4)));
+    const jobThen = seatOn(person.seats, writtenOn);
     switch (fact.kind) {
       case "seat": {
         const seat = person.seats[fact.seat - 1];
@@ -326,15 +329,17 @@ const REASON_INDIRECT: Record<Reason, string[]> = {
   "candidate withdrew": ["they pulled themselves out of the process", "they stepped away from the process themselves"],
 };
 
-const DETAIL_WORDS: Record<string, string> = {
-  Public: '"publicly listed"',
-  "Series D+": '"Series D+" or "Series D or later"',
-  Seed: '"Seed" or "seed-stage"',
-  "venture-backed": '"venture-backed" or "VC-backed"',
-  "private-equity-backed": '"PE-backed" or "private-equity-backed"',
-  public: '"publicly traded"',
-  bootstrapped: '"bootstrapped"',
+const DETAIL_WORDS: Record<string, string[]> = {
+  Public: ["publicly listed"],
+  "Series D+": ["Series D+", "Series D or later"],
+  Seed: ["Seed", "seed-stage"],
+  "venture-backed": ["venture-backed", "VC-backed"],
+  "private-equity-backed": ["PE-backed", "private-equity-backed"],
+  public: ["publicly traded"],
+  bootstrapped: ["bootstrapped"],
 };
+// The words a company detail said plainly is written with.
+export const detailWords = (fact: { attribute: CompanyDetail; value: string }) => DETAIL_WORDS[fact.value] ?? [fact.attribute === "revenue" ? `${fact.value} in revenue` : fact.value];
 const DETAIL_INDIRECT: Record<string, string> = {
   Seed: "it has raised only seed money",
   "Series A": 'it has raised its A round (say "A round")',
@@ -441,7 +446,7 @@ function waysToSay(fact: FactData, payK: number): { plain: string; indirect: str
     case "next seat":
       return { plain: `Write that the person wants this role next, named with one of the titles listed.`, indirect: nextSeatWordings(fact).map((wording) => wording.how) };
     case "company": {
-      const words = DETAIL_WORDS[fact.value] ?? (fact.attribute === "revenue" ? `"${fact.value} in revenue"` : `"${fact.value}"`);
+      const words = quoted(detailWords(fact));
       return {
         plain: `Write the company's full name with ${words}.`,
         indirect: [`Write the company's full name and convey that ${DETAIL_INDIRECT[fact.value] ?? fact.value}${fact.attribute === "revenue" ? `, with the amounts in words, never as "$" and "M"` : fact.attribute === "ownership" ? `, without the word "backed"` : ""}. ${own}`],

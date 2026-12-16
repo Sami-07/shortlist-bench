@@ -186,6 +186,30 @@ describe("the word scan's wording rules", () => {
     expect(kinds(scan(`Too happy in her job to think of leaving. ${filler}`, [settled]))).toEqual([]);
     expect(kinds(scan(`Too happy in her job to think of leaving, so settled. ${filler}`, [settled]))).toEqual(["added plain words"]);
   });
+
+  it("lets a company detail said plainly use its own words beside one said another way, once", () => {
+    const company = (name: string, attribute: "stage" | "ownership", value: string, say: "plain" | "indirect"): FactDetail => ({ kind: "company", company: name, attribute, value, worksThere: true, say, how: "" });
+    const listed = company("Kestrelmead Labs", "stage", "Public", "plain");
+    const traded = company("Kestrelmead Labs", "ownership", "public", "indirect");
+    expect(kinds(scan(`Kestrelmead Labs is publicly listed, its shares trade on the stock market. ${filler}`, [listed, traded]))).toEqual([]);
+    expect(kinds(scan(`Kestrelmead Labs is publicly listed and publicly traded. ${filler}`, [listed, traded]))).toEqual(["added plain words"]);
+    const vc = company("Kestrelmead Labs", "ownership", "venture-backed", "plain");
+    const funded = company("Ashgrove Systems", "ownership", "venture-backed", "indirect");
+    expect(kinds(scan(`Ashgrove Systems, funded by venture capital, then the venture-backed Kestrelmead Labs. ${filler}`, [funded, vc]))).toEqual([]);
+    expect(kinds(scan(`Ashgrove Systems, VC-backed, then the venture-backed Kestrelmead Labs. ${filler}`, [funded, vc]))).toEqual(["added plain words"]);
+    const lateStage = company("Kestrelmead Labs", "stage", "Series D+", "plain");
+    const roundC = company("Ashgrove Systems", "stage", "Series C", "indirect");
+    expect(kinds(scan(`Ashgrove Systems has raised its C round; Kestrelmead Labs is Series D or later. ${filler}`, [roundC, lateStage]))).toEqual([]);
+    expect(kinds(scan(`Ashgrove Systems is Series C; Kestrelmead Labs is Series D+. ${filler}`, [roundC, lateStage]))).toEqual(["added plain words"]);
+  });
+
+  it("does not take a company's first word inside a city's other name as that company", () => {
+    const sanFrancisco: FactDetail = { kind: "relocation", cities: ["San Francisco"], ...indirect };
+    const scanWith = (text: string, facts: FactDetail[]) => scanNote(text, note(facts), { name: "Mina Brennan", pronoun: "she" }, [...companies, "Ashbury Solutions"]);
+    expect(kinds(scanWith(`Her sister lives in Haight-Ashbury and she would move there. ${filler}`, [sanFrancisco]))).toEqual([]);
+    expect(kinds(scanWith(`Her sister lives in Haight-Ashbury and she would move there; Ashbury came up too. ${filler}`, [sanFrancisco]))).toEqual(["added company"]);
+    expect(kinds(scanWith(`Her sister lives in Haight-Ashbury and she would move there, near Ashbury Solutions. ${filler}`, [sanFrancisco]))).toEqual(["added company"]);
+  });
 });
 
 describe("pay figures", () => {
