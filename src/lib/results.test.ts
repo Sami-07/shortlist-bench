@@ -1,7 +1,7 @@
 import { sql } from "kysely";
 import { describe, expect, it } from "vitest";
 import type { PublishedRun } from "./bench";
-import { formatLatency, formatPercent, formatUsd, readRunExtras, shapeResults, type RunExtras } from "./results";
+import { formatPercent, readRunExtras, shapeResults, type RunExtras } from "./results";
 import { openTestDatabases } from "./test-database";
 
 type Brief = PublishedRun["settings"]["briefs"][number];
@@ -254,19 +254,6 @@ describe("readRunExtras", () => {
 });
 
 describe("formatting", () => {
-  it("writes tiny costs in full dollars, never in exponent form", () => {
-    expect(formatUsd(0)).toBe("$0");
-    expect(formatUsd(0.00000067)).toBe("$0.00000067");
-    expect(formatUsd(0.0029)).toBe("$0.0029");
-    expect(formatUsd(0.01)).toBe("$0.01");
-  });
-
-  it("writes latency in milliseconds under a second and seconds above, and says when it was not measured", () => {
-    expect(formatLatency(887.4)).toBe("887 ms");
-    expect(formatLatency(20_123)).toBe("20.1 s");
-    expect(formatLatency(null)).toBe("Not measured");
-  });
-
   it("never rounds a share above 0% down to 0%, or one below 100% up to 100%", () => {
     expect([0, 0.004, 0.25, 0.996, 1].map(formatPercent)).toEqual(["0%", "<1%", "25%", ">99%", "100%"]);
   });

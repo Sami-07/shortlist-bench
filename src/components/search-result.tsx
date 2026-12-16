@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { ShownPerson } from "@/lib/examples";
 import type { Criterion, CriterionField } from "@/lib/funnel-criteria";
 import { matchQuote } from "@/lib/quote";
-import { formatLatency, formatUsd } from "@/lib/results";
+import { formatDate, formatLatency, formatUsd } from "@/lib/format";
 import type { CheckedPerson, CriterionResult, EvidenceSource } from "@/lib/search-detail";
 import type { ProviderCall } from "@/lib/spend";
 
@@ -33,14 +33,12 @@ const valueWords = (criterion: Criterion) =>
     .map((value) => (criterion.field !== "years" ? value : value === "current" ? "now" : value.replace("-", " to ")))
     .join(" or ");
 
-const dateFormat = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone: "UTC" });
-
 function sourceWords(source: EvidenceSource): string {
   switch (source.kind) {
     case "profile":
       return "Profile";
     case "note":
-      return `Note, ${dateFormat.format(new Date(source.date))}`;
+      return `Note, ${formatDate(source.date)}`;
     case "past_search":
       return `Past search, ${source.year}`;
     case "company":

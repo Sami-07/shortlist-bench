@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { CriteriaChips, RankedPeople, SearchCost } from "@/components/search-result";
 import type { StoredExample } from "@/lib/examples";
+import { formatDate } from "@/lib/format";
 import { pipelineLabel } from "@/lib/pipelines";
 import { FAMILIES } from "@/lib/results";
 
@@ -50,7 +51,6 @@ function ExamplePicker({ examples, selected }: { examples: StoredExample[]; sele
 
 function ExampleResult({ example }: { example: StoredExample }) {
   const family = FAMILIES.get(example.family);
-  const made = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(example.madeAt));
   return (
     <article aria-labelledby="example-sentence" className="mt-12">
       <h2 id="example-sentence" className="text-2xl font-semibold tracking-tight text-balance">
@@ -70,7 +70,7 @@ function ExampleResult({ example }: { example: StoredExample }) {
       <Part title="Time and cost">
         <SearchCost latencyMs={example.latencyMs} usage={example.usage} />
         <p className="mt-4 text-sm text-muted-foreground">
-          Run for real on {made} with the {pipelineLabel(example.pipeline)} pipeline, from commit {example.commit}.
+          Run for real on {formatDate(example.madeAt)} with the {pipelineLabel(example.pipeline)} pipeline, from commit {example.commit}.
         </p>
       </Part>
     </article>

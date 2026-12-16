@@ -3,7 +3,8 @@ import { AnimatedNumber } from "@/components/animated-number";
 import { PipelineDiagram } from "@/components/pipeline-diagram";
 import { QualityCostChart } from "@/components/quality-cost-chart";
 import { ReviewDepthChart } from "@/components/review-depth-chart";
-import { formatLatency, formatPercent, formatUsd, type PipelineSummary, type ResultsView as View } from "@/lib/results";
+import { formatDate, formatLatency, formatUsd } from "@/lib/format";
+import { formatPercent, type PipelineSummary, type ResultsView as View } from "@/lib/results";
 
 // The size the full benchmark is planned at. A published run on a smaller firm says so.
 const FULL_FIRM_PEOPLE = 20_000;
@@ -113,8 +114,7 @@ function RunFigures({ view }: { view: View }) {
 }
 
 function RunCaveats({ view }: { view: View }) {
-  const date = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone: "UTC" });
-  const finished = view.finishedAt ? ` It finished on ${date.format(view.finishedAt)}.` : "";
+  const finished = view.finishedAt ? ` It finished on ${formatDate(view.finishedAt)}.` : "";
   return (
     <div className="mt-6 max-w-2xl space-y-2 text-sm leading-6 text-muted-foreground">
       <p>

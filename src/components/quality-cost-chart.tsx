@@ -1,6 +1,7 @@
 import { PercentGridlines } from "@/components/percent-gridlines";
 import { costScale, groupLabels, type Tick } from "@/lib/chart-scales";
-import { formatPercent, formatUsd, type PipelineSummary } from "@/lib/results";
+import { formatUsd } from "@/lib/format";
+import { formatPercent, type PipelineSummary } from "@/lib/results";
 
 type Point = { name: string; number: number; x: number; y: number; summary: string };
 
