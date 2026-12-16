@@ -234,15 +234,21 @@ describe("opening a live search", () => {
 });
 
 describe("a link's searches for the day", () => {
-  it("count a search the visitor ran or left, but not one that failed on the site's side", async () => {
-    let failing = true;
-    const voyageAnswer = (url: string) => (failing && url.endsWith("/rerank") ? new Response("upstream down", { status: 400 }) : null);
-    const { owner, live, key, deps, close } = await setUp({ voyageAnswer });
+  it("count a search the visitor ran or left, but not one that failed on the site's side, the parsing call's included", async () => {
+    let failing: "parse" | "rerank" | null = "parse";
+    const anthropic = fakeAnthropic((body) =>
+      failing === "parse" && typeof z.object({ system: z.unknown() }).parse(JSON.parse(body)).system === "string"
+        ? new Response("overloaded", { status: 400 })
+        : null,
+    );
+    const voyageAnswer = (url: string) => (failing === "rerank" && url.endsWith("/rerank") ? new Response("upstream down", { status: 400 }) : null);
+    const { owner, live, key, deps, close } = await setUp({ anthropic, voyageAnswer });
     await owner.updateTable("live.access_key").set({ daily_limit: 1 }).execute();
 
     expect((await search(deps, key)).at(-1)?.stage).toBe("failed");
+    failing = "rerank";
     expect((await search(deps, key)).at(-1)?.stage).toBe("failed");
-    failing = false;
+    failing = null;
     const visitor = new AbortController();
     const opened = await openLiveSearch(live, key, QUERY);
     if (!opened.ok) throw new Error(opened.message);
@@ -394,7 +400,7 @@ describe("running a live search", () => {
       await rerankFails.close();
     }
 
-    expect(lines).toEqual([expect.stringMatching(/^Live search \d+ ended unreadable: QueryParseError$/), expect.stringMatching(/^Live search \d+ ended failed: Error$/)]);
+    expect(lines).toEqual([expect.stringMatching(/^Live search \d+ ended failed: Error$/), expect.stringMatching(/^Live search \d+ ended failed: Error$/)]);
   });
 
   it("shows a person whose check got no answer as not checked, and finishes the search", async () => {

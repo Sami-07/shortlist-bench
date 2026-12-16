@@ -85,7 +85,6 @@ describe("the query parser", () => {
     ["no criteria", () => reply([]), /no criteria/],
     ["a reply cut off at the token limit", () => reply([], "max_tokens"), /max_tokens/],
     ["a refusal", () => reply([], "refusal"), /refusal/],
-    ["an HTTP error", () => new Response("{}", { status: 400 }), /HTTP 400/],
   ])("fails clearly on %s, naming the query", async (_case, response, reason) => {
     const { parse } = parserAnswering(response);
 
@@ -93,6 +92,18 @@ describe("the query parser", () => {
 
     await expect(parsing).rejects.toThrow(QueryParseError);
     await expect(parsing).rejects.toThrow(/ex-CMOs of martech companies/);
+    await expect(parsing).rejects.toThrow(reason);
+  });
+
+  it.each([
+    ["an HTTP error", () => new Response("{}", { status: 400 }), /HTTP 400/],
+    ["a response that is not a message", () => new Response("<html>", { status: 200 }), /not a message/],
+  ])("treats %s from the API as the provider's failure, not the query's", async (_case, response, reason) => {
+    const { parse } = parserAnswering(response);
+
+    const parsing = parse("ex-CMOs of martech companies");
+
+    await expect(parsing).rejects.not.toThrow(QueryParseError);
     await expect(parsing).rejects.toThrow(reason);
   });
 });

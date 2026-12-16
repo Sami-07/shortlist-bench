@@ -153,8 +153,10 @@ const CriteriaReply = z.object({
   criteria: z.array(z.object({ field: z.string(), value: z.array(z.string()), must_have: z.boolean() })),
 });
 
-// Parses a query with Claude Haiku 5.5 through the spend ledger. A reply that cannot be used, an
-// error from the API or a refusal throws QueryParseError, which names the query and the reason.
+// Parses a query with Claude Haiku 5.5 through the spend ledger. A reply that cannot be used or a
+// refusal throws QueryParseError, which names the query and the reason. An error answer from the
+// API, or a response that is not a message, is the provider's failure, not the query's, so it
+// throws a plain Error.
 export function queryParser(deps: QueryParserDeps): QueryParser {
   return async (query) => {
     const body = JSON.stringify({
@@ -181,9 +183,10 @@ export function queryParser(deps: QueryParserDeps): QueryParser {
         timeoutMs: CALL_TIMEOUT_MS,
       });
       const latencyMs = performance.now() - posted - response.rateLimitedMs;
-      if (response.status !== 200) throw fail(`the API answered HTTP ${response.status}: ${response.text.slice(0, 300)}`);
+      const failed = `Parsing the query ${JSON.stringify(query)} failed`;
+      if (response.status !== 200) throw new Error(`${failed}: the API answered HTTP ${response.status}: ${response.text.slice(0, 300)}`);
       const parsed = MessageReply.safeParse(safeJson(response.text));
-      if (!parsed.success) throw fail("the API's response is not a message");
+      if (!parsed.success) throw new Error(`${failed}: the API's response is not a message`);
       const costUsd = anthropicCostUsd(PARSE_MODEL, parsed.data.usage, "standard");
       return { value: { message: parsed.data, latencyMs, costUsd }, costUsd };
     });
