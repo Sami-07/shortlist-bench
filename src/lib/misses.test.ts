@@ -201,7 +201,7 @@ describe("working out a pipeline's misses", () => {
     const [miss] = await searchMisses(stale, [2, 1], { detail }, [{ seq: 1, text: MOVE_NOTE }]);
     expect(miss?.reason).toBe("hard_filter");
     expect(miss?.detail).toBe(
-      'None of their work-history rows passes the funnel\'s hard filters ("years: 2019-2022" and "industry: fintech"), so the search by profile fields ' +
+      'None of their work-history rows passes the funnel\'s hard filters ("Years 2019 to 2022" and "Industry fintech"), so the search by profile fields ' +
         `could not return them, and the search of notes and text did not rank them in its first 200. ${STALE}`,
     );
   });
@@ -244,7 +244,7 @@ describe("working out a pipeline's misses", () => {
         name: "Mei Tanaka",
         headline: "CTO at Ochre Works",
         reason: "check_wrong",
-        detail: 'The criteria check failed them on "industry: fintech", which they meet, so it ranked them 3rd, below everyone who passed.',
+        detail: 'The criteria check failed them on "Industry fintech", which they meet, so it ranked them 3rd, below everyone who passed.',
         evidence: [{ source: { kind: "profile" }, text: KESTREL_LINE }],
       },
     ]);

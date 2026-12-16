@@ -4,6 +4,7 @@ import { answerKey, dataHash, readRun } from "./bench";
 import { BRIEFS, type Rule } from "./briefs";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
 import { profileJobLine, type Firm } from "./firm";
+import { criterionWords } from "./format";
 import { titleVariants, type WorkRow } from "./firm-visible";
 import { isHardFilter, passHardFilters, type FunnelSettings } from "./funnel";
 import type { Criterion } from "./funnel-criteria";
@@ -276,7 +277,7 @@ function checkMistake({ detail, truth }: MissInput, personId: number): Why | nul
   };
 }
 
-const describe = (criterion: Criterion) => `"${criterion.field.replace("_", " ")}: ${criterion.value.join(" or ")}"`;
+const describe = (criterion: Criterion) => `"${criterionWords(criterion)}"`;
 
 const ORDINAL_RULES = new Intl.PluralRules("en", { type: "ordinal" });
 const ORDINAL_SUFFIXES: Record<string, string> = { one: "st", two: "nd", few: "rd" };

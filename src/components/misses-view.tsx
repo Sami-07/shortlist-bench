@@ -1,8 +1,8 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { EvidenceQuote } from "@/components/evidence-quote";
 import type { Miss, MissReason } from "@/lib/misses";
 import { groupMisses, type SearchChoice } from "@/lib/misses-view";
-import type { EvidenceSource } from "@/lib/search-detail";
 
 // Each reason's label, and what it means in one sentence.
 const REASONS: Record<MissReason, { label: string; meaning: string }> = {
@@ -33,21 +33,6 @@ const REASONS: Record<MissReason, { label: string; meaning: string }> = {
 
 // How many people of a group show before the rest are folded away.
 const SHOWN_FIRST = 5;
-
-const dateFormat = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone: "UTC" });
-
-function sourceWords(source: EvidenceSource): string {
-  switch (source.kind) {
-    case "profile":
-      return "Profile";
-    case "note":
-      return `Note, ${dateFormat.format(new Date(source.date))}`;
-    case "past_search":
-      return `Past search, ${source.year}`;
-    case "company":
-      return `Company record: ${source.name}`;
-  }
-}
 
 const href = (pipeline: string, brief: string) => `/misses?pipeline=${encodeURIComponent(pipeline)}&brief=${encodeURIComponent(brief)}`;
 
@@ -227,16 +212,14 @@ function Person({ miss }: { miss: Miss }) {
       <p className="mt-2 max-w-3xl text-sm leading-6">{miss.detail}</p>
       <div className="mt-3 max-w-3xl space-y-3 text-sm leading-6 wrap-break-word">
         {miss.evidence.map((piece) => (
-          <figure key={`${piece.source.kind} ${piece.text}`}>
-            <blockquote className="border-l-2 border-primary/40 pl-3">“{piece.text}”</blockquote>
-            <figcaption className="mt-1 pl-3 text-xs text-muted-foreground">{sourceWords(piece.source)}</figcaption>
+          <EvidenceQuote key={`${piece.source.kind} ${piece.text}`} text={piece.text} source={piece.source}>
             {piece.wholeNote && (
               <details className="mt-1 pl-3">
                 <summary className="cursor-pointer text-xs text-muted-foreground">Read the whole note</summary>
                 <p className="mt-1 text-muted-foreground">{piece.wholeNote}</p>
               </details>
             )}
-          </figure>
+          </EvidenceQuote>
         ))}
       </div>
     </li>

@@ -1,51 +1,15 @@
 import type { ReactNode } from "react";
+import { EvidenceQuote } from "@/components/evidence-quote";
 import type { ShownPerson } from "@/lib/examples";
-import { formatDate, formatLatency, formatUsd } from "@/lib/format";
-import type { Criterion, CriterionField } from "@/lib/funnel-criteria";
+import { FIELD_NAMES, formatLatency, formatUsd, sourceWords, valueWords } from "@/lib/format";
+import type { Criterion } from "@/lib/funnel-criteria";
 import { matchQuote } from "@/lib/quote";
-import type { CheckedPerson, CriterionResult, EvidenceSource } from "@/lib/search-detail";
+import type { CheckedPerson, CriterionResult } from "@/lib/search-detail";
 import type { ProviderCall } from "@/lib/spend";
 
-// How a search result is drawn, from its data alone. Besides types, it imports only modules that
-// import nothing, so these components can be drawn on the server or in the browser. Each part sits
+// How a search result is drawn, from its data alone. Besides types, it imports only the shared quote
+// and modules that import nothing, so these components can be drawn on the server or in the browser. Each part sits
 // under a third-level heading.
-
-const FIELD_NAMES: Record<CriterionField, string> = {
-  years: "Years",
-  function: "Function",
-  level: "Level",
-  industry: "Industry",
-  funding_stage: "Funding stage",
-  ownership: "Ownership",
-  revenue: "Revenue",
-  headcount: "Head count",
-  headquarters: "Headquarters",
-  relocation: "Would move to",
-  availability: "Availability",
-  pay: "Pay",
-  next_role: "Wants next",
-  past_search: "Past search with us",
-  other: "Other",
-};
-
-// A years value is "current" or a range such as "2019-2022".
-const valueWords = (criterion: Criterion) =>
-  criterion.value
-    .map((value) => (criterion.field !== "years" ? value : value === "current" ? "now" : value.replace("-", " to ")))
-    .join(" or ");
-
-function sourceWords(source: EvidenceSource): string {
-  switch (source.kind) {
-    case "profile":
-      return "Profile";
-    case "note":
-      return `Note, ${formatDate(source.date)}`;
-    case "past_search":
-      return `Past search, ${source.year}`;
-    case "company":
-      return `Company record: ${source.name}`;
-  }
-}
 
 export function CriteriaChips({ criteria }: { criteria: Criterion[] }) {
   const groups = [
@@ -203,10 +167,9 @@ function CriterionLine({ criterion, answer }: { criterion: Criterion; answer: Cr
 function Evidence({ answer }: { answer: CriterionResult }) {
   if (answer.quote !== null && answer.source !== null) {
     return (
-      <figure className="mt-1">
-        <blockquote className="border-l-2 border-primary/40 pl-3">“{answer.quote}”</blockquote>
-        <figcaption className="mt-1 pl-3 text-xs text-muted-foreground">{sourceWords(answer.source)}</figcaption>
-      </figure>
+      <div className="mt-1">
+        <EvidenceQuote text={answer.quote} source={answer.source} />
+      </div>
     );
   }
   return (
