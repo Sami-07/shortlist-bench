@@ -2,12 +2,14 @@ import { sql, type Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { precisionAt, publishRun, readPublishedRun, recallAt, resumeBenchmark, runBenchmark } from "./bench";
 import { BRIEFS, type Brief } from "./briefs";
+import { CHECK_SETTINGS, type CriteriaChecker } from "./criteria-check";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
 import { embedChunks } from "./embed";
 import { writeFirm } from "./firm";
 import { FUNNEL_SETTINGS } from "./funnel";
 import type { QueryParser } from "./funnel-criteria";
 import { PIPELINE_NAMES } from "./pipelines";
+import { CriteriaTruth, SearchDetail } from "./search-detail";
 import { openTestDatabases } from "./test-database";
 import { fixture } from "./test-firm";
 import { fakeVoyage } from "./test-voyage";
@@ -256,12 +258,58 @@ describe("the benchmark harness", () => {
       call: { provider: "anthropic", model: "claude-haiku-5-5", inputTokens: 2000, outputTokens: 100, costUsd: 0.00025, latencyMs: 800, excludedMs: 2 },
     });
 
-    const runId = await runBenchmark({ owner, pipeline, voyage, parse }, limited);
+    // Passes Lars Jensen (2) on every criterion and fails everyone else, noting how many it read.
+    const reads: number[] = [];
+    const checker: CriteriaChecker = {
+      settings: CHECK_SETTINGS.haiku,
+      check: async (_query, criteria, records) => {
+        reads.push(records.length);
+        return {
+          checks: records.map((record) => ({
+            personId: record.personId,
+            outcome: "checked",
+            problem: null,
+            results: criteria.map(() => ({ pass: record.personId === 2, quote: null, source: null, unproven: false })),
+          })),
+          calls: [],
+          latencyMs: 1,
+        };
+      },
+    };
+    const checkers = { full_funnel_haiku: checker, full_funnel_sonnet: { ...checker, settings: CHECK_SETTINGS.sonnet } };
+
+    const runId = await runBenchmark({ owner, pipeline, voyage, parse, checkers, hidden: fixture }, limited);
+    // Had it stopped, it could not be carried on with the Haiku funnel checking on Sonnet.
+    await owner.updateTable("bench.run").set({ status: "failed" }).where("id", "=", runId).execute();
+    const otherModel = { ...checkers, full_funnel_haiku: { ...checker, settings: CHECK_SETTINGS.sonnet } };
+    await expect(resumeBenchmark({ owner, pipeline, voyage, parse, checkers: otherModel, hidden: fixture }, runId, "abc123")).rejects.toThrow(
+      `Run ${runId} ran the criteria check with other settings than these`,
+    );
+    await owner.updateTable("bench.run").set({ status: "finished" }).where("id", "=", runId).execute();
     await publishRun(owner, runId);
+
+    // Each full funnel's warm-up checks one person; its search of T1 checks both people in play.
+    expect(reads).toEqual([1, 1, 2, 2]);
+    const saved = await owner
+      .selectFrom("bench.result")
+      .select(["detail", "criteria_truth"])
+      .where("run_id", "=", runId)
+      .where("pipeline", "=", "full_funnel_haiku")
+      .executeTakeFirstOrThrow();
+    // Both work at fintechs: the checker was right to pass Lars Jensen (2), wrong to fail Mei Tanaka (3).
+    expect(SearchDetail.parse(saved.detail).checked.map((person) => [person.personId, person.passesMustHaves])).toEqual([
+      [3, false],
+      [2, true],
+    ]);
+    expect(CriteriaTruth.parse(saved.criteria_truth)).toEqual([
+      { personId: 3, truth: [true] },
+      { personId: 2, truth: [true] },
+    ]);
 
     const run = await readPublishedRun(site);
     expect(run?.settings.people).toEqual([2, 3]);
     expect(run?.settings.funnel).toEqual({ ...FUNNEL_SETTINGS, parseModel: "claude-haiku-5-5", parseEffort: "low" });
+    expect(run?.settings.criteriaCheck).toEqual({ depth: 50, pipelines: { full_funnel_haiku: CHECK_SETTINGS.haiku, full_funnel_sonnet: CHECK_SETTINGS.sonnet } });
     expect(run?.results.map((result) => [result.briefId, result.pipeline, result.answerKeySize])).toEqual(
       PIPELINE_NAMES.toSorted().map((name) => ["T1", name, 1]),
     );

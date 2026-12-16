@@ -36,7 +36,8 @@ export const HYBRID_LANE_DEPTH = 200;
 export const RERANK_DEPTH = 100;
 
 // people limits a search to those people, for a run on a sample; leave it out to search everyone.
-export type SearchRequest = { pipeline: PipelineName; query: string; limit: number; people?: number[] };
+// checkDepth is how many reranked people a full funnel checks, CHECK_DEPTH when left out.
+export type SearchRequest = { pipeline: PipelineName; query: string; limit: number; people?: number[]; checkDepth?: number };
 export type Usage = { costUsd: number; calls: ProviderCall[] };
 // latencyMs is how long the search would take without what each paid call's latency leaves out
 // (see ProviderCall): the rate limit comes from the account's tier and the ledger is our
@@ -78,7 +79,7 @@ export async function search(
   if (isFullFunnel(request.pipeline)) {
     const checker = checkers?.[request.pipeline];
     if (!parse || !checker) throw new Error(`The ${pipelineLabel(request.pipeline)} pipeline needs a query parser and a criteria checker`);
-    const found = await fullFunnel(db, { query: request.query, limit: request.limit, people }, { voyage: needVoyage(), parse, checker, clock });
+    const found = await fullFunnel(db, { query: request.query, limit: request.limit, people }, { voyage: needVoyage(), parse, checker, clock }, undefined, request.checkDepth);
     return { pipeline: request.pipeline, people: found.people, latencyMs: found.latencyMs, usage: usage(found.calls), detail: found.detail };
   }
 

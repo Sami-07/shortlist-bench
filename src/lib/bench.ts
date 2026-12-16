@@ -1,11 +1,16 @@
 import { sql, type Kysely } from "kysely";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import type { Brief } from "./briefs";
+import { BRIEFS, type Brief } from "./briefs";
+import { CheckSettings, type CriteriaChecker } from "./criteria-check";
+import { checkAccuracy, searchTruth, truthFacts } from "./criteria-truth";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
+import type { HiddenFacts } from "./facts";
+import { CHECK_DEPTH } from "./full-funnel";
 import { FUNNEL_SETTINGS, FunnelSettings } from "./funnel";
 import { PARSE_EFFORT, PARSE_MODEL, type QueryParser } from "./funnel-criteria";
-import { isPipelineName, pipelineLabel, search, type PipelineName } from "./pipelines";
+import { isFullFunnel, isPipelineName, pipelineLabel, search, type FullFunnelName, type PipelineName } from "./pipelines";
+import { CriteriaTruth, SearchDetail } from "./search-detail";
 import { ProviderCall, usd } from "./spend";
 import type { Voyage } from "./voyage";
 
@@ -37,6 +42,9 @@ const RunSettings = z.object({
   briefs: z.array(z.object({ id: z.string(), set: z.enum(["dev", "test"]), family: z.number(), sentence: z.string() })),
   // The funnel's depths and weights, and the model and effort that parsed its queries, when the run includes it.
   funnel: FunnelSettings.extend({ parseModel: z.string(), parseEffort: z.string() }).optional(),
+  // How many reranked people the criteria check reads, and the model, effort, thinking and token
+  // limit of each full funnel in the run.
+  criteriaCheck: z.object({ depth: z.number(), pipelines: z.record(z.string(), CheckSettings) }).optional(),
   // The chunks and embeddings the run searched, as dataHash gives them. Older runs have none.
   data: z.string().nullable().default(null),
   // When the run was carried on after it stopped, once for each time.
@@ -50,7 +58,15 @@ export type RunSettings = z.infer<typeof RunSettings>;
 // people limits the run to those people, such as the 200-person sample; null runs the whole firm.
 export type BenchmarkPlan = { briefs: Brief[]; pipelines: PipelineName[]; commit: string | null; people: number[] | null };
 
-type Connections = { owner: Kysely<Database>; pipeline: Kysely<PipelineDatabase>; voyage?: Voyage; parse?: QueryParser };
+// A full funnel needs its criteria checker, and the firm's hidden facts to score the check against.
+type Connections = {
+  owner: Kysely<Database>;
+  pipeline: Kysely<PipelineDatabase>;
+  voyage?: Voyage;
+  parse?: QueryParser;
+  checkers?: Partial<Record<FullFunnelName, CriteriaChecker>>;
+  hidden?: HiddenFacts;
+};
 
 // Any number would do: it names the benchmark's lock among the database's advisory locks.
 const BENCH_LOCK = 51_840;
@@ -76,7 +92,8 @@ export async function runBenchmark(connections: Connections, plan: BenchmarkPlan
       people,
       pipelines: plan.pipelines,
       briefs: plan.briefs.map(({ id, set, family, sentence }) => ({ id, set, family, sentence })),
-      ...(plan.pipelines.includes("funnel") ? { funnel: funnelSettings() } : {}),
+      ...(usesFunnel(plan.pipelines) ? { funnel: funnelSettings() } : {}),
+      ...criteriaCheckSettings(plan.pipelines, connections),
       data: await dataHash(owner),
       resumedAt: [],
       lostRequests: 0,
@@ -107,8 +124,12 @@ export async function resumeBenchmark(connections: Connections, runId: number, c
     if (firm?.seed !== settings.firm.seed || firm.people !== settings.firm.people) {
       throw new Error(`Run ${runId} searched another firm than the one in the database now`);
     }
-    if (!isDeepStrictEqual(settings.funnel, settings.pipelines.includes("funnel") ? funnelSettings() : undefined)) {
+    const pipelines = settings.pipelines.filter(isPipelineName);
+    if (!isDeepStrictEqual(settings.funnel, usesFunnel(pipelines) ? funnelSettings() : undefined)) {
       throw new Error(`Run ${runId} ran the funnel with other settings than this code's: start a new run`);
+    }
+    if (!isDeepStrictEqual(settings.criteriaCheck, criteriaCheckSettings(pipelines, connections).criteriaCheck)) {
+      throw new Error(`Run ${runId} ran the criteria check with other settings than these: start a new run`);
     }
     if (settings.data !== (await dataHash(owner))) {
       throw new Error(`The chunks or embeddings have changed since run ${runId} started, or it did not record them: start a new run`);
@@ -126,6 +147,22 @@ export async function resumeBenchmark(connections: Connections, runId: number, c
 }
 
 const funnelSettings = () => ({ ...FUNNEL_SETTINGS, parseModel: PARSE_MODEL, parseEffort: PARSE_EFFORT });
+const usesFunnel = (pipelines: PipelineName[]) => pipelines.some((name) => name === "funnel" || isFullFunnel(name));
+
+// The criteria check's settings for the run's full funnels, from their checkers. It refuses a full
+// funnel with no checker, or with no hidden facts to score its check against.
+function criteriaCheckSettings(pipelines: PipelineName[], { checkers, hidden }: Connections): Pick<RunSettings, "criteriaCheck"> {
+  const fullFunnels = pipelines.filter(isFullFunnel);
+  if (fullFunnels.length === 0) return {};
+  if (!hidden) throw new Error("Scoring the criteria check needs the firm's hidden facts");
+  const models: Record<string, CheckSettings> = {};
+  for (const name of fullFunnels) {
+    const checker = checkers?.[name];
+    if (!checker) throw new Error(`The ${pipelineLabel(name)} pipeline needs a criteria checker`);
+    models[name] = checker.settings;
+  }
+  return { criteriaCheck: { depth: CHECK_DEPTH, pipelines: models } };
+}
 
 export async function readRun(owner: Kysely<Database>, runId: number): Promise<{ status: string; settings: RunSettings } | null> {
   const run = await owner.selectFrom("bench.run").select(["status", "settings"]).where("id", "=", runId).executeTakeFirst();
@@ -200,8 +237,10 @@ async function answerKey(owner: Kysely<Database>, briefId: string, people: numbe
 // Runs each search of the run that has no saved result yet, saving its scores as soon as it
 // returns, then marks the run finished. A run that stops part way is marked failed and keeps what
 // it saved. Either way the run records how many Voyage requests got no answer.
-async function runSearches({ owner, pipeline, voyage, parse }: Connections, id: number, settings: RunSettings, log: (line: string) => void): Promise<void> {
+async function runSearches({ owner, pipeline, voyage, parse, checkers, hidden }: Connections, id: number, settings: RunSettings, log: (line: string) => void): Promise<void> {
   const { people } = settings;
+  const checkDepth = settings.criteriaCheck?.depth;
+  const facts = hidden && checkDepth !== undefined ? truthFacts(hidden) : null;
   const pipelines = settings.pipelines.map((saved) => {
     if (!isPipelineName(saved)) throw new Error(`Run ${id} names a pipeline this code does not have: ${saved}`);
     return saved;
@@ -217,10 +256,13 @@ async function runSearches({ owner, pipeline, voyage, parse }: Connections, id: 
     }
 
     // One untimed search by each pipeline first, so no timed search pays for opening the
-    // connection or for reading from disk tables that the next searches find in memory.
+    // connection or for reading from disk tables that the next searches find in memory. A full
+    // funnel checks only one person in it: that reads the record tables and caches the check's
+    // instructions, as a running service would have them, for a fraction of a cent.
     let warmUpCost = 0;
     for (const name of pipelines) {
-      const result = await search(pipeline, { pipeline: name, query: WARM_UP_QUERY, limit: DEPTH, ...(people === null ? {} : { people }) }, { voyage, parse });
+      const warmUp = { pipeline: name, query: WARM_UP_QUERY, limit: DEPTH, checkDepth: 1, ...(people === null ? {} : { people }) };
+      const result = await search(pipeline, warmUp, { voyage, parse, checkers });
       warmUpCost += result.usage.costUsd;
     }
     log(`Warmed up with one untimed search by each pipeline, costing ${usd(warmUpCost)}; that is in the spend ledger, not in the run total.`);
@@ -233,14 +275,21 @@ async function runSearches({ owner, pipeline, voyage, parse }: Connections, id: 
       const first = place % pipelines.length;
       for (const name of [...pipelines.slice(first), ...pipelines.slice(0, first)]) {
         if (done.has(`${brief.id} ${name}`)) continue;
-        const request = { pipeline: name, query: brief.sentence, limit: DEPTH, ...(people === null ? {} : { people }) };
-        const result = await search(pipeline, request, { voyage, parse });
+        const request = { pipeline: name, query: brief.sentence, limit: DEPTH, checkDepth, ...(people === null ? {} : { people }) };
+        const result = await search(pipeline, request, { voyage, parse, checkers });
         const ranking = result.people.map((person) => person.personId);
         const scores = {
           recall_at_100: recallAt(100, ranking, key),
           precision_at_10: precisionAt(10, ranking, key),
           precision_at_30: precisionAt(30, ranking, key),
         };
+        // The scorer reads hidden facts; the pipeline that made the detail never could.
+        let truth: CriteriaTruth | null = null;
+        if (result.detail && facts && result.detail.checked.length > 0) {
+          const rule = BRIEFS.find((known) => known.id === brief.id)?.rule;
+          if (!rule) throw new Error(`Brief ${brief.id} is not in this code's briefs`);
+          truth = searchTruth(result.detail, rule, facts);
+        }
         await owner
           .insertInto("bench.result")
           .values({
@@ -253,6 +302,9 @@ async function runSearches({ owner, pipeline, voyage, parse }: Connections, id: 
             cost_usd: result.usage.costUsd,
             usage: JSON.stringify(result.usage.calls),
             ranked_person_ids: ranking,
+            // Parsed on the way in, so only the shape the site reads is ever stored.
+            detail: result.detail ? JSON.stringify(SearchDetail.parse(result.detail)) : null,
+            criteria_truth: truth ? JSON.stringify(CriteriaTruth.parse(truth)) : null,
           })
           .execute();
         const tokens = result.usage.calls.reduce((sum, call) => sum + call.inputTokens + call.outputTokens, 0);
@@ -262,6 +314,7 @@ async function runSearches({ owner, pipeline, voyage, parse }: Connections, id: 
             `precision in top 10 ${percent(scores.precision_at_10)}, in top 30 ${percent(scores.precision_at_30)}, ` +
             `${result.latencyMs.toFixed(0)} ms, ${tokens} tokens, ${usd(result.usage.costUsd)}; run total ${usd(spent)}`,
         );
+        if (result.detail && truth) log(`  ${checkSummary(result.detail, truth)}`);
       }
     }
   } catch (error) {
@@ -283,6 +336,23 @@ async function runSearches({ owner, pipeline, voyage, parse }: Connections, id: 
 }
 
 const percent = (share: number) => `${(share * 100).toFixed(1)}%`;
+
+// One line on a full funnel's criteria check: how many people it checked, how many it could not,
+// how many passes lacked a quote in the record, and how often its verdicts agreed with the truth.
+function checkSummary(detail: SearchDetail, truth: CriteriaTruth): string {
+  const notChecked = detail.checked.filter((person) => person.outcome !== "checked");
+  const unproven = detail.checked.flatMap((person) => person.results).filter((result) => result.unproven).length;
+  const accuracy = checkAccuracy(detail, truth);
+  const scored = accuracy.reduce((sum, field) => sum + field.scored, 0);
+  const correct = accuracy.reduce((sum, field) => sum + field.correct, 0);
+  const fields = accuracy.map((field) => `${field.field} ${field.correct}/${field.scored}`).join(", ");
+  const problems = notChecked.map((person) => `${person.personId} ${person.outcome}`).join(", ");
+  return (
+    `criteria check: ${detail.checked.length} people, ${detail.checked.filter((person) => person.passesMustHaves).length} pass every must-have; ` +
+    `${scored === 0 ? "nothing scored" : `${percent(correct / scored)} agree with the truth (${fields})`}; ` +
+    `${unproven} unproven passes; ${notChecked.length} not checked${problems ? ` (${problems})` : ""}`
+  );
+}
 
 // Makes this run the one the site shows. The database also enforces both rules: at most one
 // published run, and only a finished run can be published.
