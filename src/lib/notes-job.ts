@@ -122,6 +122,12 @@ export type RawRecord = z.infer<typeof RawRecord>;
 // A call Hive answered, as opposed to one it never handled. Only these count as tries.
 export const answered = (call: HiveCall) => call.reply !== undefined && !unanswered(call.reply.status);
 
+// Identifies the facts a person's notes were written from.
+export const notesInputHash = (input: NotesInput) => createHash("sha256").update(JSON.stringify(input)).digest("hex").slice(0, 16);
+
+// The write whose notes were accepted, if any.
+export const acceptedWrite = (record: RawRecord) => record.attempts.findLast((attempt) => attempt.problems?.length === 0);
+
 // Hive refused the account: out of credit, or the key was rejected. No later call can succeed.
 export class HiveRefusedError extends Error {
   override name = "HiveRefusedError";
@@ -409,9 +415,9 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
 
     const handle = async (personId: number) => {
       const input = notesInput(firm, personId);
-      const inputHash = createHash("sha256").update(JSON.stringify(input)).digest("hex").slice(0, 16);
+      const inputHash = notesInputHash(input);
       const record = (await readRecord(rawDir, personId)) ?? { personId, attempts: [] };
-      const good = record.attempts.findLast((attempt) => attempt.problems?.length === 0);
+      const good = acceptedWrite(record);
       if (good && good.inputHash !== inputHash && !options.rewrite) {
         report.stale.push(personId);
         return;
@@ -727,7 +733,7 @@ const ReadingsReply = z.record(z.string(), z.unknown());
 
 // The json object a call replied with, or what is wrong with the reply. Response bodies stay on
 // disk and out of messages.
-function replyObject(call: HiveCall): { ok: true; value: unknown } | { ok: false; problems: string[] } {
+export function replyObject(call: HiveCall): { ok: true; value: unknown } | { ok: false; problems: string[] } {
   const fail = (problem: string) => ({ ok: false as const, problems: [problem] });
   if (!call.reply) return fail(call.error ?? "no reply was saved");
   if (call.reply.status !== 200) return fail(`HTTP ${call.reply.status}`);

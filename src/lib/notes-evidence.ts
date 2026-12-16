@@ -1,6 +1,32 @@
+import { z } from "zod";
 import { candidacyMatches, indexFacts, seatMatches, type Rule } from "./briefs";
 import type { Firm } from "./firm";
 import type { NoteFact } from "./note-plan";
+import { replyObject } from "./notes-job";
+import { EMPTY_READING, NoteReading } from "./notes-reading";
+
+// A saved blind reading of each note, or what is wrong with it. Readings made before the reading
+// gained its newer fields lack them, which only ever add findings, so they are left empty; before
+// places were read in the note's own words, the reader named each city in relocation_cities.
+export function readSavedReading(
+  call: Parameters<typeof replyObject>[0],
+  seqs: number[],
+): { ok: true; readings: Map<number, NoteReading> } | { ok: false; problems: string[] } {
+  const object = replyObject(call);
+  if (!object.ok) return object;
+  const notes = z.record(z.string(), z.unknown()).safeParse(object.value);
+  if (!notes.success) return { ok: false, problems: ["the reading is not a json object"] };
+  const readings = new Map<number, NoteReading>();
+  for (const seq of seqs) {
+    const saved = z.record(z.string(), z.unknown()).safeParse(notes.data[`note_${seq}`]);
+    if (!saved.success) return { ok: false, problems: [`the reading of note ${seq} is not a reading: ${saved.error.issues[0]?.message ?? ""}`] };
+    const { relocation_cities: cities, ...note } = saved.data;
+    const reading = NoteReading.safeParse({ ...EMPTY_READING, relocation_places: cities ?? [], ...note });
+    if (!reading.success) return { ok: false, problems: [`the reading of note ${seq} is not a reading: ${reading.error.issues[0]?.message ?? ""}`] };
+    readings.set(seq, reading.data);
+  }
+  return { ok: true, readings };
+}
 
 // The facts a brief's rule tests for one person in its answer key that their finished visible
 // record does not support: neither the CRM's own fields nor a planned note that `holds` says the
