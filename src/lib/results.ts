@@ -4,7 +4,7 @@ import type { PublishedRun } from "./bench";
 import type { SiteDatabase } from "./db";
 import { pipelineLabel } from "./pipelines";
 
-const FAMILIES = new Map<number, { name: string; hard: string }>([
+export const FAMILIES = new Map<number, { name: string; hard: string }>([
   [1, { name: "Past seat in a time window", hard: "They hold a different job today" }],
   [2, { name: "Evidence only in notes", hard: "Relocation, pay or the next role are never on the profile" }],
   [3, { name: "History with our firm", hard: "Needs the firm's past-search records" }],

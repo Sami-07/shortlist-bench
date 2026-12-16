@@ -1,0 +1,66 @@
+import type { Metadata } from "next";
+import { Suspense } from "react";
+import { ExampleSearches } from "@/components/example-searches";
+import { siteDatabase } from "@/lib/db";
+import { readExamples } from "@/lib/examples";
+
+export const metadata: Metadata = {
+  title: "Search · Shortlist Bench",
+  description: "Example searches of a fictional executive search firm's database, with the criteria read from each and quoted evidence for every person found.",
+};
+
+export default function SearchPage({ searchParams }: PageProps<"/search">) {
+  return (
+    <main className="mx-auto w-full max-w-5xl flex-1 px-5 pb-24 sm:px-8">
+      <header className="pt-16 sm:pt-24">
+        <p className="text-sm font-medium tracking-wide text-primary">Search</p>
+        <h1 className="mt-4 max-w-3xl text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
+          Search the firm&apos;s database in plain English.
+        </h1>
+        <p className="mt-6 max-w-2xl text-lg leading-8 text-muted-foreground">
+          The search reads the sentence into criteria, finds people in their profiles, notes and past searches, then
+          has an LLM check each person against every criterion and quote the evidence.
+        </p>
+      </header>
+      <SearchBox />
+      {/* The fallback fills the screen so the footer stays out of view while the examples load. */}
+      <Suspense fallback={<p className="mt-12 min-h-svh text-muted-foreground">Loading the example searches…</p>}>
+        <Examples searchParams={searchParams} />
+      </Suspense>
+    </main>
+  );
+}
+
+// Live search needs an access link, which this page does not have yet, so the box is shown but off.
+function SearchBox() {
+  return (
+    <form role="search" className="mt-10 max-w-2xl">
+      <label htmlFor="query" className="text-sm font-medium">
+        Your search
+      </label>
+      <div className="mt-2 flex gap-2">
+        <input
+          id="query"
+          name="query"
+          disabled
+          aria-describedby="live-search-note"
+          placeholder="Describe the people you are looking for"
+          className="min-w-0 flex-1 rounded-md border bg-muted px-3 py-2 text-sm disabled:cursor-not-allowed"
+        />
+        <button type="submit" disabled className="rounded-md border px-4 py-2 text-sm font-medium text-muted-foreground disabled:cursor-not-allowed">
+          Search
+        </button>
+      </div>
+      <p id="live-search-note" className="mt-2 text-sm text-muted-foreground">
+        Live search needs an invite link. The examples below were run ahead of time and work for everyone.
+      </p>
+    </form>
+  );
+}
+
+// Read on every request through the site's login, so newly made examples appear without a redeploy.
+async function Examples({ searchParams }: { searchParams: PageProps<"/search">["searchParams"] }) {
+  const { example } = await searchParams;
+  const examples = await readExamples(siteDatabase());
+  return <ExampleSearches examples={examples} chosen={typeof example === "string" ? example : null} />;
+}

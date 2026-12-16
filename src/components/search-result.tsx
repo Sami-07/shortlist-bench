@@ -7,7 +7,7 @@ import type { CheckedPerson, CriterionResult, EvidenceSource } from "@/lib/searc
 import type { ProviderCall } from "@/lib/spend";
 
 // How a search result is drawn, whatever made it: the Search page passes a stored example, and
-// live search can pass each part as its step finishes.
+// live search can pass each part as its step finishes. Each part sits under a third-level heading.
 
 const FIELD_NAMES: Record<CriterionField, string> = {
   years: "Years",
@@ -57,7 +57,7 @@ export function CriteriaChips({ criteria }: { criteria: Criterion[] }) {
     <div className="space-y-4">
       {groups.map((group) => (
         <div key={group.title}>
-          <h3 className="text-sm font-medium text-muted-foreground">{group.title}</h3>
+          <h4 className="text-sm font-medium text-muted-foreground">{group.title}</h4>
           <ul className="mt-2 flex flex-wrap gap-2">
             {group.criteria.map((criterion, i) => (
               <li key={i} className="rounded-full border px-3 py-1 text-sm">
@@ -76,6 +76,7 @@ export function CriteriaChips({ criteria }: { criteria: Criterion[] }) {
 // the criteria check read; people are those shown, with their records.
 export function RankedPeople({ criteria, checked, people }: { criteria: Criterion[]; checked: CheckedPerson[]; people: ShownPerson[] }) {
   const passing = checked.filter((person) => person.passesMustHaves).length;
+  if (checked.length === 0) return <p className="text-muted-foreground">The search found nobody to check.</p>;
   return (
     <>
       <p className="text-muted-foreground">
@@ -101,9 +102,9 @@ function PersonCard({ criteria, result, person }: { criteria: Criterion[]; resul
     <li aria-labelledby={headingId} className="rounded-lg border p-4 sm:p-6">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <span className="text-sm font-medium text-muted-foreground tabular-nums">{result.rank}</span>
-        <h3 id={headingId} className="font-semibold">
+        <h4 id={headingId} className="font-semibold">
           {person.name}
-        </h3>
+        </h4>
         <span className="text-sm text-muted-foreground">{person.headline}</span>
       </div>
       <p className={`mt-2 text-sm font-medium ${result.passesMustHaves ? "text-primary" : "text-muted-foreground"}`}>{status}</p>
@@ -171,10 +172,10 @@ function PersonRecord({ person, results }: { person: ShownPerson; results: Crite
   const marks = quoteMarks(person, results);
   return (
     <section aria-label={`Full record of ${person.name}`} className="mt-4 space-y-4">
-      <h4 className="sr-only">Full record of {person.name}</h4>
+      <h5 className="sr-only">Full record of {person.name}</h5>
       {person.parts.map((part) => (
         <div key={part.id}>
-          <h5 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{sourceWords(part.evidence)}</h5>
+          <h6 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{sourceWords(part.evidence)}</h6>
           <p className="mt-1 text-sm leading-6 whitespace-pre-line">{withMarks(part.text, marks.get(part.id) ?? [])}</p>
         </div>
       ))}

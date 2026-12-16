@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist } from "next/font/google";
+import Link from "next/link";
 import "./globals.css";
 
 const geist = Geist({
@@ -17,6 +18,17 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${geist.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col">
+        <header className="mx-auto w-full max-w-5xl px-5 sm:px-8">
+          <nav aria-label="Pages" className="flex items-center gap-6 border-b py-4 text-sm">
+            <span className="font-semibold">Shortlist Bench</span>
+            <Link href="/" className="text-muted-foreground hover:text-foreground">
+              Results
+            </Link>
+            <Link href="/search" className="text-muted-foreground hover:text-foreground">
+              Search
+            </Link>
+          </nav>
+        </header>
         {children}
         <footer className="mx-auto w-full max-w-5xl px-5 text-sm text-muted-foreground sm:px-8">
           <div className="space-y-1 border-t py-8">
