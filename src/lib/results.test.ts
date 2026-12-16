@@ -15,7 +15,7 @@ function runOf(briefs: Brief[], scores: Record<string, Record<string, Score>>): 
   return {
     id: 7,
     finishedAt: new Date("2026-12-16T10:00:00Z"),
-    settings: { commit: "abc", firm: { seed: 1, people: 20_000 }, depth: 100, people: null, pipelines, briefs },
+    settings: { commit: "abc", firm: { seed: 1, people: 20_000 }, depth: 100, people: null, pipelines, briefs, data: null, resumedAt: [], lostRequests: 0 },
     results: Object.entries(scores).flatMap(([briefId, byPipeline]) =>
       Object.entries(byPipeline).map(([pipeline, score]) => ({
         briefId,

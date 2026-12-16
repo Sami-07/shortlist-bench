@@ -79,6 +79,8 @@ interface VisibleTables {
   };
   // body_hash is the SHA-256 of a chunk's text as UTF-8; embedding is pgvector's text form.
   "visible.chunk_embedding": { body_hash: Buffer; embedding: string };
+  // Kept in step with visible.chunk by triggers (migration 0008); words is the text vector.
+  "visible.chunk_search": { chunk_id: number; person_id: number; body_hash: Buffer; words: string };
 }
 
 interface BenchTables {
@@ -87,7 +89,7 @@ interface BenchTables {
     started_at: Generated<Date>;
     finished_at: Date | null;
     status: Generated<"running" | "finished" | "failed">;
-    settings: ColumnType<unknown, string, never>;
+    settings: ColumnType<unknown, string, string>;
     published: Generated<boolean>;
   };
   "bench.result": {

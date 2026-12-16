@@ -1,6 +1,6 @@
 import { PGlite, type Transaction } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite-pgvector";
-import { Kysely, PGliteDialect, type CompiledQuery, type Dialect, type Driver } from "kysely";
+import { Kysely, PGliteDialect, PostgresAdapter, type CompiledQuery, type Dialect, type Driver } from "kysely";
 import { migrateToLatest, type Database, type PipelineDatabase, type SiteDatabase } from "./db";
 
 // In-process Postgres with pgvector for tests, so they make no network calls.
@@ -78,7 +78,18 @@ export async function openTestDatabases(): Promise<{
   close: () => Promise<void>;
 }> {
   const pglite = await PGlite.create({ extensions: { vector } });
-  const owner = new Kysely<Database>({ dialect: new PGliteDialect({ pglite }) });
+  // Kysely lets one caller at a time use PGlite's one session. A benchmark run holds a connection
+  // for its lock while the spend ledger writes through another, as two pooled connections do
+  // against Postgres, so the owner login here lets its callers share the session.
+  const shared = new PGliteDialect({ pglite });
+  const owner = new Kysely<Database>({
+    dialect: {
+      createAdapter: () => new PostgresAdapter(),
+      createDriver: () => shared.createDriver(),
+      createIntrospector: (db) => shared.createIntrospector(db),
+      createQueryCompiler: () => shared.createQueryCompiler(),
+    },
+  });
   await migrateToLatest(owner);
   const asRole = <DB>(role: "bench_pipeline" | "bench_site") => {
     const inRole = <T>(run: (tx: Transaction) => Promise<T>) =>

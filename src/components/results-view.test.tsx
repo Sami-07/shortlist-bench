@@ -17,6 +17,9 @@ function runOf(pipelines: string[], people: number[] | null = null): PublishedRu
       people,
       pipelines,
       briefs: [{ id: "T1", set: "test", family: 1, sentence: "Was VP Engineering at a Series B fintech" }],
+      data: null,
+      resumedAt: [],
+      lostRequests: 0,
     },
     results: pipelines.map((pipeline) => ({
       briefId: "T1",

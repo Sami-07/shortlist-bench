@@ -11,6 +11,7 @@ import { PIPELINE_NAMES } from "./pipelines";
 import { openTestDatabases } from "./test-database";
 import { fixture } from "./test-firm";
 import { fakeVoyage } from "./test-voyage";
+import { usd } from "./spend";
 import { voyageClient } from "./voyage";
 
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
@@ -70,6 +71,9 @@ describe("the benchmark harness", () => {
       people: null,
       pipelines: ["keyword"],
       briefs: [{ id: "T1", set: "test", family: 1, sentence: "Was VP Engineering at a Series B fintech between 2019 and 2022" }],
+      data: expect.stringMatching(/^[0-9a-f]{32}$/),
+      resumedAt: [],
+      lostRequests: 0,
     });
     expect(run?.results).toEqual([
       {
@@ -116,32 +120,116 @@ describe("the benchmark harness", () => {
     await expect(publishRun(owner, 999)).rejects.toThrow("Run 999 does not exist");
   });
 
-  it("carries on a stopped run from its saved results, searching only what is missing", async () => {
+  const timedOut = () => new DOMException("The operation was aborted due to timeout", "TimeoutError");
+
+  it("carries on a stopped run from its saved results, searching only what is missing, and records that it did", async () => {
     const fake = fakeVoyage();
-    let refuse = true;
-    const fetch: typeof globalThis.fetch = async (input, init) =>
-      refuse ? new Response("bad request", { status: 400 }) : fake.fetch(input, init);
+    const [first, second] = BRIEFS.filter((brief) => brief.id === "T1" || brief.id === "T2");
+    // Every request for the second brief gets no answer until the run is carried on.
+    let losing = true;
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      if (losing && typeof init?.body === "string" && second && init.body.includes(second.sentence)) throw timedOut();
+      return fake.fetch(input, init);
+    };
     const voyage = voyageClient({ fetch, apiKey: "k", ledger: owner, job: { name: "bench", budgetUsd: 1, log: () => {} }, tier: "1" });
-    refuse = false;
     await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
-    refuse = true;
-    const both = { ...plan, pipelines: ["keyword" as const, "vector" as const] };
-    await expect(runBenchmark({ owner, pipeline, voyage }, both)).rejects.toThrow("HTTP 400");
+    // The test firm holds no one for T2, so it is given an answer key here.
+    await owner.insertInto("hidden.answer_key").values({ brief_id: "T2", person_id: 2 }).execute();
+    const twoBriefs = { ...plan, briefs: [...t1, ...BRIEFS.filter((brief) => brief.id === "T2")], pipelines: ["hybrid_rerank" as const] };
+    await expect(runBenchmark({ owner, pipeline, voyage }, twoBriefs)).rejects.toThrow("The request got no answer");
     const [stopped] = await owner.selectFrom("bench.run").select(["id", "status"]).execute();
     expect(stopped?.status).toBe("failed");
-    const embedded = fake.requests.length;
+    const sent = fake.requests.length;
 
-    refuse = false;
-    await resumeBenchmark({ owner, pipeline, voyage }, stopped?.id ?? 0, "abc123");
+    losing = false;
+    const logged: string[] = [];
+    await resumeBenchmark({ owner, pipeline, voyage }, stopped?.id ?? 0, "abc123", (line) => logged.push(line));
     await publishRun(owner, stopped?.id ?? 0);
 
     const run = await readPublishedRun(site);
     expect(run?.results.map((result) => [result.briefId, result.pipeline, result.recallAt100])).toEqual([
-      ["T1", "keyword", 1],
-      ["T1", "vector", 1],
+      ["T1", "hybrid_rerank", 1],
+      ["T2", "hybrid_rerank", 1],
     ]);
-    // Only Vector's query was embedded: Keyword's result was kept.
-    expect(fake.requests.slice(embedded)).toHaveLength(1);
+    // The warm-up's embedding and rerank, then the second brief's: the first brief's result was kept.
+    const carriedOn = fake.requests.slice(sent).map((request) => JSON.stringify(request.body));
+    expect(carriedOn).toHaveLength(4);
+    expect(carriedOn.filter((body) => first && body.includes(first.sentence))).toEqual([]);
+    expect(run?.settings.resumedAt).toEqual([expect.any(String)]);
+    expect(run?.settings.lostRequests).toBe(3);
+    // The run total printed after the second brief counts the first brief's cost too.
+    const [kept, searched] = run?.results.map((result) => result.costUsd) ?? [];
+    expect(usd((kept ?? 0) + (searched ?? 0))).not.toBe(usd(searched ?? 0));
+    expect(logged.at(-1)).toContain(`run total ${usd((kept ?? 0) + (searched ?? 0))}`);
+  });
+
+  it("holds a lock for the whole run, and refuses to start or carry on a run while another process holds it", async () => {
+    // PGlite has one session, which can always take a lock it already holds, so a process that
+    // finds the lock taken is played by a connection whose lock query answers false.
+    const takenElsewhere = owner.withPlugin({
+      transformQuery: ({ node }) =>
+        node.kind === "RawNode" && node.sqlFragments.join("").includes("pg_try_advisory_lock") ? sql`select false as locked`.toOperationNode() : node,
+      transformResult: async ({ result }) => result,
+    });
+    const advisoryLocks = async () => (await sql<{ count: number }>`select count(*)::int as count from pg_locks where locktype = 'advisory'`.execute(owner)).rows[0]?.count;
+    const fake = fakeVoyage();
+    const during: { locks: number | undefined; resumed: unknown }[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const [running] = await owner.selectFrom("bench.run").select("id").where("status", "=", "running").execute();
+      if (running) {
+        const resumed = await resumeBenchmark({ owner: takenElsewhere, pipeline }, running.id, "abc123").catch((error: unknown) => error);
+        during.push({ locks: await advisoryLocks(), resumed });
+      }
+      return fake.fetch(input, init);
+    };
+    const voyage = voyageClient({ fetch, apiKey: "k", ledger: owner, job: { name: "bench", budgetUsd: 1, log: () => {} }, tier: "1" });
+    await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
+
+    const runId = await runBenchmark({ owner, pipeline, voyage }, { ...plan, pipelines: ["vector"] });
+
+    expect(during).toHaveLength(2);
+    for (const moment of during) {
+      expect(moment.locks).toBe(1);
+      expect(moment.resumed).toEqual(new Error("Another benchmark is running against this database: wait for it to end, then run this again"));
+    }
+    expect(await advisoryLocks()).toBe(0);
+    expect(await owner.selectFrom("bench.run").select(["id", "status"]).execute()).toEqual([{ id: runId, status: "finished" }]);
+    await expect(runBenchmark({ owner: takenElsewhere, pipeline }, plan)).rejects.toThrow("Another benchmark is running");
+    expect(await owner.selectFrom("bench.run").select("id").execute()).toEqual([{ id: runId }]);
+  });
+
+  it("refuses to carry on a run once the chunks or embeddings it searched have changed", async () => {
+    const unwritten: Brief = { ...t1[0], id: "X1" };
+    await expect(runBenchmark({ owner, pipeline }, { ...plan, briefs: [unwritten] })).rejects.toThrow("Brief X1 has no answer key");
+    const [stopped] = await owner.selectFrom("bench.run").select("id").execute();
+    const runId = stopped?.id ?? 0;
+    // Unchanged, it gets as far as the search that stopped it.
+    await expect(resumeBenchmark({ owner, pipeline }, runId, "abc123")).rejects.toThrow("Brief X1 has no answer key");
+
+    await owner.insertInto("visible.chunk_embedding").values({ body_hash: Buffer.alloc(32), embedding: JSON.stringify(new Array(512).fill(0)) }).execute();
+    await expect(resumeBenchmark({ owner, pipeline }, runId, "abc123")).rejects.toThrow(`The chunks or embeddings have changed since run ${runId} started`);
+    await owner.deleteFrom("visible.chunk_embedding").execute();
+    await expect(resumeBenchmark({ owner, pipeline }, runId, "abc123")).rejects.toThrow("Brief X1 has no answer key");
+
+    await owner.updateTable("visible.chunk").set({ body: "Changed" }).where("person_id", "=", 1).where("kind", "=", "profile").execute();
+    await expect(resumeBenchmark({ owner, pipeline }, runId, "abc123")).rejects.toThrow(`The chunks or embeddings have changed since run ${runId} started`);
+  });
+
+  it("searches once with each pipeline before timing any, then starts each brief with the next pipeline", async () => {
+    const fake = fakeVoyage();
+    const voyage = voyageClient({ fetch: fake.fetch, apiKey: "k", ledger: owner, job: { name: "bench", budgetUsd: 1, log: () => {} }, tier: "1" });
+    await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
+    const sent = fake.requests.length;
+    await owner.insertInto("hidden.answer_key").values({ brief_id: "T2", person_id: 2 }).execute();
+    const twoBriefs = { ...plan, briefs: [...t1, ...BRIEFS.filter((brief) => brief.id === "T2")], pipelines: ["keyword" as const, "vector" as const] };
+    const logged: string[] = [];
+
+    const runId = await runBenchmark({ owner, pipeline, voyage }, twoBriefs, (line) => logged.push(line));
+
+    expect(logged.map((line) => line.split(":")[0])).toEqual([expect.stringMatching(/^Warmed up/), "T1 Keyword", "T1 Vector", "T2 Vector", "T2 Keyword"]);
+    // The warm-up's query was embedded too, but saved no result.
+    expect(fake.requests.slice(sent)).toHaveLength(3);
+    expect(await owner.selectFrom("bench.result").select("brief_id").where("run_id", "=", runId).execute()).toHaveLength(4);
   });
 
   it("refuses to carry on a finished run, or a run of other code", async () => {

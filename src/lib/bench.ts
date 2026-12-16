@@ -1,10 +1,11 @@
 import { sql, type Kysely } from "kysely";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { Brief } from "./briefs";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
 import { FUNNEL_SETTINGS, FunnelSettings } from "./funnel";
 import { PARSE_EFFORT, PARSE_MODEL, type QueryParser } from "./funnel-criteria";
-import { PIPELINE_NAMES, pipelineLabel, search, type PipelineName } from "./pipelines";
+import { isPipelineName, pipelineLabel, search, type PipelineName } from "./pipelines";
 import { ProviderCall, usd } from "./spend";
 import type { Voyage } from "./voyage";
 
@@ -36,6 +37,13 @@ const RunSettings = z.object({
   briefs: z.array(z.object({ id: z.string(), set: z.enum(["dev", "test"]), family: z.number(), sentence: z.string() })),
   // The funnel's depths and weights, and the model and effort that parsed its queries, when the run includes it.
   funnel: FunnelSettings.extend({ parseModel: z.string(), parseEffort: z.string() }).optional(),
+  // The chunks and embeddings the run searched, as dataHash gives them. Older runs have none.
+  data: z.string().nullable().default(null),
+  // When the run was carried on after it stopped, once for each time.
+  resumedAt: z.array(z.string()).default([]),
+  // Voyage requests that got no answer, over every attempt at the run. Their cost is in the spend
+  // ledger at its maximum, not in any search's cost.
+  lostRequests: z.number().default(0),
 });
 export type RunSettings = z.infer<typeof RunSettings>;
 
@@ -44,62 +52,117 @@ export type BenchmarkPlan = { briefs: Brief[]; pipelines: PipelineName[]; commit
 
 type Connections = { owner: Kysely<Database>; pipeline: Kysely<PipelineDatabase>; voyage?: Voyage; parse?: QueryParser };
 
+// Any number would do: it names the benchmark's lock among the database's advisory locks.
+const BENCH_LOCK = 51_840;
+// Searched once by each pipeline, untimed, before a run's searches. It is not a brief, so no
+// brief's own pages are read into memory for it.
+const WARM_UP_QUERY = "an experienced leader open to a new role";
+
 // Runs every brief through every pipeline and saves the scored run. Pipelines search with their
 // own connection; the answer keys are read and the scores written with the owner's. A run limited
 // to some people searches only them in every pipeline and scores against the part of each answer
 // key among them.
 export async function runBenchmark(connections: Connections, plan: BenchmarkPlan, log: (line: string) => void = () => {}): Promise<number> {
-  const { owner } = connections;
-  const firm = await owner.selectFrom("hidden.firm").select(["seed", "people"]).executeTakeFirst();
-  if (!firm) throw new Error("There is no firm in the database: run pnpm generate first");
-  // In id order: the notes sample, for one, lists answer-key people first, and the pipelines and
-  // the saved settings must not see that.
-  const people = plan.people?.toSorted((a, b) => a - b) ?? null;
-  const settings: RunSettings = {
-    commit: plan.commit,
-    firm,
-    depth: DEPTH,
-    people,
-    pipelines: plan.pipelines,
-    briefs: plan.briefs.map(({ id, set, family, sentence }) => ({ id, set, family, sentence })),
-    ...(plan.pipelines.includes("funnel") ? { funnel: { ...FUNNEL_SETTINGS, parseModel: PARSE_MODEL, parseEffort: PARSE_EFFORT } } : {}),
-  };
-  await checkReady(owner, settings);
-  const { id } = await owner
-    .insertInto("bench.run")
-    .values({ settings: JSON.stringify(settings) })
-    .returning("id")
-    .executeTakeFirstOrThrow();
-  await runSearches(connections, id, settings, new Set(), log);
-  return id;
+  return holdingBenchLock(connections.owner, async (owner) => {
+    const firm = await owner.selectFrom("hidden.firm").select(["seed", "people"]).executeTakeFirst();
+    if (!firm) throw new Error("There is no firm in the database: run pnpm generate first");
+    // In id order: the notes sample, for one, lists answer-key people first, and the pipelines and
+    // the saved settings must not see that.
+    const people = plan.people?.toSorted((a, b) => a - b) ?? null;
+    const settings: RunSettings = {
+      commit: plan.commit,
+      firm,
+      depth: DEPTH,
+      people,
+      pipelines: plan.pipelines,
+      briefs: plan.briefs.map(({ id, set, family, sentence }) => ({ id, set, family, sentence })),
+      ...(plan.pipelines.includes("funnel") ? { funnel: funnelSettings() } : {}),
+      data: await dataHash(owner),
+      resumedAt: [],
+      lostRequests: 0,
+    };
+    await checkReady(owner, settings);
+    const { id } = await owner
+      .insertInto("bench.run")
+      .values({ settings: JSON.stringify(settings) })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await runSearches({ ...connections, owner }, id, settings, log);
+    return id;
+  });
 }
 
 // Carries on a run that stopped part way, from the results it saved: only the searches it has no
-// result for are run. It must be the same code, so every result in a run comes from one commit.
+// result for are run. It must be the same code and data, so every result in a run comes from one
+// commit and one set of chunks and embeddings.
 export async function resumeBenchmark(connections: Connections, runId: number, commit: string, log: (line: string) => void = () => {}): Promise<void> {
-  const { owner } = connections;
-  const run = await readRun(owner, runId);
-  if (!run) throw new Error(`Run ${runId} does not exist`);
-  if (run.status === "finished") throw new Error(`Run ${runId} is finished: there is nothing to carry on`);
-  const { settings } = run;
-  if (commit.endsWith("-dirty")) throw new Error("The working tree has uncommitted changes: commit them, or set them aside, before carrying on a run");
-  if (settings.commit !== commit) throw new Error(`Run ${runId} ran the code at ${settings.commit}, not ${commit}: check that commit out to carry it on`);
-  const firm = await owner.selectFrom("hidden.firm").select(["seed", "people"]).executeTakeFirst();
-  if (firm?.seed !== settings.firm.seed || firm.people !== settings.firm.people) {
-    throw new Error(`Run ${runId} searched another firm than the one in the database now`);
-  }
-  await checkReady(owner, settings);
+  await holdingBenchLock(connections.owner, async (owner) => {
+    const run = await readRun(owner, runId);
+    if (!run) throw new Error(`Run ${runId} does not exist`);
+    if (run.status === "finished") throw new Error(`Run ${runId} is finished: there is nothing to carry on`);
+    const { settings } = run;
+    if (commit.endsWith("-dirty")) throw new Error("The working tree has uncommitted changes: commit them, or set them aside, before carrying on a run");
+    if (settings.commit !== commit) throw new Error(`Run ${runId} ran the code at ${settings.commit}, not ${commit}: check that commit out to carry it on`);
+    const firm = await owner.selectFrom("hidden.firm").select(["seed", "people"]).executeTakeFirst();
+    if (firm?.seed !== settings.firm.seed || firm.people !== settings.firm.people) {
+      throw new Error(`Run ${runId} searched another firm than the one in the database now`);
+    }
+    if (!isDeepStrictEqual(settings.funnel, settings.pipelines.includes("funnel") ? funnelSettings() : undefined)) {
+      throw new Error(`Run ${runId} ran the funnel with other settings than this code's: start a new run`);
+    }
+    if (settings.data !== (await dataHash(owner))) {
+      throw new Error(`The chunks or embeddings have changed since run ${runId} started, or it did not record them: start a new run`);
+    }
+    await checkReady(owner, settings);
 
-  const saved = await owner.selectFrom("bench.result").select(["brief_id", "pipeline"]).where("run_id", "=", runId).execute();
-  const done = new Set(saved.map((row) => `${row.brief_id} ${row.pipeline}`));
-  log(`Carrying on run ${runId}: ${done.size} of ${settings.briefs.length * settings.pipelines.length} searches were saved before it stopped.`);
-  await owner.updateTable("bench.run").set({ status: "running", finished_at: null }).where("id", "=", runId).execute();
-  await runSearches(connections, runId, settings, done, log);
+    const resumed = { ...settings, resumedAt: [...settings.resumedAt, new Date().toISOString()] };
+    await owner
+      .updateTable("bench.run")
+      .set({ status: "running", finished_at: null, settings: JSON.stringify(resumed) })
+      .where("id", "=", runId)
+      .execute();
+    await runSearches({ ...connections, owner }, runId, resumed, log);
+  });
 }
+
+const funnelSettings = () => ({ ...FUNNEL_SETTINGS, parseModel: PARSE_MODEL, parseEffort: PARSE_EFFORT });
 
 export async function readRun(owner: Kysely<Database>, runId: number): Promise<{ status: string; settings: RunSettings } | null> {
   const run = await owner.selectFrom("bench.run").select(["status", "settings"]).where("id", "=", runId).executeTakeFirst();
   return run ? { status: run.status, settings: RunSettings.parse(run.settings) } : null;
+}
+
+// Runs work while holding the benchmark's lock, so only one benchmark runs against the database at
+// a time: a second could carry on the same run, or slow the first one's searches. It is a session
+// advisory lock, which Postgres lets go when the session ends, so a process that dies leaves no
+// lock behind. work gets the locked connection and writes the run through it, so a run whose
+// connection drops, taking the lock with it, stops at its next write. It needs a connection that
+// keeps its session, as Supabase's session pooler on port 5432 does; the transaction pooler would not.
+async function holdingBenchLock<T>(owner: Kysely<Database>, work: (owner: Kysely<Database>) => Promise<T>): Promise<T> {
+  return owner.connection().execute(async (session) => {
+    const { rows } = await sql<{ locked: boolean }>`select pg_try_advisory_lock(${BENCH_LOCK}::bigint) as locked`.execute(session);
+    if (!rows[0]?.locked) throw new Error("Another benchmark is running against this database: wait for it to end, then run this again");
+    try {
+      return await work(session);
+    } finally {
+      await sql`select pg_advisory_unlock(${BENCH_LOCK}::bigint)`.execute(session);
+    }
+  });
+}
+
+// A hash of every chunk's id and text, and of which texts have an embedding. An embedding is never
+// replaced, only added or deleted, so the same hash means the same chunks and embeddings.
+async function dataHash(owner: Kysely<Database>): Promise<string> {
+  const { hash } = await owner
+    .selectNoFrom(
+      sql<string>`md5(
+        (select coalesce(string_agg(chunk_id || ' ' || encode(body_hash, 'hex'), ',' order by chunk_id), '') from visible.chunk_search)
+        || ';' ||
+        (select coalesce(string_agg(encode(body_hash, 'hex'), ',' order by body_hash), '') from visible.chunk_embedding)
+      )`.as("hash"),
+    )
+    .executeTakeFirstOrThrow();
+  return hash;
 }
 
 // Refuses, before anything is saved or paid for, a run that could not score fairly.
@@ -116,12 +179,10 @@ async function checkReady(owner: Kysely<Database>, settings: RunSettings): Promi
   // and Hybrid silently and lower their scores.
   if (settings.pipelines.some((name) => name !== "keyword")) {
     const { missing } = await owner
-      .selectFrom("visible.chunk as chunk")
-      .select(sql<number>`count(distinct chunk.body)::int`.as("missing"))
+      .selectFrom("visible.chunk_search as chunk")
+      .select(sql<number>`count(distinct chunk.body_hash)::int`.as("missing"))
       .where(sql<boolean>`(${people}::integer[] is null or chunk.person_id = any(${people}::integer[]))`)
-      .where(sql<boolean>`not exists (
-        select from visible.chunk_embedding as embedding where embedding.body_hash = sha256(convert_to(chunk.body, 'UTF8'))
-      )`)
+      .where(sql<boolean>`not exists (select from visible.chunk_embedding as embedding where embedding.body_hash = chunk.body_hash)`)
       .executeTakeFirstOrThrow();
     if (missing > 0) {
       throw new Error(`${missing} chunk ${missing === 1 ? "text" : "texts"} of the people in play ${missing === 1 ? "has" : "have"} no embedding: run pnpm embed for them first`);
@@ -136,30 +197,41 @@ async function answerKey(owner: Kysely<Database>, briefId: string, people: numbe
   return rows.map((row) => row.person_id).filter((id) => inPlay === null || inPlay.has(id));
 }
 
-// Runs each search of the run that is not done yet, saving its scores as soon as it returns, then
-// marks the run finished. A run that stops part way is marked failed and keeps what it saved.
-async function runSearches(
-  { owner, pipeline, voyage, parse }: Connections,
-  id: number,
-  settings: RunSettings,
-  done: Set<string>,
-  log: (line: string) => void,
-): Promise<void> {
+// Runs each search of the run that has no saved result yet, saving its scores as soon as it
+// returns, then marks the run finished. A run that stops part way is marked failed and keeps what
+// it saved. Either way the run records how many Voyage requests got no answer.
+async function runSearches({ owner, pipeline, voyage, parse }: Connections, id: number, settings: RunSettings, log: (line: string) => void): Promise<void> {
   const { people } = settings;
   const pipelines = settings.pipelines.map((saved) => {
-    const name = PIPELINE_NAMES.find((known) => known === saved);
-    if (!name) throw new Error(`Run ${id} names a pipeline this code does not have: ${saved}`);
-    return name;
+    if (!isPipelineName(saved)) throw new Error(`Run ${id} names a pipeline this code does not have: ${saved}`);
+    return saved;
   });
+  const lostAtStart = voyage?.lostRequests() ?? 0;
+  const withLostRequests = () => JSON.stringify({ ...settings, lostRequests: settings.lostRequests + (voyage?.lostRequests() ?? 0) - lostAtStart });
   try {
-    // Opens the pipeline's connection first, so the first search is not timed with the cost of
-    // connecting, which a running server pays once, not per search.
-    await sql`select 1`.execute(pipeline);
-    let spent = 0;
-    for (const brief of settings.briefs) {
+    const saved = await owner.selectFrom("bench.result").select(["brief_id", "pipeline", "cost_usd"]).where("run_id", "=", id).execute();
+    const done = new Set(saved.map((row) => `${row.brief_id} ${row.pipeline}`));
+    let spent = saved.reduce((sum, row) => sum + row.cost_usd, 0);
+    if (saved.length > 0) {
+      log(`Carrying on run ${id}: ${saved.length} of ${settings.briefs.length * pipelines.length} searches were saved before it stopped, costing ${usd(spent)}.`);
+    }
+
+    // One untimed search by each pipeline first, so no timed search pays for opening the
+    // connection or for reading from disk tables that the next searches find in memory.
+    let warmUpCost = 0;
+    for (const name of pipelines) {
+      const result = await search(pipeline, { pipeline: name, query: WARM_UP_QUERY, limit: DEPTH, ...(people === null ? {} : { people }) }, { voyage, parse });
+      warmUpCost += result.usage.costUsd;
+    }
+    log(`Warmed up with one untimed search by each pipeline, costing ${usd(warmUpCost)}; that is in the spend ledger, not in the run total.`);
+
+    for (const [place, brief] of settings.briefs.entries()) {
       const key = await answerKey(owner, brief.id, people);
       if (key.length === 0) throw new Error(`Brief ${brief.id} has no answer key: run pnpm generate with this brief`);
-      for (const name of pipelines) {
+      // Each brief starts with the next pipeline, so no pipeline always runs right after the same
+      // other one, finding in memory what that one read.
+      const first = place % pipelines.length;
+      for (const name of [...pipelines.slice(first), ...pipelines.slice(0, first)]) {
         if (done.has(`${brief.id} ${name}`)) continue;
         const request = { pipeline: name, query: brief.sentence, limit: DEPTH, ...(people === null ? {} : { people }) };
         const result = await search(pipeline, request, { voyage, parse });
@@ -195,7 +267,7 @@ async function runSearches(
   } catch (error) {
     await owner
       .updateTable("bench.run")
-      .set({ status: "failed", finished_at: new Date() })
+      .set({ status: "failed", finished_at: new Date(), settings: withLostRequests() })
       .where("id", "=", id)
       .execute()
       .catch((markError: unknown) => {
@@ -203,7 +275,11 @@ async function runSearches(
       });
     throw error;
   }
-  await owner.updateTable("bench.run").set({ status: "finished", finished_at: new Date() }).where("id", "=", id).execute();
+  await owner
+    .updateTable("bench.run")
+    .set({ status: "finished", finished_at: new Date(), settings: withLostRequests() })
+    .where("id", "=", id)
+    .execute();
 }
 
 const percent = (share: number) => `${(share * 100).toFixed(1)}%`;
