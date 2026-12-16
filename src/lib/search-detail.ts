@@ -52,6 +52,9 @@ export const SearchDetail = z.object({
   lanes: z.object({ structured: z.array(z.number()), notes: z.array(z.number()) }),
   // Everyone sent to the criteria check, in rerank order. Empty for Funnel retrieval.
   checked: z.array(CheckedPerson),
+  // Where a full funnel search's latency went: retrieval (parsing, both lanes, merge and rerank),
+  // reading the checked people's records, and the check. Funnel retrieval has none.
+  timing: z.object({ retrievalMs: z.number(), readMs: z.number(), checkMs: z.number() }).optional(),
 });
 export type SearchDetail = z.infer<typeof SearchDetail>;
 

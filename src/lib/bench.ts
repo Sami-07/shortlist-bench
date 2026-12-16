@@ -350,7 +350,8 @@ function checkSummary(detail: SearchDetail, truth: CriteriaTruth): string {
   return (
     `criteria check: ${detail.checked.length} people, ${detail.checked.filter((person) => person.passesMustHaves).length} pass every must-have; ` +
     `${scored === 0 ? "nothing scored" : `${percent(correct / scored)} agree with the truth (${fields})`}; ` +
-    `${unproven} unproven passes; ${notChecked.length} not checked${problems ? ` (${problems})` : ""}`
+    `${unproven} unproven passes; ${notChecked.length} not checked${problems ? ` (${problems})` : ""}` +
+    (detail.timing ? `; ${detail.timing.retrievalMs.toFixed(0)} ms retrieval, ${detail.timing.readMs.toFixed(0)} ms reading records, ${detail.timing.checkMs.toFixed(0)} ms checking` : "")
   );
 }
 

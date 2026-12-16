@@ -30,10 +30,10 @@ export async function fullFunnel(
   const found = await funnel(db, request, deps, settings);
 
   // 5. Check the top people: read their visible records, then have the model judge each one.
-  const checkStarted = deps.clock();
+  const readStarted = deps.clock();
   const top = found.people.slice(0, Math.min(depth, found.reranked));
   const records = await readRecords(db, top.map((person) => person.personId));
-  const readMs = deps.clock() - checkStarted;
+  const readMs = deps.clock() - readStarted;
   const run = await deps.checker.check(
     request.query,
     found.criteria,
@@ -71,7 +71,7 @@ export async function fullFunnel(
   });
   return {
     people,
-    detail: { criteria: found.criteria, lanes: found.lanes, checked },
+    detail: { criteria: found.criteria, lanes: found.lanes, checked, timing: { retrievalMs: found.latencyMs, readMs, checkMs: run.latencyMs } },
     latencyMs: found.latencyMs + readMs + run.latencyMs,
     calls: [...found.calls, ...run.calls],
   };

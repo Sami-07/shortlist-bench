@@ -303,6 +303,20 @@ describe("the funnel", () => {
     expect(result.usage.calls).toHaveLength(plain.usage.calls.length + order.length);
   });
 
+  it("saves how long retrieval, reading the records and the check each took", async () => {
+    const { checker } = checkingAs([]);
+
+    const result = await search(
+      pipeline,
+      { pipeline: "full_funnel_haiku", query: PAST_SEAT_QUERY, limit: 10 },
+      { voyage, parse: parsingAs(pastSeat), checkers: { full_funnel_haiku: checker } },
+    );
+
+    const timing = result.detail?.timing;
+    expect(timing?.checkMs).toBe(2000);
+    expect((timing?.retrievalMs ?? 0) + (timing?.readMs ?? 0) + (timing?.checkMs ?? 0)).toBe(result.latencyMs);
+  });
+
   it("hands each person's check to the caller as it arrives", async () => {
     const { checker, read } = checkingAs([]);
     const arrived: number[] = [];
