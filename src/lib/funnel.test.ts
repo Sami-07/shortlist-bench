@@ -127,6 +127,18 @@ describe("the funnel", () => {
     expect(ids(result.people)).toContain(7);
   });
 
+  it("keeps a seat that overlaps any one of several year ranges, and none between them", async () => {
+    const twoYears: Criterion[] = [
+      { kind: "structured", field: "years", value: ["2011-2011", "2024-2024"], mustHave: true },
+      { kind: "structured", field: "industry", value: ["fintech"], mustHave: true },
+    ];
+
+    const result = await search(pipeline, { pipeline: "funnel", query: "fintech people in 2011 or 2024", limit: 10 }, { voyage, parse: parsingAs(twoYears) });
+
+    // Ivo Petrov was at a fintech in 2011 and Lars Jensen in 2024; Mei Tanaka and Tomas Novak only in between.
+    expect(result.lanes?.structured.toSorted()).toEqual([2, 5]);
+  });
+
   it("rescues a stale profile through the notes lane, which ignores the hard filters", async () => {
     const currentSeat: Criterion[] = [
       { kind: "structured", field: "years", value: ["current"], mustHave: true },

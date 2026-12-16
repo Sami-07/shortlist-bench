@@ -95,12 +95,12 @@ const INSTRUCTIONS = `You turn a recruiter's search of their firm's own candidat
 List every condition the search states, and nothing it does not state. Each criterion has a field, a value and must_have. The value is a list: a person meets the criterion with any one of its items. must_have is false only when the search marks the condition as a preference, as with "ideally", "preferably" or "a plus".
 
 The fields years, function, level, industry, funding_stage, ownership, revenue, headcount and headquarters all describe one seat: the job the search is about.
-- years: when the person held that seat. "current" when the search is about a job held now: present tense, "currently", "now", or no time at all. A range "A-B" when it gives years: "between A and B", "from A to B" and "in A or B" are A-B; "in A" is A-A; "since A" is A-${FIRM_YEAR}; "before A" is 1980 to the year before A. Leave years out when the seat is in the past and no years are given, as in "former CTOs".
-- function: one of ${list(FUNCTIONS)}. A CTO is Engineering, a CPO Product, a CRO or chief sales officer Sales, a CMO Marketing, a CFO Finance, a chief customer officer Customer Success.
-- level: any of ${list(LEVELS)}. Every chief officer is C-level. "VP" alone is VP. "Directors" are Director and Senior Director. "Head of" a function is VP and SVP. A leader, or someone who leads, led, ran or headed a function, is VP, SVP and C-level.
+- years: when the person held that seat. "current" when the search is about a job held now: present tense, "currently", "now", or no time at all. One or more ranges "A-B" when it gives years: "between A and B" and "from A to B" are A-B; "in A" is A-A; years that are not next to each other are separate ranges, so "in A or B" is A-A and B-B; "since A" is A-${FIRM_YEAR}; "before A" is 1980 to the year before A. Leave years out when the seat is in the past and no years are given, as in "former CTOs".
+- function: one of ${list(FUNCTIONS)}. A CTO is Engineering, a CPO Product, a CRO Sales, a CMO Marketing, a CFO Finance, a chief customer officer Customer Success.
+- level: any of ${list(LEVELS)}. Every chief officer is C-level. "VP" alone is VP. "Directors" are Director and Senior Director. "Head of" a function is VP and SVP. A leader is VP, SVP and C-level.
 - industry: one of ${list(INDUSTRIES)}.
 - funding_stage: one of ${list(STAGES)}.
-- ownership: one of ${list(OWNERSHIPS)}. PE-backed is private-equity-backed, VC-backed is venture-backed, and a public or listed company is public.
+- ownership: one of ${list(OWNERSHIPS)}. PE-backed is private-equity-backed and VC-backed is venture-backed.
 - revenue: every band the search's range covers, from ${list(REVENUE_BANDS)}.
 - headcount: every band the search's range covers, from ${list(HEADCOUNT_BANDS)}.
 - headquarters: the city of the company's headquarters.
