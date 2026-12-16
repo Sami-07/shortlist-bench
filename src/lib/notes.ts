@@ -497,7 +497,7 @@ function waysToSay(fact: FactData, payK: number): { plain: string; indirect: str
 }
 
 // Who the person has in a city, for pointing at it through a part of it.
-const RELATIONS = ["sister lives", "brother lives", "parents live", "partner's family lives", "oldest friend lives", "in-laws live", "grown-up daughter lives", "cousins live"];
+export const RELATIONS = ["sister lives", "brother lives", "parents live", "partner's family lives", "oldest friend lives", "in-laws live", "grown-up daughter lives", "cousins live"];
 
 function cityWays(city: City): string[] {
   const { districts, region, nickname } = CITY_POINTERS[city];

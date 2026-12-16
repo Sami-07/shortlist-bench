@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { City } from "./facts";
-import type { FactDetail, NoteInput } from "./notes";
+import { CITIES, type City } from "./facts";
+import { CITY_POINTERS, type FactDetail, type NoteInput } from "./notes";
 import { compareReading, NoteReading } from "./notes-reading";
 
 const nothing: NoteReading = {
@@ -135,6 +135,48 @@ describe("comparing a blind reading of a note with its plan", () => {
     expect(compare({ relocation_places: ["Shoreditch"] }, [london])).toEqual(["lost relocation", "added relocation"]);
     expect(compare({ relocation_places: ["the UK"] }, [london])).toEqual(["lost relocation", "added relocation"]);
     expect(compare({ relocation_places: ["Hackney, Ireland"] }, [london])).toEqual(["lost relocation", "added relocation", "added unclear"]);
+  });
+
+  it("takes a place to a city only when nothing but that city's names and joining words is left", () => {
+    const toward = (city: City): FactDetail => ({ kind: "relocation", cities: [city], ...say });
+    const fits = (place: string, city: City) => expect(compare({ relocation_places: [place] }, [toward(city)]), place).toEqual([]);
+    const fails = (place: string, city: City) => expect(compare({ relocation_places: [place] }, [toward(city)]), place).toContain("lost relocation");
+    fits("London", "London");
+    fits("Hackney, London", "London");
+    fits("Hackney, in the UK", "London");
+    fits("Hackney, London, UK", "London");
+    fits("Manhattan", "New York");
+    fits("Hollywood", "Los Angeles");
+    fits("the Big Apple", "New York");
+    fits("Beantown", "Boston");
+    fits("the Lion City", "Singapore");
+    fits("Capitol Hill, in Washington State", "Seattle");
+    fits("Capitol Hill, Seattle", "Seattle");
+    fits("Beacon Hill, in Massachusetts", "Boston");
+    fits("Rathmines, Ireland, where his partner's family lives", "Dublin");
+    fits("Buckhead, Georgia, where his oldest friend lives", "Atlanta");
+    fails("Capitol Hill, Washington, D.C.", "Seattle");
+    fails("Capitol Hill", "Seattle");
+    fails("Beacon Hill", "Boston");
+    fails("Bellevue, outside Seattle", "Seattle");
+    fails("London, Ontario", "London");
+    fails("Cambridge, near London", "London");
+    fails("Islington or Manchester", "London");
+    fails("Dublin, Ohio", "Dublin");
+    fails("Manhattan, Kansas", "New York");
+  });
+
+  it("has every city pointer name one city of the list and no other", () => {
+    const toward = (city: City): FactDetail => ({ kind: "relocation", cities: [city], ...say });
+    for (const city of CITIES) {
+      const { districts, region, nickname } = CITY_POINTERS[city];
+      const ways = [city, ...districts.map((district) => (region ? `${district}, ${region}` : district)), ...(nickname ? [nickname] : [])];
+      for (const place of ways) {
+        for (const other of CITIES) {
+          expect(compare({ relocation_places: [place] }, [toward(other)]), `${place} as ${other}`).toEqual(other === city ? [] : ["lost relocation", "added relocation"]);
+        }
+      }
+    }
   });
 
   it("rejects a step up, a first at a level or an implied earlier job, unless the note tells of the climb itself", () => {

@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { CITIES, FUNCTIONS, LEVELS, OWNERSHIPS, REASONS, REVENUE_BANDS, SEARCH_STAGES, STAGES, type City } from "./facts";
-import { CITY_POINTERS, cityNames, type FactDetail, type NoteInput } from "./notes";
-import { mentions } from "./notes-scan";
+import { CITY_POINTERS, cityNames, RELATIONS, type FactDetail, type NoteInput } from "./notes";
 
 // A blind reading of one note: the tested facts it states, read without its plan, in the same
 // closed vocabulary as the hidden facts, so code can compare it with the plan exactly. The notes
@@ -157,24 +156,36 @@ const DETAIL_OF: Record<string, (typeof DETAILS)[number]> = { stage: "funding st
 // A listed company is both a funding stage and an ownership, so either reading carries either fact.
 const isPublic = (value: string) => same(value, "public");
 
-// The city a place, as the note writes it, points at: the one city of the list whose own name,
-// district or nickname it names, with any state or country beside it belonging to that city. The
-// code maps it, so the reader needs no geography. A place pointing at none is null; one pointing
-// at several, or that the reader found unclear, is unclear.
+const words = (text: string) => text.toLowerCase().replace(/’/g, "'").match(/[a-z0-9'-]+/g) ?? [];
+// Words that join a place's names without moving it elsewhere, as in "Hackney, in the UK" or
+// "Rathmines, where his sister lives". "Near" and "outside" are not among them: they point past
+// the city.
+const JOINING = new Set(["in", "the", "where", "his", "her", "their", ...RELATIONS.flatMap(words)]);
+
+// The city a place, as the note writes it, points at, mapped by code so the reader needs no
+// geography. Anything left besides one city's names and joining words may name another town of
+// the same name ("London, Ontario") or one nearby, so the place points at no listed city. A
+// district of a city with a state or country of its own may be in another city too ("Capitol
+// Hill"), so it needs that region or the city's own name or nickname.
 function relocationCity(place: string): City | typeof UNCLEAR | null {
   if (same(place, UNCLEAR)) return UNCLEAR;
-  const names = (place: string, name: string) => mentions(place, name.replace(/^the /, ""));
-  const pointed = CITIES.filter((city) => {
-    const { districts, nickname } = CITY_POINTERS[city];
-    return [city, ...districts, ...(nickname ? [nickname] : [])].some((name) => names(place, name));
+  const said = words(place);
+  const at = (name: string) => {
+    const parts = words(name.replace(/^the /, ""));
+    return said.flatMap((_, start) => (parts.every((word, i) => said[start + i] === word) ? parts.map((_, i) => start + i) : []));
+  };
+  const named = CITIES.map((city) => {
+    const { districts, region, nickname } = CITY_POINTERS[city];
+    const own = [city, ...(nickname ? [nickname] : [])].flatMap(at);
+    const district = districts.flatMap(at);
+    const area = region ? at(region) : [];
+    const covered = new Set([...own, ...district, ...area]);
+    const pinned = own.length > 0 || (district.length > 0 && (region === null || area.length > 0));
+    return { city, any: covered.size > 0, fits: pinned && said.every((word, i) => covered.has(i) || JOINING.has(word)) };
   });
-  const regions = CITIES.filter((city) => {
-    const { region } = CITY_POINTERS[city];
-    return region !== null && names(place, region);
-  });
-  const [city] = pointed;
-  if (city === undefined) return null;
-  return pointed.length === 1 && regions.every((other) => other === city) ? city : UNCLEAR;
+  const [fitting, ...more] = named.filter((entry) => entry.fits);
+  if (fitting && more.length === 0) return fitting.city;
+  return named.filter((entry) => entry.any).length > 1 ? UNCLEAR : null;
 }
 
 // Compares a reading with the note's plan: planned facts the reading lacks are lost, and facts it
