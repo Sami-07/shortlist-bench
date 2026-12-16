@@ -71,7 +71,7 @@ const spend = (owner: Kysely<Database>, job: string, usd: number, createdAt = ne
   owner.insertInto("spend").values({ provider: "anthropic", job, model: "claude-haiku-5-5", reserved_usd: usd, cost_usd: usd, created_at: createdAt }).execute();
 
 const searchLog = (owner: Kysely<Database>) =>
-  owner.selectFrom("live.search").innerJoin("live.access_key", "live.access_key.id", "live.search.key_id").select(["label", "query", "outcome", "started_at", "finished_at", "latency_ms", "cost_usd"]).orderBy("live.search.id").execute();
+  owner.selectFrom("live.search").innerJoin("live.access_key", "live.access_key.id", "live.search.key_id").select(["label", "query", "outcome", "started_at", "left_at", "finished_at", "latency_ms", "cost_usd"]).orderBy("live.search.id").execute();
 
 // Opens and runs a search to its end, collecting what it streams.
 async function search(deps: LiveSearchDeps, key: string, signal = new AbortController().signal) {
@@ -178,7 +178,7 @@ describe("opening a live search", () => {
 
   it("holds the daily limit when several searches start at the same moment", async () => {
     const { owner, live, key, close } = await setUp();
-    await owner.updateTable("live.access_key").set({ daily_limit: 3, at_once_limit: 10 }).execute();
+    await owner.updateTable("live.access_key").set({ daily_limit: 3 }).execute();
 
     const opened = await Promise.all(Array.from({ length: 6 }, () => openLiveSearch(live, key, QUERY)));
 
@@ -187,19 +187,45 @@ describe("opening a live search", () => {
     await close();
   });
 
-  it("refuses a key's third search while two still run, and takes it once one ends", async () => {
+  it("refuses a key's fourth search while three still run, saying an earlier one may still be finishing, and takes it once one ends", async () => {
     const { live, key, deps, close } = await setUp();
     const first = await openLiveSearch(live, key, QUERY);
     await openLiveSearch(live, key, QUERY);
+    await openLiveSearch(live, key, QUERY);
 
-    expect(await openLiveSearch(live, key, QUERY)).toEqual({
-      ok: false,
-      status: 429,
-      message: "Searches from this link are already running. Wait for one to finish, then try again.",
-    });
+    const fourth = await openLiveSearch(live, key, QUERY);
+    expect(fourth).toEqual({ ok: false, ...REFUSALS.link_at_once });
+    expect(REFUSALS.link_at_once.message).toMatch(/left or reloaded/);
     if (!first.ok) throw new Error(first.message);
     await runLiveSearch(deps, first.search, () => {}, new AbortController().signal);
     expect(await openLiveSearch(live, key, QUERY)).toMatchObject({ ok: true });
+    await close();
+  });
+
+  it("stops counting a search as running the moment its visitor leaves, before its calls in flight finish", async () => {
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const answer = fakeAnthropic();
+    const anthropic = async (body: string) => {
+      if (typeof z.object({ system: z.unknown() }).parse(JSON.parse(body)).system !== "string") await released;
+      return answer(body);
+    };
+    const { owner, live, key, deps, close } = await setUp({ anthropic });
+    const visitor = new AbortController();
+    const left = await openLiveSearch(live, key, QUERY);
+    await openLiveSearch(live, key, QUERY);
+    await openLiveSearch(live, key, QUERY);
+    if (!left.ok) throw new Error(left.message);
+
+    const running = runLiveSearch(deps, left.search, (event) => event.stage === "people" && visitor.abort(), visitor.signal);
+    await vi.waitFor(async () => expect((await searchLog(owner))[0]?.left_at).toBeInstanceOf(Date));
+
+    expect(await openLiveSearch(live, key, QUERY)).toMatchObject({ ok: true });
+    release();
+    await running;
+    expect((await searchLog(owner))[0]?.outcome).toBe("left");
     await close();
   });
 });

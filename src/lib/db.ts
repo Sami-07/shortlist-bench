@@ -136,7 +136,6 @@ interface LiveTables {
     key_hash: Buffer;
     active: Generated<boolean>;
     daily_limit: number;
-    at_once_limit: Generated<number>;
     created_at: Generated<Date>;
     first_opened_at: Date | null;
     last_opened_at: Date | null;
@@ -147,6 +146,7 @@ interface LiveTables {
     key_id: number;
     query: string;
     started_at: Generated<Date>;
+    left_at: Date | null;
     finished_at: Date | null;
     outcome: LiveSearchOutcome | null;
     counted: ColumnType<boolean, never, never>;
@@ -809,11 +809,12 @@ const migrations: Record<string, Migration> = {
           key_hash bytea not null unique,
           active boolean not null default true,
           daily_limit integer not null check (daily_limit > 0),
-          at_once_limit integer not null default 2,
           created_at timestamptz not null default now(),
           first_opened_at timestamptz,
           last_opened_at timestamptz
         )`.execute(db);
+      // left_at: when the server saw the visitor leave. The search then starts no new paid call and
+      // no longer counts as running, though it ends, and is logged, only once calls in flight end.
       // counted: whether a search counts toward its key's searches for the day. One still running
       // does, and one that ended through the visitor; one that failed on the site's side does not.
       await sql`
@@ -822,6 +823,7 @@ const migrations: Record<string, Migration> = {
           key_id integer not null references live.access_key,
           query text not null,
           started_at timestamptz not null default now(),
+          left_at timestamptz,
           finished_at timestamptz,
           outcome text check (outcome in (${sql.join(LIVE_SEARCH_OUTCOMES.map((outcome) => sql.lit(outcome)))})),
           counted boolean generated always as (outcome is null or outcome in ('done', 'left', 'unreadable')) stored,
@@ -848,19 +850,21 @@ const migrations: Record<string, Migration> = {
       await sql`alter table spend add constraint spend_reserved_usd check (reserved_usd >= 0 and reserved_usd < 'Infinity')`.execute(db);
       await sql`alter table spend add constraint spend_cost_usd check (cost_usd >= 0 and cost_usd < 'Infinity')`.execute(db);
 
-      // Live search's limits, set here and nowhere else: what it may spend in all and in one UTC
-      // day, and the most one search can hold in the spend ledger while it runs, which every
-      // search must find room for before it starts (live.start_search). That last is measured: in
-      // December 2026 a criteria check reserved at most $0.0055, so 50 of them, the parse ($0.003)
-      // and the rerank ($0.015) come to about $0.29. Anthropic's cap is every
-      // job's (PROVIDER_CAP_USD in src/lib/spend.ts, where the owner's jobs pass it to
-      // reserve_spend); a test keeps the two equal. To change one, replace this function in a new
-      // migration.
+      // Live search's limits, set here and nowhere else: how many searches one key may run at once,
+      // what live search may spend in all and in one UTC day, and the most one search can hold in
+      // the spend ledger while it runs, which every search must find room for before it starts
+      // (live.start_search). That last is measured: in December 2026 a criteria check reserved at
+      // most $0.0055, so 50 of them, the parse ($0.003) and the rerank ($0.015) come to about
+      // $0.29. Anthropic's cap is every job's (PROVIDER_CAP_USD in src/lib/spend.ts, where the
+      // owner's jobs pass it to reserve_spend); a test keeps the two equal. To change one, replace
+      // this function in a new migration.
       await sql`
         create function live.limits()
-        returns table (total_usd double precision, day_usd double precision, search_usd double precision, anthropic_cap_usd double precision)
+        returns table (
+          link_at_once integer, total_usd double precision, day_usd double precision, search_usd double precision, anthropic_cap_usd double precision
+        )
         language sql immutable set search_path = '' as $$
-          select 3::double precision, 1.5::double precision, 0.3::double precision, 15::double precision
+          select 3, 3::double precision, 1.5::double precision, 0.3::double precision, 15::double precision
         $$`.execute(db);
 
       // Opens an access link: says whether its key works, and if it does, records when the link was
@@ -916,8 +920,8 @@ const migrations: Record<string, Migration> = {
           select * into v_limits from live.limits();
           select
             count(*) filter (where s.key_id = v_key.id and s.started_at >= v_today and s.counted),
-            count(*) filter (where s.key_id = v_key.id and s.outcome is null and s.started_at > now() - interval '5 minutes'),
-            count(*) filter (where s.outcome is null and s.started_at > now() - interval '5 minutes')
+            count(*) filter (where s.key_id = v_key.id and s.outcome is null and s.left_at is null and s.started_at > now() - interval '5 minutes'),
+            count(*) filter (where s.outcome is null and s.left_at is null and s.started_at > now() - interval '5 minutes')
           into v_key_today, v_key_running, v_running
           from live.search as s;
           select
@@ -932,7 +936,7 @@ const migrations: Record<string, Migration> = {
 
           if v_key_today >= v_key.daily_limit then
             v_refusal := 'link_day';
-          elsif v_key_running >= v_key.at_once_limit then
+          elsif v_key_running >= v_limits.link_at_once then
             v_refusal := 'link_at_once';
           elsif v_room < v_limits.search_usd then
             v_refusal := 'live_total';
@@ -959,6 +963,13 @@ const migrations: Record<string, Migration> = {
         create function live.link_daily_limit(p_key_hash bytea) returns integer
         language sql stable security definer set search_path = '' as $$
           select daily_limit from live.access_key where key_hash = p_key_hash and active
+        $$`.execute(db);
+
+      // Records that the visitor left a running search, as soon as the server sees it.
+      await sql`
+        create function live.leave_search(p_search_id integer) returns void
+        language sql security definer set search_path = '' as $$
+          update live.search set left_at = now() where id = p_search_id and outcome is null and left_at is null
         $$`.execute(db);
 
       // Logs how a running search ended. Each search ends once.
@@ -1044,6 +1055,7 @@ const migrations: Record<string, Migration> = {
       await sql`grant execute on function live.open_link(bytea) to bench_live`.execute(db);
       await sql`grant execute on function live.start_search(bytea, text) to bench_live`.execute(db);
       await sql`grant execute on function live.link_daily_limit(bytea) to bench_live`.execute(db);
+      await sql`grant execute on function live.leave_search(integer) to bench_live`.execute(db);
       await sql`
         grant execute on function live.finish_search(integer, text, double precision, double precision) to bench_live`.execute(db);
       await sql`grant execute on function live.reserve_spend(text, text, double precision) to bench_live`.execute(db);

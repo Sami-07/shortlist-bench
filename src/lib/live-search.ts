@@ -69,7 +69,12 @@ export const REFUSALS = {
   no_link: { status: 401, message: "Live search needs an invite link. The examples below work for everyone." },
   link_not_working: { status: 403, message: "This link does not work. Ask the sender for a new one." },
   link_day: { status: 429, message: "This invite link has run all of its searches for today. It can search again after midnight UTC." },
-  link_at_once: { status: 429, message: "Searches from this link are already running. Wait for one to finish, then try again." },
+  link_at_once: {
+    status: 429,
+    message:
+      "This link already has as many searches running as it may run at once. One may be a search you left or reloaded, " +
+      "which stops within a few seconds. Try again then.",
+  },
   live_busy: { status: 503, message: "Live search is busy with other searches. Try again in a minute." },
   live_day: {
     status: 503,
@@ -125,6 +130,20 @@ export type LiveSearchDeps = {
 export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, emit: (event: LiveEvent) => void, visitorLeft: AbortSignal): Promise<void> {
   const started = performance.now();
   const timeLimit = AbortSignal.timeout(SEARCH_TIME_LIMIT_MS);
+  // Tells the database the moment the visitor leaves, so the search stops counting toward its
+  // link's searches running at once while calls in flight finish. A failure is kept to report at
+  // the end, beside the search's own.
+  let leaving: Promise<unknown> = Promise.resolve(null);
+  visitorLeft.addEventListener(
+    "abort",
+    () => {
+      leaving = sql`select live.leave_search(${opened.id})`.execute(deps.live).then(
+        () => null,
+        (error: unknown) => error,
+      );
+    },
+    { once: true },
+  );
   let countedUsd = 0;
   const ledger = { live: deps.live };
   const job: Job = {
@@ -194,6 +213,8 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
     }
     if (outcome !== "left") console.error(`Live search ${opened.id} ended ${outcome}: ${errorKind(error)}`);
   }
+  const leaveError = await leaving;
+  if (leaveError !== null) console.error(`Live search ${opened.id} could not be marked as left: ${errorKind(leaveError)}`);
   await sql`select live.finish_search(${opened.id}, ${outcome}, ${performance.now() - started}, ${countedUsd})`.execute(deps.live);
 }
 

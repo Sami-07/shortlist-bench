@@ -1,4 +1,4 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { after, NextResponse, type NextRequest } from "next/server";
 import { liveDatabase, livePipelineDatabase } from "@/lib/db";
 import { readProviderEnv } from "@/lib/env";
 import { ACCESS_COOKIE, errorKind, openLiveSearch, runLiveSearch, type Opened } from "@/lib/live-search";
@@ -47,15 +47,22 @@ export async function POST(request: NextRequest) {
       const send = (event: object) => {
         if (!visitorLeft.aborted) controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
       };
-      try {
-        await runLiveSearch(deps, opened.search, send, visitorLeft);
-        if (!visitorLeft.aborted) controller.close();
-      } catch (error) {
-        // Only writing the log can fail here. The page sees the stream break and says so. The
-        // stream fails with a new error, as the database's could quote the search.
-        console.error(`Live search ${opened.search.id} could not be logged: ${errorKind(error)}`);
-        controller.error(new Error(`Live search ${opened.search.id} could not be logged`));
-      }
+      const served = (async () => {
+        try {
+          await runLiveSearch(deps, opened.search, send, visitorLeft);
+          if (!visitorLeft.aborted) controller.close();
+        } catch (error) {
+          // Only writing the log can fail here. The page sees the stream break and says so. The
+          // stream fails with a new error, as the database's could quote the search.
+          console.error(`Live search ${opened.search.id} could not be logged: ${errorKind(error)}`);
+          controller.error(new Error(`Live search ${opened.search.id} could not be logged`));
+        }
+      })();
+      // On Vercel the function ends the moment the visitor leaves (supportsCancellation in
+      // vercel.json, which makes request.signal fire then). This keeps it running until the search
+      // has let its calls in flight finish and logged its end.
+      after(() => served);
+      await served;
     },
     cancel() {
       streamCancelled.abort();

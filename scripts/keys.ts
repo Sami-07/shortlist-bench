@@ -63,7 +63,6 @@ try {
         "key.label",
         "key.active",
         "key.daily_limit",
-        "key.at_once_limit",
         "key.created_at",
         "key.first_opened_at",
         "key.last_opened_at",
@@ -84,7 +83,7 @@ try {
       const opened = key.first_opened_at === null ? "never opened" : `opened first ${key.first_opened_at.toISOString()}, last ${key.last_opened_at?.toISOString()}`;
       console.log(
         `${key.label}: ${key.active ? "active" : "revoked"}, ${key.today} of ${key.daily_limit} searches today (UTC), refused ${key.refused_today} times today, ` +
-          `${key.at_once_limit} at once, made ${key.created_at.toISOString()}, ${opened}, last search ${key.last_search?.toISOString() ?? "never"}`,
+          `made ${key.created_at.toISOString()}, ${opened}, last search ${key.last_search?.toISOString() ?? "never"}`,
       );
     }
     if (keys.length > 0) {
