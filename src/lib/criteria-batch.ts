@@ -1,0 +1,153 @@
+import { createHash } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import type { Kysely } from "kysely";
+import { z } from "zod";
+import { checkRequest, maxCheckCostUsd, MessageReply, readCheckReply, usageCall, type CheckSettings, type PersonCheck } from "./criteria-check";
+import type { Database } from "./db";
+import type { Criterion } from "./funnel-criteria";
+import { ANTHROPIC_VERSION, postWithRetry, wait } from "./http";
+import { anthropicCostUsd } from "./prices";
+import { reserveSpend, settleSpend, type Job, type ProviderCall } from "./spend";
+import type { VisibleRecord } from "./visible-record";
+
+// The criteria check through the Message Batches API, at half price, for work no one waits on.
+// It sends the same request as a live check and reads the reply the same way. A batch can take up
+// to a day, so its state is kept in a file: stopped and started again, the job finds its batch
+// and pays nothing twice.
+
+const BATCHES_URL = "https://api.anthropic.com/v1/messages/batches";
+const POLL_MS = 30_000;
+const CALL_TIMEOUT_MS = 60_000;
+const MAX_RETRIES = 6;
+
+// One person to check; customId names them in the batch (letters, digits, - and _, up to 64).
+export type BatchItem = { customId: string; query: string; criteria: Criterion[]; record: VisibleRecord };
+export type BatchDeps = {
+  fetch: typeof globalThis.fetch;
+  apiKey: string;
+  ledger: Kysely<Database>;
+  job: Job;
+  settings: CheckSettings;
+  // Where the batch's state is kept between runs of the job.
+  statePath: string;
+  sleep?: (ms: number) => Promise<void>;
+};
+
+const BatchState = z.object({ requestsHash: z.string(), reservationId: z.number(), batchId: z.string().nullable(), settled: z.boolean() });
+type BatchState = z.infer<typeof BatchState>;
+
+const BatchStatus = z.object({
+  id: z.string(),
+  processing_status: z.enum(["in_progress", "canceling", "ended"]),
+  request_counts: z.object({ processing: z.number(), succeeded: z.number(), errored: z.number(), canceled: z.number(), expired: z.number() }),
+  results_url: z.string().nullable(),
+});
+
+const ResultLine = z.object({
+  custom_id: z.string(),
+  result: z.discriminatedUnion("type", [
+    z.object({ type: z.literal("succeeded"), message: MessageReply }),
+    z.object({ type: z.literal("errored"), error: z.unknown() }),
+    z.object({ type: z.literal("canceled") }),
+    z.object({ type: z.literal("expired") }),
+  ]),
+});
+
+// Checks everyone in one batch and returns each person's check by customId, and one call per
+// answered request with latency 0: a batch's wait is not a search's latency.
+export async function batchCheck(deps: BatchDeps, items: BatchItem[]): Promise<{ checks: Map<string, PersonCheck>; calls: ProviderCall[] }> {
+  const { settings, job } = deps;
+  const sleep = deps.sleep ?? wait;
+  const headers = { "x-api-key": deps.apiKey, "anthropic-version": ANTHROPIC_VERSION };
+  const requests = items.map((item) => ({ custom_id: item.customId, params: checkRequest(settings, item.query, item.criteria, item.record) }));
+  const body = JSON.stringify({ requests });
+  const requestsHash = createHash("sha256").update(body).digest("hex");
+  // Errored, canceled and expired requests are not billed, so the batch costs at most this.
+  const ledgerSpec = {
+    provider: "anthropic" as const,
+    model: settings.model,
+    maxCostUsd: requests.reduce((sum, request) => sum + maxCheckCostUsd(settings, request.params, "batch"), 0),
+  };
+
+  let state = await readState(deps.statePath);
+  if (state && state.requestsHash !== requestsHash) throw new Error(`${deps.statePath} belongs to a different batch: use another job name`);
+  if (state?.batchId === null) {
+    throw new Error(`A batch for ${job.name} may have been created without its id being saved. Look for it in the Console, then delete ${deps.statePath}.`);
+  }
+  if (!state) {
+    const reservationId = await reserveSpend(deps.ledger, job, ledgerSpec);
+    // Saved before the batch exists, so a crash between the two is found on the next run.
+    state = { requestsHash, reservationId, batchId: null, settled: false };
+    await writeState(deps.statePath, state);
+    // Only a 429 is tried again: a batch refused with a server error may still have been made.
+    const created = await postWithRetry(deps.fetch, BATCHES_URL, headers, body, {
+      retries: MAX_RETRIES,
+      retryOn: (status) => status === 429,
+      timeoutMs: CALL_TIMEOUT_MS,
+      sleep,
+    });
+    if (created.status !== 200) throw new Error(`Creating the batch failed with HTTP ${created.status}: ${created.text.slice(0, 300)}`);
+    state = { ...state, batchId: BatchStatus.parse(JSON.parse(created.text)).id };
+    await writeState(deps.statePath, state);
+    job.log(`Created batch ${state.batchId} of ${requests.length} checks.`);
+  }
+  const batchId = state.batchId;
+  if (batchId === null) throw new Error("The batch has no id");
+
+  let status = BatchStatus.parse(JSON.parse(await getWithRetry(deps.fetch, `${BATCHES_URL}/${batchId}`, headers, sleep)));
+  while (status.processing_status !== "ended") {
+    const counts = status.request_counts;
+    job.log(`Batch ${batchId}: ${counts.processing} processing, ${counts.succeeded} succeeded, ${counts.errored} errored.`);
+    await sleep(POLL_MS);
+    status = BatchStatus.parse(JSON.parse(await getWithRetry(deps.fetch, `${BATCHES_URL}/${batchId}`, headers, sleep)));
+  }
+  if (status.results_url === null) throw new Error(`Batch ${batchId} ended with no results`);
+
+  const byId = new Map(items.map((item) => [item.customId, item]));
+  const checks = new Map<string, PersonCheck>();
+  const calls: ProviderCall[] = [];
+  let costUsd = 0;
+  const lines = (await getWithRetry(deps.fetch, status.results_url, headers, sleep)).split("\n").filter((line) => line.trim() !== "");
+  for (const line of lines) {
+    const { custom_id, result } = ResultLine.parse(JSON.parse(line));
+    const item = byId.get(custom_id);
+    if (!item) throw new Error(`Batch ${batchId} answered ${custom_id}, which it was not asked`);
+    if (result.type !== "succeeded") {
+      checks.set(custom_id, { personId: item.record.personId, outcome: "failed", problem: `the batch request ${result.type}`, results: [] });
+      continue;
+    }
+    const cost = anthropicCostUsd(settings.model, result.message.usage, "batch");
+    costUsd += cost;
+    calls.push(usageCall(settings.model, result.message.usage, cost, 0));
+    checks.set(custom_id, readCheckReply(result.message, item.criteria, item.record));
+  }
+  if (!state.settled) {
+    await settleSpend(deps.ledger, job, ledgerSpec, state.reservationId, costUsd);
+    await writeState(deps.statePath, { ...state, settled: true });
+  }
+  return { checks, calls };
+}
+
+async function readState(path: string): Promise<BatchState | null> {
+  const text = await readFile(path, "utf8").catch((error: unknown) => {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+    throw error;
+  });
+  return text === null ? null : BatchState.parse(JSON.parse(text));
+}
+
+async function writeState(path: string, state: BatchState): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, JSON.stringify(state, null, 2));
+}
+
+async function getWithRetry(fetch: typeof globalThis.fetch, url: string, headers: Record<string, string>, sleep: (ms: number) => Promise<void>): Promise<string> {
+  for (let retry = 0; ; retry++) {
+    const response = await fetch(url, { headers, signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
+    const text = await response.text();
+    if (response.status === 200) return text;
+    if ((response.status !== 429 && response.status < 500) || retry >= MAX_RETRIES) throw new Error(`GET ${url} failed with HTTP ${response.status}: ${text.slice(0, 300)}`);
+    await sleep(2 ** retry * 1000);
+  }
+}
