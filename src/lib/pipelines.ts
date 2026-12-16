@@ -21,7 +21,6 @@ export function pipelineLabel(name: string): string {
 // way a chunk matches in Keyword when it shares a word: each matching chunk past a person's best
 // adds 10%. Set on the dev set, where it is about the top 1% of chunks (docs/providers.md).
 export const MATCH_SIMILARITY = 0.55;
-// How many people of each lane's ranking Hybrid fuses.
 export const HYBRID_LANE_DEPTH = 200;
 // How many of Hybrid's top people the reranker reorders; Hybrid + rerank returns at most these.
 export const RERANK_DEPTH = 100;
@@ -58,10 +57,6 @@ export async function search(
 
   let ranked: { person_id: number; score: number }[];
   switch (request.pipeline) {
-    // The legacy baseline: Postgres full-text search over chunks, rolled up to people. A
-    // recruiter's sentence is turned into its stemmed words joined with OR, because requiring every
-    // word would match almost nobody; ts_rank then puts people who match more of the words, more
-    // often, first. A person scores their best chunk, plus 10% for each other chunk that matches.
     case "keyword":
       ranked = (
         await sql<{ person_id: number; score: number }>`
@@ -97,7 +92,6 @@ export async function search(
   };
 }
 
-// Keyword's and Vector's rankings of people fused with reciprocal rank fusion, in the database.
 async function hybrid(db: Kysely<PipelineDatabase>, query: string, embedding: string, people: number[] | null, limit: number) {
   const { rows } = await sql<{ person_id: number; score: number }>`
     select * from visible.hybrid_people(

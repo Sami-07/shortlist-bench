@@ -441,11 +441,10 @@ const migrations: Record<string, Migration> = {
       await sql`create unique index chunk_note on visible.chunk (person_id, note_seq) where kind = 'note'`.execute(db);
     },
   },
-  // Embeddings are keyed by the SHA-256 of the chunk's text, not by chunk id, and live beside the
-  // chunks rather than in them: the notes job replaces note chunks under new ids, and an embedding
-  // paid for must still find its text afterwards. visible.chunk itself is not altered. Search
-  // runs in the database as functions the pipeline login may execute, each granted on purpose
-  // and running with the caller's own rights. See docs/providers.md for the vector size.
+  // Embeddings live beside the chunks, keyed by the SHA-256 of the text rather than the chunk id:
+  // the notes job stores note chunks again under new ids, and a paid embedding must still find its
+  // text. Search runs as functions granted to the pipeline login by name, with the caller's rights.
+  // docs/providers.md says why vectors have 512 dimensions.
   "0007_vector_search": {
     async up(db) {
       await sql`set local lock_timeout = '5s'`.execute(db);
@@ -463,7 +462,10 @@ const migrations: Record<string, Migration> = {
         )`.execute(db);
       await sql`grant select on visible.chunk_embedding to bench_pipeline`.execute(db);
 
-      // Keyword, moved here unchanged from the query the pipeline used to send, so Hybrid can use it.
+      // Keyword, the legacy baseline: Postgres full-text search over chunks, rolled up to people. A
+      // recruiter's sentence is turned into its stemmed words joined with OR, because requiring every
+      // word would match almost nobody; ts_rank then puts people who match more of the words, more
+      // often, first. A person scores their best chunk, plus 10% for each other chunk that matches.
       // people limits the search to those people; null searches everyone.
       await sql`
         create function visible.keyword_people(query text, people integer[], max_people integer)
