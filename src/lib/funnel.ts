@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { PipelineDatabase } from "./db";
 import { FIRM_YEAR } from "./facts";
 import type { Criterion, CriterionField, QueryParser } from "./funnel-criteria";
-import { hybrid, rerank, type RankedPerson } from "./hybrid";
+import { rerank, vector, type RankedPerson } from "./hybrid";
 import type { ProviderCall } from "./spend";
 import type { Voyage } from "./voyage";
 
@@ -13,13 +13,13 @@ export const FunnelSettings = z.object({
   // How many people each lane hands to the merge.
   structuredDepth: z.number(),
   notesDepth: z.number(),
-  // How deep Keyword and Vector each look inside the notes lane, which fuses them as Hybrid does.
-  notesLaneDepth: z.number(),
   // How many merged people form the pool, and how many of its top the reranker reorders.
   poolSize: z.number(),
   rerankDepth: z.number(),
-  // The constant in reciprocal rank fusion: each lane adds 1 / (mergeK + rank).
+  // The constant in reciprocal rank fusion: each lane adds weight / (mergeK + rank), the notes lane
+  // with a weight of 1 and the structured lane with structuredWeight.
   mergeK: z.number(),
+  structuredWeight: z.number(),
   // What a soft criterion adds to a work-history row's score in the structured lane when it
   // matches: mustHave or niceToHave. A company detail the record lacks adds unknownShare of that,
   // since it may match.
@@ -30,10 +30,10 @@ export type FunnelSettings = z.infer<typeof FunnelSettings>;
 export const FUNNEL_SETTINGS: FunnelSettings = {
   structuredDepth: 200,
   notesDepth: 200,
-  notesLaneDepth: 200,
   poolSize: 200,
   rerankDepth: 100,
   mergeK: 60,
+  structuredWeight: 2,
   boost: { mustHave: 1, niceToHave: 0.5, unknownShare: 0.5 },
 };
 
@@ -72,13 +72,13 @@ export async function funnel(
       calls.push(call);
       return { criteria, found: await structuredLane(db, criteria, people, settings) };
     }),
-    // The notes lane is Hybrid over every chunk for the whole query, with no filter, so it finds
-    // people whose work history is stale or incomplete.
+    // The notes lane is Vector over every chunk for the whole query, with no filter, so it finds
+    // people whose work history is stale or incomplete. Keyword is left out: on the dev briefs it
+    // added people who share the query's words but not its meaning (docs/tuning.md).
     timed(deps.clock, async (calls) => {
       const { embeddings, call } = await deps.voyage.embed([query], "query");
       calls.push(call);
-      const embedding = JSON.stringify(embeddings[0]);
-      const rows = await hybrid(db, { query, embedding, people, laneDepth: settings.notesLaneDepth, limit: settings.notesDepth });
+      const rows = await vector(db, { embedding: JSON.stringify(embeddings[0]), people, limit: settings.notesDepth });
       return rows.map((row) => row.person_id);
     }),
   ]);
@@ -89,8 +89,21 @@ export async function funnel(
   const notes = notesBranch.value;
 
   const ranking = await timed(deps.clock, async (calls) => {
-    // 3. Merge the lanes into one pool.
-    const pool = mergeLanes(structured.value.found, notes.value, settings);
+    // 3. Merge the lanes into one pool. A must-have about the firm's own past searches can be met
+    // only by someone the firm has a past-search entry for, and those entries are the firm's own
+    // complete records, so everyone else leaves the pool.
+    let pool = mergeLanes(structured.value.found, notes.value, settings);
+    if (pool.length > 0 && structured.value.criteria.some((criterion) => criterion.field === "past_search" && criterion.mustHave)) {
+      const searched = await db
+        .selectFrom("visible.chunk")
+        .select("person_id")
+        .distinct()
+        .where("kind", "=", "past_search")
+        .where("person_id", "in", pool.map((person) => person.personId))
+        .execute();
+      const inPastSearches = new Set(searched.map((row) => row.person_id));
+      pool = pool.filter((person) => inPastSearches.has(person.personId));
+    }
 
     // 4. Rerank the top of the pool; the rest of the pool follows in merged order.
     const top = pool.slice(0, settings.rerankDepth).map((person) => ({ person_id: person.personId }));
@@ -155,9 +168,14 @@ async function structuredLane(
   const score = boosts.length > 0 ? sql.join(boosts, sql` + `) : sql`0::float8`;
 
   const { rows } = await sql<{ person_id: number; rank: number }>`
-    with scored as (
+    with seat as (
+      select person_id, title, company_id, start_year, end_year from visible.work_history
+      union all
+      ${noteSeats(seat)}
+    ),
+    scored as (
       select seat.person_id, max(${score})::float8 as score
-      from visible.work_history as seat
+      from seat
       join visible.company as company on company.id = seat.company_id
       where ${sql.join(filters, sql` and `)}
       group by seat.person_id
@@ -169,6 +187,26 @@ async function structuredLane(
     limit ${settings.structuredDepth}
   `.execute(db);
   return rows.map((row) => ({ personId: row.person_id, rank: row.rank }));
+}
+
+// Seats a note gives: a note that names a company the person's work history does not have, such as
+// "New job: VP Engineering at Wren Freight", is read as a seat at that company, with the note's text
+// as its title. Notes give the newest job a stale profile lacks, so the seat counts as the current
+// one. Only companies whose record meets, or lacks, every must-have company criterion are looked
+// for, so a search with no such criterion has no note seats: a name says nothing else about the job.
+function noteSeats(seat: Criterion[]): RawBuilder<unknown> {
+  const companyMustHaves = seat.filter((criterion) => criterion.mustHave && COMPANY_COLUMNS[criterion.field]);
+  const none = sql`select null::integer, null::text, null::integer, null::integer, null::integer where false`;
+  if (companyMustHaves.length === 0) return none;
+  const meets = companyMustHaves.map((criterion) => sql<boolean>`(${COMPANY_COLUMNS[criterion.field]} is null or ${rowMatches(criterion)})`);
+  // The text index finds the notes that may name the company; position() keeps those that name it exactly.
+  return sql`
+    select note.person_id, note.body, company.id, ${FIRM_YEAR}::int, null::int
+    from visible.company as company
+    join visible.chunk_search as found on found.words @@ phraseto_tsquery('english', company.name)
+    join visible.chunk as note on note.id = found.chunk_id and note.kind = 'note' and position(company.name in note.body) > 0
+    where ${sql.join(meets, sql` and `)}
+      and not exists (select from visible.work_history as held where held.person_id = note.person_id and held.company_id = company.id)`;
 }
 
 function boost(criterion: Criterion, settings: FunnelSettings): RawBuilder<number> {
@@ -230,16 +268,17 @@ const TITLE_LEVEL = sql<string>`case
   when seat.title ~* ${String.raw`\mdirector\M`} then 'Director'
 end`;
 
-// Reciprocal rank fusion of the two lanes: each adds 1 / (mergeK + rank) for the people it found,
-// so someone both lanes found ranks above someone only one found at the same place. Returns the
-// pool, best first.
-function mergeLanes(structured: StructuredEntry[], notes: number[], settings: FunnelSettings): RankedPerson[] {
+// Reciprocal rank fusion of the two lanes: each adds weight / (mergeK + rank) for the people it
+// found, so someone both lanes found ranks above someone only one found at the same place. The
+// structured lane weighs more: it matched the seat on the CRM's own fields, where the notes lane
+// found only text of a similar meaning. Returns the pool, best first.
+export function mergeLanes(structured: StructuredEntry[], notes: number[], settings: FunnelSettings): RankedPerson[] {
   const scores = new Map<number, number>();
-  const add = (personId: number, rank: number) => {
-    scores.set(personId, (scores.get(personId) ?? 0) + 1 / (settings.mergeK + rank));
+  const add = (personId: number, weight: number, rank: number) => {
+    scores.set(personId, (scores.get(personId) ?? 0) + weight / (settings.mergeK + rank));
   };
-  for (const entry of structured) add(entry.personId, entry.rank);
-  notes.forEach((personId, index) => add(personId, index + 1));
+  for (const entry of structured) add(entry.personId, settings.structuredWeight, entry.rank);
+  notes.forEach((personId, index) => add(personId, 1, index + 1));
   return [...scores]
     .map(([personId, score]) => ({ personId, score }))
     .sort((a, b) => b.score - a.score || a.personId - b.personId)

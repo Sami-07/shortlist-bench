@@ -8,7 +8,7 @@ import { writeFirm, type Firm } from "./firm";
 import type { VisiblePerson } from "./firm-visible";
 import { CHECK_SETTINGS, type CriteriaChecker, type PersonCheck } from "./criteria-check";
 import { fullFunnel } from "./full-funnel";
-import { FUNNEL_SETTINGS, funnel } from "./funnel";
+import { FUNNEL_SETTINGS, funnel, mergeLanes } from "./funnel";
 import { queryParser, QueryParseError, type Criterion, type QueryParser } from "./funnel-criteria";
 import { search } from "./pipelines";
 import { openTestDatabases } from "./test-database";
@@ -130,6 +130,29 @@ describe("the funnel", () => {
     expect(ids(result.people)).toContain(7);
   });
 
+  it("reads a newer job from a note that names a company the CRM holds, as a current seat of the structured lane", async () => {
+    await owner.insertInto("visible.company").values({ id: 6, name: "Wren Freight", industry: "logistics", stage: null, ownership: "private-equity-backed", revenue: null, headcount: "200 to 500", hq: "Denver" }).execute();
+    await owner
+      .insertInto("visible.chunk")
+      .values({ person_id: 4, kind: "note", note_seq: 1, body: "Rosa Silva · Director of Marketing · note · 2026-03-02\nNew job: VP Marketing at Wren Freight, since 2025." })
+      .execute();
+    const currentSeat: Criterion[] = [
+      { kind: "structured", field: "years", value: ["current"], mustHave: true },
+      { kind: "structured", field: "function", value: ["Marketing"], mustHave: true },
+      { kind: "structured", field: "level", value: ["VP"], mustHave: true },
+      { kind: "structured", field: "industry", value: ["logistics"], mustHave: true },
+    ];
+    const pastWindow: Criterion[] = [{ kind: "structured", field: "years", value: ["2015-2018"], mustHave: true }, ...currentSeat.slice(1)];
+
+    const now = await search(pipeline, { pipeline: "funnel", query: "VP Marketing at a logistics company", limit: 10 }, { voyage, parse: parsingAs(currentSeat) });
+    const then = await search(pipeline, { pipeline: "funnel", query: "VP Marketing at a logistics company", limit: 10 }, { voyage, parse: parsingAs(pastWindow) });
+
+    // Her profile still shows Director of Marketing at a martech company; only the note and Wren
+    // Freight's record say she is a VP at a logistics company. A note's job is a current one.
+    expect(now.detail?.lanes.structured).toEqual([4]);
+    expect(then.detail?.lanes.structured).toEqual([]);
+  });
+
   it("keeps a seat that overlaps any one of several year ranges, and none between them", async () => {
     const twoYears: Criterion[] = [
       { kind: "structured", field: "years", value: ["2011-2011", "2024-2024"], mustHave: true },
@@ -156,6 +179,38 @@ describe("the funnel", () => {
     expect(result.detail?.lanes.structured).toEqual([]);
     expect(result.detail?.lanes.notes).toContain(6);
     expect(result.people[0]?.personId).toBe(6);
+  });
+
+  it("searches the notes lane as Vector does, without Keyword", async () => {
+    // A note sharing Keyword's stems with the query ("engineers", "fintechs") makes Hybrid's order differ from Vector's.
+    await owner
+      .insertInto("visible.chunk")
+      .values({ person_id: 1, kind: "note", note_seq: 1, body: "Amara Okafor · VP Sales · note · 2026-02-11\nShe led engineers building payment systems for fintechs." })
+      .execute();
+    await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
+    const vector = await search(pipeline, { pipeline: "vector", query: PAST_SEAT_QUERY, limit: 10 }, { voyage });
+    const hybrid = await search(pipeline, { pipeline: "hybrid", query: PAST_SEAT_QUERY, limit: 10 }, { voyage });
+
+    const result = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, { voyage, parse: parsingAs(pastSeat) });
+
+    expect(ids(hybrid.people)).not.toEqual(ids(vector.people));
+    expect(result.detail?.lanes.notes).toEqual(ids(vector.people));
+  });
+
+  it("keeps only people with a past-search entry when a past search is a must-have", async () => {
+    await owner
+      .insertInto("visible.chunk")
+      .values({ person_id: 2, kind: "past_search", note_seq: null, body: "Lars Jensen · Head of Engineering · past search · 2023\nKestrel Labs – CTO (2023): finalist, not placed" })
+      .execute();
+    await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
+    const finalists: Criterion[] = [{ kind: "semantic", field: "past_search", value: ["finalist in a CTO search, not placed"], mustHave: true }];
+    const preferred: Criterion[] = [{ kind: "semantic", field: "past_search", value: ["finalist in a CTO search, not placed"], mustHave: false }];
+
+    const must = await search(pipeline, { pipeline: "funnel", query: "finalists for CTO we did not place", limit: 10 }, { voyage, parse: parsingAs(finalists) });
+    const nice = await search(pipeline, { pipeline: "funnel", query: "finalists for CTO we did not place", limit: 10 }, { voyage, parse: parsingAs(preferred) });
+
+    expect(ids(must.people)).toEqual([2]);
+    expect(ids(nice.people).length).toBeGreaterThan(1);
   });
 
   it("reranks only the top of the pool, both depths set in the funnel's settings", async () => {
@@ -346,5 +401,24 @@ describe("the funnel", () => {
     await expect(
       search(pipeline, { pipeline: "full_funnel_sonnet", query: PAST_SEAT_QUERY, limit: 10 }, { voyage, parse: parsingAs(pastSeat) }),
     ).rejects.toThrow(/needs a query parser and a criteria checker/);
+  });
+});
+
+describe("the funnel's merge", () => {
+  const settings = { ...FUNNEL_SETTINGS, mergeK: 60, structuredWeight: 2, poolSize: 10 };
+
+  it("weighs a structured-lane place twice a notes-lane place, so the lane that matched the seat leads", () => {
+    // Person 1 is first in the structured lane only, person 2 first in the notes lane only.
+    const pool = mergeLanes([{ personId: 1, rank: 1 }], [2], settings);
+
+    expect(pool.map((person) => person.personId)).toEqual([1, 2]);
+    expect(pool[0]?.score).toBeCloseTo(2 / 61, 12);
+    expect(pool[1]?.score).toBeCloseTo(1 / 61, 12);
+  });
+
+  it("keeps the pool to its size", () => {
+    const pool = mergeLanes([], [1, 2, 3, 4], { ...settings, poolSize: 3 });
+
+    expect(pool.map((person) => person.personId)).toEqual([1, 2, 3]);
   });
 });

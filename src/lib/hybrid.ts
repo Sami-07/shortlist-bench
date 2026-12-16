@@ -3,7 +3,7 @@ import type { PipelineDatabase } from "./db";
 import type { ProviderCall } from "./spend";
 import type { Voyage } from "./voyage";
 
-// Hybrid search and the reranker, shared by the Hybrid pipelines and the funnel's notes lane.
+// Vector, Hybrid and the reranker, shared by those pipelines and the funnel.
 
 // A chunk counts as matching a query in Vector when its cosine similarity is at least this, the
 // way a chunk matches in Keyword when it shares a word: each matching chunk past a person's best
@@ -12,6 +12,14 @@ import type { Voyage } from "./voyage";
 export const MATCH_SIMILARITY = 0.65;
 
 export type RankedPerson = { personId: number; score: number };
+
+// People ranked by how close their chunks' embeddings are to the query's.
+export async function vector(db: Kysely<PipelineDatabase>, search: { embedding: string; people: number[] | null; limit: number }) {
+  const { rows } = await sql<{ person_id: number; score: number }>`
+    select * from visible.vector_people(${search.embedding}::extensions.halfvec, ${MATCH_SIMILARITY}, ${search.people}::integer[], ${search.limit})
+  `.execute(db);
+  return rows;
+}
 
 // Keyword and Vector each look laneDepth people deep; their fusion returns the top limit.
 export async function hybrid(

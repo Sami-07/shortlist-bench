@@ -4,7 +4,7 @@ import type { CriteriaChecker, PersonCheck } from "./criteria-check";
 import { fullFunnel } from "./full-funnel";
 import { funnel } from "./funnel";
 import type { QueryParser } from "./funnel-criteria";
-import { hybrid, MATCH_SIMILARITY, rerank, type RankedPerson } from "./hybrid";
+import { hybrid, rerank, vector, type RankedPerson } from "./hybrid";
 import type { SearchDetail } from "./search-detail";
 import type { ProviderCall } from "./spend";
 import type { Voyage } from "./voyage";
@@ -106,15 +106,9 @@ export async function search(
         `.execute(db)
       ).rows;
       break;
-    case "vector": {
-      const embedding = await embedQuery();
-      ranked = (
-        await sql<{ person_id: number; score: number }>`
-          select * from visible.vector_people(${embedding}::extensions.halfvec, ${MATCH_SIMILARITY}, ${people}::integer[], ${request.limit})
-        `.execute(db)
-      ).rows;
+    case "vector":
+      ranked = await vector(db, { embedding: await embedQuery(), people, limit: request.limit });
       break;
-    }
     case "hybrid":
       ranked = await hybrid(db, { query: request.query, embedding: await embedQuery(), people, laneDepth: HYBRID_LANE_DEPTH, limit: request.limit });
       break;
