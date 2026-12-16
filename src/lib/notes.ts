@@ -438,35 +438,8 @@ function waysToSay(fact: FactData, payK: number): { plain: string; indirect: str
         ],
       };
     }
-    case "next seat": {
-      // Half of all people want the level they already hold, so a wording must be true from any
-      // level and must not reveal the person's current one.
-      const area = fact.function === "Customer Success" ? "customer success" : fact.function.toLowerCase();
-      const team = `${/^[aeiou]/.test(area) ? "an" : "a"} ${area} team`;
-      const indirect: Record<Level, string[]> = {
-        "C-level": [
-          `Without writing the title or its letters, say that the role the person wants next is the most senior ${area} job at a company, the one that reports to the chief executive. ${own}`,
-          `Without writing the title or its letters, say that the person wants to run all of ${area} at a company next, reporting to the CEO. ${own}`,
-        ],
-        SVP: [
-          `Without writing the title, say in a sentence that the next role the person wants is a senior vice president's job in charge of ${area}. ${own}`,
-          `Without writing the title, say that the person wants to lead ${area} next as a senior vice president. ${own}`,
-        ],
-        VP: [
-          `Without writing the title, say that the person wants to run ${area} next as a vice president. ${own}`,
-          `Without writing the title, say in a sentence that the next role the person wants is a vice president's job in charge of ${area}. ${own}`,
-        ],
-        "Senior Director": [
-          `Without writing the title, say that the person wants to lead ${area} next as a senior director. ${own}`,
-          `Without writing the title, say that the role the person wants next is at senior director level, in ${area}. ${own}`,
-        ],
-        Director: [
-          `Without writing the title, say that the person wants to run ${team} next as its director. ${own}`,
-          `Without writing the title, say that the role the person wants next is at director level, in ${area}. ${own}`,
-        ],
-      };
-      return { plain: `Write that the person wants this role next, named with one of the titles listed.`, indirect: indirect[fact.level] };
-    }
+    case "next seat":
+      return { plain: `Write that the person wants this role next, named with one of the titles listed.`, indirect: nextSeatWordings(fact).map((wording) => wording.how) };
     case "company": {
       const words = DETAIL_WORDS[fact.value] ?? (fact.attribute === "revenue" ? `"${fact.value} in revenue"` : `"${fact.value}"`);
       return {
@@ -494,6 +467,37 @@ function waysToSay(fact: FactData, payK: number): { plain: string; indirect: str
       };
     }
   }
+}
+
+// Each way to put a wanted role another way, with the sentence it asks the writer for, which a
+// reader may quote back. Half of all people want the level they already hold, so a wording must
+// be true from any level and must not reveal the person's current one.
+export function nextSeatWordings(role: { function: JobFunction; level: Level }): { how: string; said: string }[] {
+  const area = role.function === "Customer Success" ? "customer success" : role.function.toLowerCase();
+  const team = `${/^[aeiou]/.test(area) ? "an" : "a"} ${area} team`;
+  const sayings: Record<Level, [lead: string, said: string][]> = {
+    "C-level": [
+      ["Without writing the title or its letters, say that", `the role the person wants next is the most senior ${area} job at a company, the one that reports to the chief executive`],
+      ["Without writing the title or its letters, say that", `the person wants to run all of ${area} at a company next, reporting to the CEO`],
+    ],
+    SVP: [
+      ["Without writing the title, say in a sentence that", `the next role the person wants is a senior vice president's job in charge of ${area}`],
+      ["Without writing the title, say that", `the person wants to lead ${area} next as a senior vice president`],
+    ],
+    VP: [
+      ["Without writing the title, say that", `the person wants to run ${area} next as a vice president`],
+      ["Without writing the title, say in a sentence that", `the next role the person wants is a vice president's job in charge of ${area}`],
+    ],
+    "Senior Director": [
+      ["Without writing the title, say that", `the person wants to lead ${area} next as a senior director`],
+      ["Without writing the title, say that", `the role the person wants next is at senior director level, in ${area}`],
+    ],
+    Director: [
+      ["Without writing the title, say that", `the person wants to run ${team} next as its director`],
+      ["Without writing the title, say that", `the role the person wants next is at director level, in ${area}`],
+    ],
+  };
+  return sayings[role.level].map(([lead, said]) => ({ how: `${lead} ${said}. Use your own words.`, said }));
 }
 
 // Who the person has in a city, for pointing at it through a part of it.

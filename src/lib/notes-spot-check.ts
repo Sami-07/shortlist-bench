@@ -76,9 +76,9 @@ export async function runSpotCheck(deps: SpotCheckDeps, notes: SpotNote[]): Prom
 // clearly is a matter of style, which the notes job's own reading gates. Haiku also lists a job
 // with no function and no level, such as "her current job": that states no fact (a company name
 // that should not be there is the word scan's to find).
-export function spotFindings(reading: NoteReading, note: NoteInput): Finding[] {
+export function spotFindings(reading: NoteReading, note: NoteInput, name: string): Finding[] {
   const jobs = reading.jobs.filter((job) => job.function !== "not stated" || job.level !== "not stated");
-  return compareReading({ ...reading, jobs }, note).filter((finding) => finding.kind !== "unclear sentence");
+  return compareReading({ ...reading, jobs }, note, name).filter((finding) => finding.kind !== "unclear sentence");
 }
 
 // The reply to one note could not be used; other notes can still be read.

@@ -384,7 +384,7 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
       for (;;) {
         const reads = readings.filter(answered).map((reading) => readReading(reading, input));
         for (const read of reads) {
-          if (read.ok) return input.notes.flatMap((note) => compareReading(read.readings.get(note.seq) ?? EMPTY_READING, note).map((finding) => inNote(note.seq, finding)));
+          if (read.ok) return input.notes.flatMap((note) => compareReading(read.readings.get(note.seq) ?? EMPTY_READING, note, input.name).map((finding) => inNote(note.seq, finding)));
         }
         if (reads.length >= MAX_READINGS) return ["the blind check gave no usable reading", ...reads.flatMap((read) => (read.ok ? [] : read.problems))];
         await callHive(record, readings, () => ({ startedAt: new Date(now()).toISOString() }), readingPrompt(input.name, toRead), MAX_READING_TOKENS, READING_TEMPERATURE);

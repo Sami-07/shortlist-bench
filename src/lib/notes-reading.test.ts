@@ -28,7 +28,7 @@ const note = (facts: FactDetail[], smallTalk: string | null): NoteInput => ({
   opening: "Open with the person's first name.",
 });
 const compare = (reading: Partial<NoteReading>, facts: FactDetail[], smallTalk: string | null = null) =>
-  compareReading({ ...nothing, ...reading }, note(facts, smallTalk)).map((finding) => `${finding.problem} ${finding.kind}`);
+  compareReading({ ...nothing, ...reading }, note(facts, smallTalk), "Mina Okafor").map((finding) => `${finding.problem} ${finding.kind}`);
 
 const say = { say: "indirect" as const, how: "" };
 const seat: FactDetail = { kind: "seat", company: "Kestrelmead Labs", function: "Engineering", level: "VP", startYear: 2021, endYear: null, held: "now", newMove: false, ...say };
@@ -202,6 +202,10 @@ describe("comparing a blind reading of a note with its plan", () => {
     expect(compare({ ...wants, step_up: ["he wants to lead finance next as a senior director."] }, [wantsSeniorDirector])).toEqual([]);
     expect(compare({ ...wants, step_up: ["Longer term he wants to lead finance next as a senior director"] }, [wantsSeniorDirector])).toEqual(["added step up"]);
     expect(compare({ ...wants, step_up: ["wants to finally lead finance as a senior director"] }, [wantsSeniorDirector])).toEqual(["added step up"]);
+    expect(compare({ ...wants, step_up: ["Mina wants to lead finance next as a senior director"] }, [wantsSeniorDirector])).toEqual([]);
+    expect(compare({ ...wants, step_up: ["Mina Okafor wants to lead finance next as a senior director."] }, [wantsSeniorDirector])).toEqual([]);
+    expect(compare({ ...wants, step_up: ["Longer term Mina wants to lead finance next as a senior director"] }, [wantsSeniorDirector])).toEqual(["added step up"]);
+    expect(compare({ ...wants, step_up: ["Nadia wants to lead finance next as a senior director"] }, [wantsSeniorDirector])).toEqual(["added step up"]);
   });
 
   it("does not count the note's own topics, an empty item, or a moving hint that belongs to a planned move", () => {

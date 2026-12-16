@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CITIES, FUNCTIONS, LEVELS, OWNERSHIPS, REASONS, REVENUE_BANDS, SEARCH_STAGES, STAGES, type City } from "./facts";
-import { CITY_POINTERS, cityNames, RELATIONS, type FactDetail, type NoteInput } from "./notes";
+import { CITY_POINTERS, cityNames, nextSeatWordings, RELATIONS, type FactDetail, type NoteInput } from "./notes";
+import { escape } from "./notes-scan";
 
 // A blind reading of one note: the tested facts it states, read without its plan, in the same
 // closed vocabulary as the hidden facts, so code can compare it with the plan exactly. The notes
@@ -190,7 +191,7 @@ function relocationCity(place: string): City | typeof UNCLEAR | null {
 
 // Compares a reading with the note's plan: planned facts the reading lacks are lost, and facts it
 // holds that the plan does not are added.
-export function compareReading(reading: NoteReading, note: NoteInput): Finding[] {
+export function compareReading(reading: NoteReading, note: NoteInput, name: string): Finding[] {
   const findings: Finding[] = [];
   const add = (kind: string, detail: string) => findings.push({ problem: "added", kind, detail });
   const lose = (kind: string, detail: string) => findings.push({ problem: "lost", kind, detail });
@@ -294,12 +295,10 @@ export function compareReading(reading: NoteReading, note: NoteInput): Finding[]
   const climbs = seats.some((low) => seats.some((high) => high.startYear > low.startYear && LEVELS.indexOf(high.level) > LEVELS.indexOf(low.level)));
   // The writer's own wording for a wanted role, such as "wants to lead finance next as a senior
   // director", says only what the role is, so a reader taking it as a step up is wrong. Only those
-  // exact words are let through; anything added to them still counts.
-  const bare = (words: string) => words.trim().toLowerCase().replace(/[.!]$/, "").replace(/\b(?:he|she)\b/g, "the person").replace(/^the person /, "");
-  const given = facts.flatMap((fact) => {
-    const said = fact.kind === "next seat" ? fact.how.match(/say (?:in a sentence )?that (.+?)\. Use your own words\.$/)?.[1] : undefined;
-    return said === undefined ? [] : [bare(said)];
-  });
+  // exact words are let through, with the person named any way; anything added to them still counts.
+  const person = new RegExp(`\\b(?:he|she|${escape(name)}|${escape(name.split(" ")[0] ?? name)})\\b`, "gi");
+  const bare = (words: string) => words.trim().replace(/[.!]$/, "").replace(person, "the person").toLowerCase().replace(/^the person /, "");
+  const given = facts.flatMap((fact) => (fact.kind === "next seat" ? nextSeatWordings(fact).filter((wording) => wording.how === fact.how).map((wording) => bare(wording.said)) : []));
   if (!climbs) for (const words of reading.step_up) if (!given.includes(bare(words))) add("step up", words);
   for (const words of reading.implied_jobs) add("implied job", words);
   for (const sentence of reading.unclear_sentences) if (sentence.trim() !== "") add("unclear sentence", sentence);

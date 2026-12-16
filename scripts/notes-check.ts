@@ -168,7 +168,7 @@ try {
   );
   for (const result of readings) {
     const note = people.find((person) => person.id === result.note.personId)?.notes.find((entry) => entry.input.seq === result.note.seq);
-    if (note) note.spot = spotFindings(result.reading, note.input);
+    if (note) note.spot = spotFindings(result.reading, note.input, result.note.name);
   }
 
   console.log("Counting the tokens of each visible record");

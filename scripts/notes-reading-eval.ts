@@ -80,7 +80,7 @@ try {
     );
     const judged = run.results.flatMap((result) => {
       const testCase = cases[result.note.personId - 1];
-      return testCase ? [{ testCase, findings: spotFindings(result.reading, noteOf(testCase)).map((finding) => `${finding.problem} ${finding.kind}: ${finding.detail}`), costUsd: result.costUsd }] : [];
+      return testCase ? [{ testCase, findings: spotFindings(result.reading, noteOf(testCase), testCase.name).map((finding) => `${finding.problem} ${finding.kind}: ${finding.detail}`), costUsd: result.costUsd }] : [];
     });
     const bad = judged.filter((result) => result.testCase.error !== null);
     const good = judged.filter((result) => result.testCase.error === null);
@@ -130,7 +130,7 @@ try {
       if (!read.ok) return { reading: read.problems.map((problem) => `unusable reading: ${problem}`), scan };
       const reading = read.readings.get(1);
       if (!reading) return { reading: ["unusable reading: no reading of the note"], scan };
-      return { reading: compareReading(reading, note).map((finding) => `${finding.problem} ${finding.kind}: ${finding.detail}`), scan };
+      return { reading: compareReading(reading, note, testCase.name).map((finding) => `${finding.problem} ${finding.kind}: ${finding.detail}`), scan };
     };
 
     const results: { testCase: ReadingCase; findings: { reading: string[]; scan: string[] } }[] = [];

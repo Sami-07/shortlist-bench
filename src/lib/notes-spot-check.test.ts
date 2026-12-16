@@ -140,7 +140,7 @@ describe("the spot check's findings", () => {
   };
 
   it("counts facts that leaked in or got lost, and leaves how clearly a sentence reads to the notes job", () => {
-    const kinds = (reading: NoteReading) => spotFindings(reading, note).map((finding) => `${finding.problem} ${finding.kind}`);
+    const kinds = (reading: NoteReading) => spotFindings(reading, note, "Ada Moreno").map((finding) => `${finding.problem} ${finding.kind}`);
     expect(kinds({ ...nothing, pay_k: [275], unclear_sentences: ["Her expected pay is 275."] })).toEqual([]);
     expect(kinds({ ...nothing, unclear_sentences: ["Her expected pay is 275."] })).toEqual(["lost pay"]);
     expect(kinds({ ...nothing, pay_k: [275], job_search: "settled" })).toEqual(["added job search"]);
@@ -148,7 +148,7 @@ describe("the spot check's findings", () => {
 
   it("takes a job read with no function and no level, such as 'her current job', as no fact", () => {
     const job = { company: "her current employer (not named)", start_year: null, end_year: null, current: true };
-    const kinds = (jobs: NoteReading["jobs"]) => spotFindings({ ...nothing, pay_k: [275], jobs }, note).map((finding) => `${finding.problem} ${finding.kind}`);
+    const kinds = (jobs: NoteReading["jobs"]) => spotFindings({ ...nothing, pay_k: [275], jobs }, note, "Ada Moreno").map((finding) => `${finding.problem} ${finding.kind}`);
     expect(kinds([{ ...job, function: "not stated", level: "not stated" }])).toEqual([]);
     expect(kinds([{ ...job, function: "Finance", level: "not stated" }])).toEqual(["added job"]);
     expect(kinds([{ ...job, function: "not stated", level: "Director" }])).toEqual(["added job"]);

@@ -53,7 +53,7 @@ const LABEL = /(?:^|[.;\n]\s*)(?:summary|impressions?|small talk|search(?: statu
 // English words that are also first names or surnames in the firm, so a lower-case one is no slip.
 const NAME_WORDS = new Set(["Grace", "Ruth", "Park", "Tan"]);
 
-const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export const mentions = (text: string, name: string, flags = "i") => new RegExp(`(^|[^A-Za-z])${escape(name)}($|[^A-Za-z])`, flags).test(text);
 
 const RANGE = /\$\s?(\d{2,3}(?:\.\d+)?)\s?(?:k|K)?\s?(?:-|–|to)\s?\$?\s?(\d{2,3}(?:\.\d+)?)\s?(?:k|K)\b/g;
