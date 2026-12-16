@@ -72,7 +72,7 @@ type Connections = {
 const BENCH_LOCK = 51_840;
 // Searched once by each pipeline, untimed, before a run's searches. It is not a brief, so no
 // brief's own pages are read into memory for it.
-const WARM_UP_QUERY = "an experienced leader open to a new role";
+export const WARM_UP_QUERY = "an experienced leader open to a new role";
 
 // Runs every brief through every pipeline and saves the scored run. Pipelines search with their
 // own connection; the answer keys are read and the scores written with the owner's. A run limited
