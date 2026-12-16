@@ -1,9 +1,9 @@
 import type { Kysely } from "kysely";
 import { z } from "zod";
-import type { Database, SiteDatabase } from "./db";
-import { EvidenceSource, SearchDetail } from "./search-detail";
+import type { Database, PipelineDatabase, SiteDatabase } from "./db";
+import { EvidenceSource, SearchDetail, type CheckedPerson } from "./search-detail";
 import { ProviderCall } from "./spend";
-import type { RecordPart } from "./visible-record";
+import { readRecords, type RecordPart } from "./visible-record";
 
 // One part of a person's visible record exactly as the criteria check read it (src/lib/visible-record.ts).
 const StoredPart = z.object({ id: z.string(), evidence: EvidenceSource, heading: z.string(), text: z.string() }) satisfies z.ZodType<RecordPart>;
@@ -31,6 +31,27 @@ export const StoredExample = z.object({
   commit: z.string(),
 });
 export type StoredExample = z.infer<typeof StoredExample>;
+
+// How many people of an example's ranking the page shows.
+export const SHOWN_PEOPLE = 20;
+
+// The first people of the final ranking, with their records exactly as the criteria check read
+// them. Read through the pipeline's login, which cannot read hidden facts.
+export async function showPeople(pipeline: Kysely<PipelineDatabase>, checked: CheckedPerson[]): Promise<ShownPerson[]> {
+  const ids = checked
+    .toSorted((a, b) => a.rank - b.rank)
+    .slice(0, SHOWN_PEOPLE)
+    .map((person) => person.personId);
+  if (ids.length === 0) return [];
+  const records = await readRecords(pipeline, ids);
+  const people = await pipeline.selectFrom("visible.person").select(["id", "headline"]).where("id", "in", ids).execute();
+  return ids.map((personId) => {
+    const record = records.get(personId);
+    const headline = people.find((person) => person.id === personId)?.headline;
+    if (!record || headline === undefined) throw new Error(`Person ${personId} has no visible record`);
+    return { personId, name: record.name, headline, parts: record.parts };
+  });
+}
 
 export async function readExamples(site: Kysely<SiteDatabase>): Promise<StoredExample[]> {
   const rows = await site.selectFrom("bench.example").select("example").orderBy("position").execute();

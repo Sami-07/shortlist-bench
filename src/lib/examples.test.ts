@@ -1,7 +1,10 @@
 import { sql } from "kysely";
 import { describe, expect, it } from "vitest";
-import { readExamples, replaceExamples, type StoredExample } from "./examples";
+import { BRIEFS } from "./briefs";
+import { readExamples, replaceExamples, showPeople, type StoredExample } from "./examples";
+import { writeFirm } from "./firm";
 import { openTestDatabases } from "./test-database";
+import { fixture } from "./test-firm";
 
 // A stored example as the examples command saves it, for one person checked against one criterion.
 const exampleOf = (briefId: string): StoredExample => ({
@@ -36,6 +39,42 @@ const exampleOf = (briefId: string): StoredExample => ({
   usage: [{ provider: "anthropic", model: "claude-haiku-5-5", inputTokens: 900, outputTokens: 120, costUsd: 0.0015, latencyMs: 900, excludedMs: 0 }],
   madeAt: "2026-12-17T08:00:00.000Z",
   commit: "abc1234",
+});
+
+describe("the people an example shows", () => {
+  const checkedAt = (personId: number, rank: number) => ({
+    personId,
+    rank,
+    rerankScore: 0.5,
+    outcome: "checked" as const,
+    problem: null,
+    results: [],
+    passesMustHaves: false,
+  });
+
+  it("are in the order of the final ranking, each with their whole visible record read through the pipeline login", async () => {
+    const { owner, pipeline, close } = await openTestDatabases();
+    await writeFirm(owner, fixture, BRIEFS);
+
+    const shown = await showPeople(pipeline, [checkedAt(3, 3), checkedAt(2, 1), checkedAt(4, 2)]);
+
+    expect(shown.map((person) => person.personId)).toEqual([2, 4, 3]);
+    expect(shown[0]).toMatchObject({ personId: 2, name: "Lars Jensen", headline: "Head of Engineering at Garnet Systems" });
+    expect(shown[0]?.parts.map((part) => part.id)).toEqual(["profile"]);
+    await close();
+  });
+
+  it("hold none of the hidden facts the visible record lacks", async () => {
+    const { owner, pipeline, close } = await openTestDatabases();
+    await writeFirm(owner, fixture, BRIEFS);
+
+    const [lars] = await showPeople(pipeline, [checkedAt(2, 1)]);
+
+    // Garnet Systems is truly a Series C company with $50-100M revenue; its visible record has neither.
+    expect(JSON.stringify(lars)).toContain("Garnet Systems");
+    expect(JSON.stringify(lars)).not.toMatch(/Series C|\$50-100M/);
+    await close();
+  });
 });
 
 describe("stored example searches", () => {
