@@ -225,6 +225,7 @@ describe("the word scan's wording rules", () => {
     expect(kinds(scanWith(`Her sister lives in Haight-Ashbury and she would move there. ${filler}`, [sanFrancisco]))).toEqual([]);
     expect(kinds(scanWith(`Her sister lives in Haight-Ashbury and she would move there; Ashbury came up too. ${filler}`, [sanFrancisco]))).toEqual(["added company"]);
     expect(kinds(scanWith(`Her sister lives in Haight-Ashbury and she would move there, near Ashbury Solutions. ${filler}`, [sanFrancisco]))).toEqual(["added company"]);
+    expect(kinds(scanWith(`Her sister lives in Haight-Ashbury and she would move there; she admires Haight-Ashbury Solutions. ${filler}`, [sanFrancisco]))).toEqual(["added company"]);
   });
 });
 

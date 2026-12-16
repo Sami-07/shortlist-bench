@@ -78,20 +78,22 @@ export function scanNote(text: string, note: NoteInput, person: { name: string; 
 
   const plannedCompanies = new Set(note.facts.flatMap((fact) => (fact.kind === "seat" || fact.kind === "candidacy" || fact.kind === "company" ? [fact.company] : [])));
   for (const company of plannedCompanies) if (!mentions(text, company)) miss("company", company);
-  // A planned company's first word may start another company's name too, and a city's other name
-  // may hold one ("Haight-Ashbury"), so those are taken out before looking for the others. The
+  // A planned company's first word may start another company's name too, so planned names are
+  // taken out before looking for the others. A city's other name may hold a company's first word
+  // ("Haight-Ashbury"), so places are also taken out before looking for a first word alone; the
   // places themselves are checked below.
+  const unplanned = [...plannedCompanies].reduce((remaining, company) => remaining.replace(new RegExp(escape(company), "gi"), " "), text);
   const rest = CITIES.flatMap(cityNames).reduce(
     (remaining, place) => remaining.replace(new RegExp(`(?<![A-Za-z])${escape(place)}(?![A-Za-z])`, "g"), " "),
-    [...plannedCompanies].reduce((remaining, company) => remaining.replace(new RegExp(escape(company), "gi"), " "), text),
+    unplanned,
   );
   // Either test needs the company's first word as a whole word, so the words present are looked up
   // first: a firm-wide scan reads 60,000 notes against 3,000 companies.
-  const present = new Set(rest.toLowerCase().split(/[^a-z]+/));
+  const present = new Set(unplanned.toLowerCase().split(/[^a-z]+/));
   for (const company of allCompanies) {
     const first = company.split(" ")[0] ?? company;
     if (plannedCompanies.has(company) || (/^[A-Za-z]+$/.test(first) && !present.has(first.toLowerCase()))) continue;
-    if (mentions(rest, company) || mentions(rest, first, "")) add("company", company);
+    if (mentions(unplanned, company) || mentions(rest, first, "")) add("company", company);
   }
 
   const plannedYears = new Set(
