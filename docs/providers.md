@@ -256,7 +256,7 @@ a median cosine similarity of 0.24 to 0.35 with the sample's chunks, a 99th perc
 people in 100 top-10 places, so check again on the full firm.
 
 **Checked again on the full firm (2026-12-16), now 0.65.** This is a separate sweep, run on the dev set while the
-value was being chosen; the pipelines' scores to quote are those of the final run below. Over all 20,000 people, a dev sentence has a median
+value was being chosen; the pipelines' scores to quote are those of run 11, below. Over all 20,000 people, a dev sentence has a median
 similarity of 0.24 to 0.34 with the firm's chunks, a 99th percentile of 0.41 to 0.61 and a best of 0.59 to 0.74, and
 0.55 or more holds 0.01% to 3.7% of chunks. Mean over the 10 dev briefs (Hybrid uses the same value for its Vector
 lane):
@@ -308,6 +308,24 @@ seconds on the free plan, most of it working out the text vectors. Creating the 
 writes until the commit, and dropping the old index at the end locked it against reads too, briefly, until the commit;
 with `lock_timeout` at 5 seconds, a lock it could not get in time would have rolled the whole migration back. The
 database went from 269 MB to 320 MB: `chunk_search` takes 78 MB with its indexes, and the dropped index freed 27 MB.
+
+**End to end, in a saved run.** The figures above are database time only. Run 11 (dev set, all five pipelines,
+commit `a8041de`, 2026-12-17) timed each search end to end from the machine running the benchmark, after one untimed
+warm-up search per pipeline and with the pipeline order rotated from brief to brief:
+
+| Pipeline | Precision in the top 10 | In the top 30 | Recall in the top 100 | Median latency | 95th percentile | Cost of 10 searches |
+| --- | --- | --- | --- | --- | --- | --- |
+| Keyword | 0.28 | 0.220 | 0.301 | 1.2 s | 4.5 s | $0 |
+| Vector | 0.53 | 0.373 | 0.521 | 5.3 s | 7.9 s | $0.000007 |
+| Hybrid | 0.47 | 0.353 | 0.462 | 4.3 s | 9.2 s | $0.000007 |
+| Hybrid + rerank | 0.62 | 0.440 | 0.462 | 6.0 s | 10.3 s | $0.032 |
+| Funnel retrieval | 0.67 | 0.533 | 0.713 | 8.0 s | 13.2 s | $0.035 |
+
+The end-to-end times are far above the database-only ones, and the warm-up did not close the gap: Vector took 1.8 to
+8.2 seconds from brief to brief. The free plan's shared database does not keep the 103 MB of embeddings and the 78 MB
+of `chunk_search` in memory between searches, so most searches read them from disk again, and how long that takes
+depends on the shared machine at the time. The paid calls add their own time: a median of 0.4 seconds to embed the
+query, 1.1 seconds for a rerank and 1.8 seconds for the funnel's Haiku parse.
 
 **No HNSW index.** Exact search over the firm's 84,000 chunks is affordable: about 0.28 seconds in the database. An
 HNSW index on them, at an estimated 110 to 130 MB, would take the database from 320 MB to about 430 to 450 MB of the
