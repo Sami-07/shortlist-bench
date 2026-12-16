@@ -6,8 +6,9 @@ import { CheckOutcome } from "./search-detail";
 
 // How a judge did on the judge check's pairs, in the shape the database stores for the site.
 
-// One pair as judged: the criterion's truth by hidden facts and the judge's verdict, or null when
-// its reply about that person was refused, cut off or could not be read.
+// One pair as judged: the criterion's truth by hidden facts and the verdict the judge gave, or null
+// when its reply about that person was refused, cut off or could not be read. A pass counts as a
+// pass even when its quote is not in the record; unproven marks such a pass.
 export const JudgedPair = z.object({
   searchId: z.string(),
   personId: z.number(),
@@ -17,6 +18,7 @@ export const JudgedPair = z.object({
   evidence: z.enum(["notes", "profile", "past_search"]),
   truth: z.boolean(),
   verdict: z.boolean().nullable(),
+  unproven: z.boolean(),
 });
 export type JudgedPair = z.infer<typeof JudgedPair>;
 
@@ -24,9 +26,12 @@ export type JudgedPair = z.infer<typeof JudgedPair>;
 export const Rate = z.object({ count: z.number(), of: z.number(), value: z.number().nullable(), low: z.number().nullable(), high: z.number().nullable() });
 export type Rate = z.infer<typeof Rate>;
 
-// pairs counts every pair; judged only those with a verdict. False passes are counted over the
-// false pairs judged, false fails over the true pairs judged.
-export const Split = z.object({ pairs: z.number(), judged: z.number(), accuracy: Rate, falsePass: Rate, falseFail: Rate });
+// A pair with no verdict is wrong: it counts against accuracy. It stays among the false or true
+// pairs the two error rates are taken over, but is neither a false pass nor a false fail, so the
+// error rates count only wrong verdicts given, and 1 - accuracy = (false passes + false fails +
+// no verdict) / pairs. unprovenPasses counts the passes whose quote is not in the record, right
+// or wrong.
+export const Split = z.object({ pairs: z.number(), noVerdict: z.number(), unprovenPasses: z.number(), accuracy: Rate, falsePass: Rate, falseFail: Rate });
 export type Split = z.infer<typeof Split>;
 
 export const JudgeScore = Split.extend({ byField: z.record(z.string(), Split), byEvidence: z.record(z.string(), Split) });
@@ -35,26 +40,43 @@ export type JudgeScore = z.infer<typeof JudgeScore>;
 const Z_95 = 1.96;
 
 // Wilson's score interval: unlike the plain p plus or minus 1.96 standard errors, it never leaves
-// 0 to 1 and stays honest near them, where a good judge's accuracy sits.
-export function rate(count: number, of: number): Rate {
+// 0 to 1 and stays honest near them, where a good judge's accuracy sits. size is how many
+// independent pairs the count is worth (effectiveSize); it is of when every pair is independent.
+export function rate(count: number, of: number, size: number): Rate {
   if (of === 0) return { count, of, value: null, low: null, high: null };
   const p = count / of;
-  const shrink = 1 + (Z_95 * Z_95) / of;
-  const centre = (p + (Z_95 * Z_95) / (2 * of)) / shrink;
-  const half = (Z_95 * Math.sqrt((p * (1 - p)) / of + (Z_95 * Z_95) / (4 * of * of))) / shrink;
+  const shrink = 1 + (Z_95 * Z_95) / size;
+  const centre = (p + (Z_95 * Z_95) / (2 * size)) / shrink;
+  const half = (Z_95 * Math.sqrt((p * (1 - p)) / size + (Z_95 * Z_95) / (4 * size * size))) / shrink;
   return { count, of, value: p, low: Math.max(0, centre - half), high: Math.min(1, centre + half) };
 }
 
+const callOf = (pair: JudgedPair) => `${pair.searchId} ${pair.personId}`;
+
+// How many independent pairs these pairs are worth. The pairs of one call are one reply about one
+// person, so they can be right or wrong together. At worst every call's pairs all go the same way,
+// and then pairs counted m1, m2, ... per call are worth (m1 + m2 + ...)^2 / (m1^2 + m2^2 + ...)
+// independent ones (Kish's effective sample size): the number of calls when each gives the same
+// number of pairs, and every pair when each call gives one, as in a split by field. An interval at
+// this size is never too narrow, though it can be wider than needed.
+export function effectiveSize(pairs: JudgedPair[]): number {
+  const perCall = [...Map.groupBy(pairs, callOf).values()].map((members) => members.length);
+  const total = perCall.reduce((sum, count) => sum + count, 0);
+  const squares = perCall.reduce((sum, count) => sum + count * count, 0);
+  return squares === 0 ? 0 : (total * total) / squares;
+}
+
 function split(pairs: JudgedPair[]): Split {
-  const judged = pairs.filter((pair) => pair.verdict !== null);
-  const falses = judged.filter((pair) => !pair.truth);
-  const trues = judged.filter((pair) => pair.truth);
+  const share = (members: JudgedPair[], counted: (pair: JudgedPair) => boolean) => rate(members.filter(counted).length, members.length, effectiveSize(members));
+  const falses = pairs.filter((pair) => !pair.truth);
+  const trues = pairs.filter((pair) => pair.truth);
   return {
     pairs: pairs.length,
-    judged: judged.length,
-    accuracy: rate(judged.filter((pair) => pair.verdict === pair.truth).length, judged.length),
-    falsePass: rate(falses.filter((pair) => pair.verdict === true).length, falses.length),
-    falseFail: rate(trues.filter((pair) => pair.verdict === false).length, trues.length),
+    noVerdict: pairs.filter((pair) => pair.verdict === null).length,
+    unprovenPasses: pairs.filter((pair) => pair.unproven).length,
+    accuracy: share(pairs, (pair) => pair.verdict === pair.truth),
+    falsePass: share(falses, (pair) => pair.verdict === true),
+    falseFail: share(trues, (pair) => pair.verdict === false),
   };
 }
 
@@ -66,55 +88,75 @@ export function scoreJudge(pairs: JudgedPair[]): JudgeScore {
   return { ...split(pairs), byField: groups((pair) => pair.field), byEvidence: groups((pair) => pair.evidence) };
 }
 
-export const Comparison = z.object({ pairs: z.number(), onlyFirstRight: z.number(), onlySecondRight: z.number(), pValue: z.number(), real: z.boolean() });
+export const Comparison = z.object({
+  calls: z.number(),
+  pairs: z.number(),
+  difference: z.number(),
+  firstBetter: z.number(),
+  secondBetter: z.number(),
+  pValue: z.number(),
+});
 export type Comparison = z.infer<typeof Comparison>;
 
-// Two judges judged the same pairs, so they are compared pair by pair (McNemar's exact test).
-// Pairs both got right or both got wrong say nothing about which is better; of the pairs only
-// one got right, equally good judges would each take about half. pValue is the chance of a split
-// at least as uneven as the one seen if they were equally good, counting both directions; under
-// 0.05 the difference is called real. Pairs either judge gave no verdict on are left out.
+// Two judges judged the same pairs. difference is the first's accuracy minus the second's, a pair
+// with no verdict being wrong for either. The pairs of one call are not independent, so the test
+// counts calls (an exact sign test): the judge that got more of a call's pairs right takes that
+// call, and calls they tie on say nothing either way. pValue is the chance of calls splitting at
+// least as unevenly as these did if the two judges were equally good, counting both directions.
 export function compareJudges(first: JudgedPair[], second: JudgedPair[]): Comparison {
-  const key = (pair: JudgedPair) => `${pair.searchId} ${pair.personId} ${pair.criterion}`;
+  const key = (pair: JudgedPair) => `${callOf(pair)} ${pair.criterion}`;
   const seconds = new Map(second.map((pair) => [key(pair), pair]));
-  let pairs = 0;
-  let onlyFirstRight = 0;
-  let onlySecondRight = 0;
+  if (seconds.size !== first.length || second.length !== first.length) throw new Error("Two judges can be compared only on the same pairs");
+  const leadByCall = new Map<string, number>();
+  let lead = 0;
   for (const pair of first) {
     const other = seconds.get(key(pair));
-    if (pair.verdict === null || other === undefined || other.verdict === null) continue;
-    pairs++;
-    const firstRight = pair.verdict === pair.truth;
-    const secondRight = other.verdict === other.truth;
-    if (firstRight && !secondRight) onlyFirstRight++;
-    if (secondRight && !firstRight) onlySecondRight++;
+    if (!other) throw new Error(`Two judges can be compared only on the same pairs: the second has no ${key(pair)}`);
+    const pairLead = Number(pair.verdict === pair.truth) - Number(other.verdict === other.truth);
+    lead += pairLead;
+    leadByCall.set(callOf(pair), (leadByCall.get(callOf(pair)) ?? 0) + pairLead);
   }
+  const firstBetter = [...leadByCall.values()].filter((callLead) => callLead > 0).length;
+  const secondBetter = [...leadByCall.values()].filter((callLead) => callLead < 0).length;
   // Two-sided exact binomial test with p = 1/2: twice the chance of the smaller side or fewer.
-  const n = onlyFirstRight + onlySecondRight;
+  const n = firstBetter + secondBetter;
   let term = 0.5 ** n;
   let tail = 0;
-  for (let k = 0; k <= Math.min(onlyFirstRight, onlySecondRight); k++) {
+  for (let k = 0; k <= Math.min(firstBetter, secondBetter); k++) {
     tail += term;
     term = (term * (n - k)) / (k + 1);
   }
   const pValue = Math.min(1, 2 * tail);
-  return { pairs, onlyFirstRight, onlySecondRight, pValue, real: pValue < 0.05 };
+  return { calls: leadByCall.size, pairs: first.length, difference: first.length === 0 ? 0 : lead / first.length, firstBetter, secondBetter, pValue };
 }
 
-// What the judge check stores for each judge. outcomes counts calls by how their reply was read:
-// a refused, cut-off or unreadable reply judges none of its pairs. latencyMs is the median and
-// 90th percentile of live calls, and null for the batch API, whose wait says nothing about a
-// model's speed. comparisons holds this judge against each other judge, on the same pairs.
+// What any page showing the judge check must print beside it, stored with every judge.
+export const JUDGE_CHECK_MEANING =
+  "Measured only on records that hold the answer, with people chosen because they meet or miss one criterion, so it is likely higher than in a real search. It is not the Results page's criteria-check accuracy.";
+export const JUDGE_CHECK_CAVEATS = [
+  "DeepSeek V4.1 Flash also wrote the notes the judges read, so it may find its own wording easier to read. Truth comes from the hidden facts, not the notes, so the scoring is not circular.",
+  "The criteria check's prompt was written from Haiku's own mistakes on the dev briefs, which may favour Haiku.",
+];
+
+// What the judge check stores for each judge. thinking is its thinking or effort setting in words.
+// outcomes counts calls by how their reply was read: a refused, cut-off or unreadable reply gives
+// none of its pairs a verdict. latencyMs is the median and 90th percentile of live calls, and null
+// for the batch API, whose wait says nothing about a model's speed. comparisons holds this judge
+// against each other judge, on the same pairs. meaning and caveats are JUDGE_CHECK_MEANING and
+// JUDGE_CHECK_CAVEATS, kept with the numbers they qualify.
 export const StoredJudge = z.object({
   judge: z.enum(["haiku", "sonnet", "deepseek"]),
   model: z.string(),
   settings: z.record(z.string(), z.unknown()),
+  thinking: z.string(),
   calls: z.number(),
   outcomes: z.record(CheckOutcome, z.number()),
   costUsd: z.number(),
   latencyMs: z.object({ median: z.number(), p90: z.number() }).nullable(),
   score: JudgeScore,
   comparisons: z.record(z.string(), Comparison),
+  meaning: z.string(),
+  caveats: z.array(z.string()),
 });
 export type StoredJudge = z.infer<typeof StoredJudge>;
 

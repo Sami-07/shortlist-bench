@@ -1,42 +1,92 @@
 import { sql } from "kysely";
 import { describe, expect, it } from "vitest";
-import { compareJudges, rate, readJudgeChecks, replaceJudgeChecks, scoreJudge, type JudgedPair, type StoredJudge } from "./judge-score";
+import {
+  compareJudges,
+  effectiveSize,
+  JUDGE_CHECK_CAVEATS,
+  JUDGE_CHECK_MEANING,
+  rate,
+  readJudgeChecks,
+  replaceJudgeChecks,
+  scoreJudge,
+  type JudgedPair,
+  type StoredJudge,
+} from "./judge-score";
 import { openTestDatabases } from "./test-database";
 
-const pair = (personId: number, truth: boolean, verdict: boolean | null, field: JudgedPair["field"] = "level", evidence: JudgedPair["evidence"] = "profile"): JudgedPair => ({
-  searchId: "J01",
-  personId,
-  criterion: 0,
-  field,
-  evidence,
-  truth,
-  verdict,
-});
+const pair = (
+  personId: number,
+  truth: boolean,
+  verdict: boolean | null,
+  field: JudgedPair["field"] = "level",
+  evidence: JudgedPair["evidence"] = "profile",
+  criterion = 0,
+): JudgedPair => ({ searchId: "J01", personId, criterion, field, evidence, truth, verdict, unproven: false });
+
+// One call's three pairs, all true, with whether a judge got each right.
+const call = (personId: number, rights: [boolean, boolean, boolean]) => rights.map((right, i) => pair(personId, true, right, "level", "profile", i));
 
 describe("a rate with its 95% interval", () => {
   it("is Wilson's score interval, which stays inside 0 to 1", () => {
-    const { value, low, high } = rate(45, 50);
+    const { value, low, high } = rate(45, 50, 50);
 
     expect(value).toBe(0.9);
     expect(low).toBeCloseTo(0.7864, 4);
     expect(high).toBeCloseTo(0.9565, 4);
-    expect(rate(10, 10).high).toBeCloseTo(1, 10);
+    expect(rate(10, 10, 10).high).toBeCloseTo(1, 10);
+  });
+
+  it("is wider when the pairs are worth fewer independent ones", () => {
+    const independent = rate(45, 50, 50);
+    const together = rate(45, 50, 25);
+
+    expect(together.value).toBe(0.9);
+    expect(together.low).toBeLessThan(independent.low ?? 0);
+    expect(together.high).toBeGreaterThan(independent.high ?? 1);
   });
 
   it("has no value when nothing was counted", () => {
-    expect(rate(0, 0)).toEqual({ count: 0, of: 0, value: null, low: null, high: null });
+    expect(rate(0, 0, 0)).toEqual({ count: 0, of: 0, value: null, low: null, high: null });
+  });
+});
+
+describe("how many independent pairs a set of pairs is worth", () => {
+  it("is the number of calls when each call gives the same number of pairs, and every pair when each gives one", () => {
+    expect(effectiveSize([...call(1, [true, true, true]), ...call(2, [true, true, true]), ...call(3, [true, true, true])])).toBe(3);
+    expect(effectiveSize([pair(1, true, true), pair(2, true, true), pair(3, true, true)])).toBe(3);
+  });
+
+  it("weighs a call with more pairs more when calls give different numbers", () => {
+    // Calls of 1 and 2 pairs: (1 + 2)^2 / (1 + 4).
+    expect(effectiveSize([pair(1, true, true), pair(2, true, true, "level", "profile", 0), pair(2, true, true, "level", "profile", 1)])).toBeCloseTo(1.8, 10);
   });
 });
 
 describe("a judge's score", () => {
-  it("counts accuracy over the pairs it judged, false passes over false pairs and false fails over true ones", () => {
+  it("counts a pair with no verdict as wrong, but as neither a false pass nor a false fail", () => {
     const score = scoreJudge([pair(1, true, true), pair(2, false, true), pair(3, true, false), pair(4, false, null), pair(5, false, false)]);
 
     expect(score.pairs).toBe(5);
-    expect(score.judged).toBe(4);
-    expect(score.accuracy).toMatchObject({ count: 2, of: 4 });
-    expect(score.falsePass).toMatchObject({ count: 1, of: 2 });
+    expect(score.noVerdict).toBe(1);
+    expect(score.accuracy).toMatchObject({ count: 2, of: 5 });
+    expect(score.falsePass).toMatchObject({ count: 1, of: 3 });
     expect(score.falseFail).toMatchObject({ count: 1, of: 2 });
+  });
+
+  it("scores an unproven pass as the pass it is, and counts it", () => {
+    const unproven = (personId: number, truth: boolean): JudgedPair => ({ ...pair(personId, truth, true), unproven: true });
+    const score = scoreJudge([unproven(1, false), unproven(2, true), pair(3, false, false)]);
+
+    expect(score.unprovenPasses).toBe(2);
+    expect(score.accuracy).toMatchObject({ count: 2, of: 3 });
+    expect(score.falsePass).toMatchObject({ count: 1, of: 2 });
+  });
+
+  it("gives the whole score an interval at the number of calls, as their pairs are not independent", () => {
+    const pairs = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].flatMap((personId) => call(personId, [true, true, personId > 2]));
+    const score = scoreJudge(pairs);
+
+    expect(score.accuracy).toEqual(rate(28, 30, 10));
   });
 
   it("splits the same counts by field and by where the evidence sits", () => {
@@ -45,33 +95,43 @@ describe("a judge's score", () => {
     expect(score.byField.level?.accuracy).toMatchObject({ count: 1, of: 1 });
     expect(score.byField.relocation?.accuracy).toMatchObject({ count: 1, of: 2 });
     expect(score.byField.relocation?.falseFail).toMatchObject({ count: 1, of: 1 });
-    expect(score.byEvidence.notes?.judged).toBe(2);
-    expect(score.byEvidence.profile?.judged).toBe(1);
+    expect(score.byEvidence.notes?.pairs).toBe(2);
+    expect(score.byEvidence.profile?.pairs).toBe(1);
   });
 });
 
 describe("comparing two judges on the same pairs", () => {
-  const judged = (rights: boolean[]) => rights.map((right, i) => pair(i, true, right));
-
-  it("calls a difference real when an exact test on the pairs only one got right puts it under 5%", () => {
-    // 8 pairs only the first got right, 1 only the second: p = 2 x (1 + 9) / 2^9.
-    const first = judged([...Array<boolean>(8).fill(true), false, true, false]);
-    const second = judged([...Array<boolean>(8).fill(false), true, true, false]);
+  it("gives the difference in accuracy, and tests it on calls, not pairs", () => {
+    // Every pair of three calls only the first got right: nine pairs, but only three calls.
+    const first = [...call(1, [true, true, true]), ...call(2, [true, true, true]), ...call(3, [true, true, true])];
+    const second = [...call(1, [false, false, false]), ...call(2, [false, false, false]), ...call(3, [false, false, false])];
     const comparison = compareJudges(first, second);
 
-    expect(comparison).toMatchObject({ pairs: 11, onlyFirstRight: 8, onlySecondRight: 1, real: true });
-    expect(comparison.pValue).toBeCloseTo(20 / 512, 10);
+    expect(comparison).toMatchObject({ calls: 3, pairs: 9, difference: 1, firstBetter: 3, secondBetter: 0 });
+    expect(comparison.pValue).toBeCloseTo(2 / 8, 10);
   });
 
-  it("does not call a small difference real, and leaves out pairs either judge gave no verdict on", () => {
-    const first = judged([true, true, true, true, true, false, false]);
-    const second = judged([false, false, false, false, false, true, true]);
-    second.push(pair(99, true, null));
-    first.push(pair(99, true, true));
+  it("lets a call go to the judge that got more of its pairs right, and leaves out calls they tie on", () => {
+    // 9 calls the first takes, 1 the second takes and 1 tie: p = 2 x (1 + 10) / 2^10.
+    const firsts = [1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((personId) => call(personId, [true, true, false]));
+    const seconds = [1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((personId) => call(personId, [true, false, false]));
+    const first = [...firsts, ...call(10, [false, false, false]), ...call(11, [true, false, false])];
+    const second = [...seconds, ...call(10, [true, true, false]), ...call(11, [false, true, false])];
     const comparison = compareJudges(first, second);
 
-    expect(comparison).toMatchObject({ pairs: 7, onlyFirstRight: 5, onlySecondRight: 2, real: false });
-    expect(comparison.pValue).toBeCloseTo(58 / 128, 10);
+    expect(comparison).toMatchObject({ calls: 11, firstBetter: 9, secondBetter: 1 });
+    expect(comparison.difference).toBeCloseTo((9 - 2) / 33, 10);
+    expect(comparison.pValue).toBeCloseTo(22 / 1024, 10);
+  });
+
+  it("counts a pair with no verdict as wrong", () => {
+    const comparison = compareJudges([pair(1, true, null)], [pair(1, true, true)]);
+
+    expect(comparison).toMatchObject({ difference: -1, firstBetter: 0, secondBetter: 1 });
+  });
+
+  it("refuses judges that judged different pairs", () => {
+    expect(() => compareJudges([pair(1, true, true)], [pair(2, true, true)])).toThrow("same pairs");
   });
 });
 
@@ -80,12 +140,15 @@ describe("stored judge results", () => {
     judge,
     model: judge === "deepseek" ? "deepseek-ai/deepseek-v4.1-flash-1214" : `claude-${judge}-5-5`,
     settings: { effort: judge === "deepseek" ? "high" : "medium" },
+    thinking: judge === "deepseek" ? "thinking at high effort" : "adaptive thinking at medium effort",
     calls: 2,
     outcomes: { checked: 1, refused: 0, cut_off: 1, failed: 0 },
     costUsd: 0.004,
     latencyMs: judge === "deepseek" ? { median: 4200, p90: 9100 } : null,
     score: scoreJudge([pair(1, true, true), pair(2, false, null)]),
     comparisons: { [judge === "haiku" ? "sonnet" : "haiku"]: compareJudges([pair(1, true, true)], [pair(1, true, false)]) },
+    meaning: JUDGE_CHECK_MEANING,
+    caveats: JUDGE_CHECK_CAVEATS,
   });
 
   it("are read back by the site's login as they were saved", async () => {
