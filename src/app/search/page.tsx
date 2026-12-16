@@ -3,9 +3,9 @@ import { Suspense } from "react";
 import { cookies } from "next/headers";
 import { ExampleSearches } from "@/components/example-searches";
 import { LiveSearch } from "@/components/live-search";
-import { siteDatabase } from "@/lib/db";
+import { liveDatabase, siteDatabase } from "@/lib/db";
 import { readExamples } from "@/lib/examples";
-import { ACCESS_COOKIE } from "@/lib/live-search";
+import { ACCESS_COOKIE, linkDailySearches, REFUSALS } from "@/lib/live-search";
 
 export const metadata: Metadata = {
   title: "Search · Shortlist Bench",
@@ -37,13 +37,15 @@ export default function SearchPage({ searchParams }: PageProps<"/search">) {
   );
 }
 
-// A visitor whose access link set the cookie gets live search. The server checks the key again on
-// every search, so the cookie only decides which box is drawn. An access link that did not work
-// comes back here with ?link=invalid.
+// A visitor whose access link set the cookie gets live search, with the number of searches the
+// key allows a day. The server checks the key again on every search. An access link that did not
+// work comes back here with ?link=invalid; a key revoked since its cookie was set gets the same line.
 async function SearchBoxForVisitor({ searchParams }: { searchParams: PageProps<"/search">["searchParams"] }) {
-  if ((await cookies()).has(ACCESS_COOKIE)) return <LiveSearch />;
+  const key = (await cookies()).get(ACCESS_COOKIE)?.value;
+  const dailySearches = key === undefined ? null : await linkDailySearches(liveDatabase(), key);
+  if (dailySearches !== null) return <LiveSearch dailySearches={dailySearches} />;
   const { link } = await searchParams;
-  return <SearchBox linkRefused={link === "invalid"} />;
+  return <SearchBox linkRefused={key !== undefined || link === "invalid"} />;
 }
 
 function SearchBox({ linkRefused }: { linkRefused: boolean }) {
@@ -67,7 +69,7 @@ function SearchBox({ linkRefused }: { linkRefused: boolean }) {
       </div>
       {linkRefused && (
         <p role="alert" className="mt-2 text-sm font-medium">
-          This link does not work. Ask the sender for a new one.
+          {REFUSALS.link_not_working.message}
         </p>
       )}
       <p id="live-search-note" className="mt-2 text-sm text-muted-foreground">

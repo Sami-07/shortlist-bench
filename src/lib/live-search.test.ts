@@ -2,11 +2,11 @@ import { sql, type Kysely } from "kysely";
 import { format } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { createAccessKey, revokeAccessKey } from "./access-keys";
+import { createAccessKey, DEFAULT_DAILY_SEARCHES, revokeAccessKey } from "./access-keys";
 import type { Database } from "./db";
 import { embedChunks } from "./embed";
 import { writeFirm } from "./firm";
-import { LIVE_SEARCH_JOB, openLink, openLiveSearch, readQuery, runLiveSearch, type LiveEvent, type LiveSearchDeps } from "./live-search";
+import { LIVE_SEARCH_JOB, linkDailySearches, openLink, openLiveSearch, REFUSALS, readQuery, runLiveSearch, type LiveEvent, type LiveSearchDeps } from "./live-search";
 import { jobSpentUsd } from "./spend";
 import { openTestDatabases } from "./test-database";
 import { fixture } from "./test-firm";
@@ -48,7 +48,7 @@ async function setUp({ anthropic = fakeAnthropic(), voyageAnswer }: { anthropic?
   const voyage = fakeVoyage();
   const embedJob = { name: "embed", budgetUsd: 1, log: () => {} };
   await embedChunks({ db: databases.owner, voyage: voyageClient({ fetch: voyage.fetch, apiKey: "k", ledger: databases.owner, job: embedJob, tier: "1" }), log: () => {} }, { personIds: null });
-  const key = await createAccessKey(databases.owner, "test-a");
+  const key = await createAccessKey(databases.owner, "test-a", DEFAULT_DAILY_SEARCHES);
   const requests: string[] = [];
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -59,6 +59,16 @@ async function setUp({ anthropic = fakeAnthropic(), voyageAnswer }: { anthropic?
   const deps: LiveSearchDeps = { pipeline: databases.pipeline, live: databases.live, fetch, anthropicKey: "a", voyageKey: "v" };
   return { ...databases, key, deps, requests };
 }
+
+async function readLimits(owner: Kysely<Database>) {
+  const { rows } = await sql<{ total_usd: number; day_usd: number; search_usd: number; anthropic_cap_usd: number }>`select * from live.limits()`.execute(owner);
+  if (!rows[0]) throw new Error("live.limits() returned no row");
+  return rows[0];
+}
+
+// Records spending in the ledger as settled calls, made now unless a time is given.
+const spend = (owner: Kysely<Database>, job: string, usd: number, createdAt = new Date()) =>
+  owner.insertInto("spend").values({ provider: "anthropic", job, model: "claude-haiku-5-5", reserved_usd: usd, cost_usd: usd, created_at: createdAt }).execute();
 
 const searchLog = (owner: Kysely<Database>) =>
   owner.selectFrom("live.search").innerJoin("live.access_key", "live.access_key.id", "live.search.key_id").select(["label", "query", "outcome", "started_at", "finished_at", "latency_ms", "cost_usd"]).orderBy("live.search.id").execute();
@@ -148,7 +158,7 @@ describe("opening a live search", () => {
     expect(await openLiveSearch(live, key, QUERY)).toEqual({
       ok: false,
       status: 429,
-      message: "This link has used all of today's searches. More are allowed after midnight UTC.",
+      message: "This invite link has run all of its searches for today. It can search again after midnight UTC.",
     });
     expect((await searchLog(owner)).map((row) => row.outcome)).toEqual(["done", "done", "done"]);
     await close();
@@ -194,6 +204,60 @@ describe("opening a live search", () => {
   });
 });
 
+describe("live search's budgets", () => {
+  it("starts a search only if a whole search fits in today's budget, and says so before anything is spent", async () => {
+    const { owner, live, key, requests, close } = await setUp();
+    const limits = await readLimits(owner);
+    await spend(owner, LIVE_SEARCH_JOB, limits.day_usd - limits.search_usd + 0.01);
+    const before = requests.length;
+
+    expect(await openLiveSearch(live, key, QUERY)).toEqual({ ok: false, ...REFUSALS.live_day });
+    expect(requests.length).toBe(before);
+    expect(await searchLog(owner)).toEqual([]);
+    await close();
+  });
+
+  it("says the total is used up, promising nothing for later, when live search's budget in all or Anthropic's cap has no room for a search", async () => {
+    const { owner, live, key, close } = await setUp();
+    const limits = await readLimits(owner);
+    const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
+
+    await spend(owner, LIVE_SEARCH_JOB, limits.total_usd - limits.search_usd + 0.01, yesterday);
+    expect(await openLiveSearch(live, key, QUERY)).toEqual({ ok: false, ...REFUSALS.live_total });
+    await owner.deleteFrom("spend").execute();
+    await spend(owner, "bench", limits.anthropic_cap_usd - limits.search_usd + 0.01, yesterday);
+    expect(await openLiveSearch(live, key, QUERY)).toEqual({ ok: false, ...REFUSALS.live_total });
+    expect(REFUSALS.live_total.message).not.toMatch(/again|later|tomorrow|midnight/i);
+    await close();
+  });
+
+  it("keeps room for every search still running, and tells a search that would not fit beside them that live search is busy", async () => {
+    const { owner, live, key, close } = await setUp();
+    const otherKey = await createAccessKey(owner, "test-b", DEFAULT_DAILY_SEARCHES);
+    const limits = await readLimits(owner);
+    await spend(owner, LIVE_SEARCH_JOB, limits.day_usd - 2 * limits.search_usd + 0.01);
+
+    expect(await openLiveSearch(live, key, QUERY)).toMatchObject({ ok: true });
+    expect(await openLiveSearch(live, otherKey, QUERY)).toEqual({ ok: false, ...REFUSALS.live_busy });
+    expect(await owner.selectFrom("live.refusal").select(["reason", "count"]).execute()).toEqual([{ reason: "live_busy", count: 1 }]);
+    await close();
+  });
+
+  it("gives a new key the default number of searches a day, which the page reads for the key", async () => {
+    const { owner, live, key, close } = await setUp();
+    await createAccessKey(owner, "test-b", 3);
+
+    expect(await linkDailySearches(live, key)).toBe(DEFAULT_DAILY_SEARCHES);
+    expect(await owner.selectFrom("live.access_key").select(["label", "daily_limit"]).orderBy("id").execute()).toEqual([
+      { label: "test-a", daily_limit: DEFAULT_DAILY_SEARCHES },
+      { label: "test-b", daily_limit: 3 },
+    ]);
+    await revokeAccessKey(owner, "test-a");
+    expect(await linkDailySearches(live, key)).toBeNull();
+    await close();
+  });
+});
+
 describe("running a live search", () => {
   it("streams the criteria, the people found, then the result with its time and cost, and logs the search", async () => {
     const { owner, key, deps, close } = await setUp();
@@ -221,20 +285,18 @@ describe("running a live search", () => {
     await close();
   });
 
-  it("stops before any paid call once live search's budget for the day is used up, and says so plainly", async () => {
+  it("stops before its next paid call when the budget is used up while it runs, and says so plainly", async () => {
     const { owner, key, deps, requests, close } = await setUp();
-    const { rows } = await sql<{ day_usd: number }>`select day_usd from live.limits()`.execute(owner);
-    const dayUsd = rows[0]?.day_usd ?? Number.NaN;
-    await owner
-      .insertInto("spend")
-      .values({ provider: "anthropic", job: LIVE_SEARCH_JOB, model: "claude-haiku-5-5", reserved_usd: dayUsd, cost_usd: dayUsd })
-      .execute();
+    const opened = await openLiveSearch(deps.live, key, QUERY);
+    if (!opened.ok) throw new Error(opened.message);
+    await spend(owner, LIVE_SEARCH_JOB, (await readLimits(owner)).day_usd);
     const before = requests.length;
+    const events: LiveEvent[] = [];
 
-    const events = await search(deps, key);
+    await runLiveSearch(deps, opened.search, (event) => events.push(event), new AbortController().signal);
 
     expect(events).toEqual([
-      { stage: "failed", message: "Live search has reached its spending limit for now, so this search was stopped. The examples below still work." },
+      { stage: "failed", message: "Live search reached its spending limit while this search ran, so it stopped. The examples below still work." },
     ]);
     expect(requests.length).toBe(before);
     expect((await searchLog(owner)).map((row) => [row.outcome, row.cost_usd])).toEqual([["budget", 0]]);

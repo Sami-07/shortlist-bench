@@ -54,23 +54,37 @@ export async function openLink(live: Kysely<LiveDatabase>, key: string): Promise
   return rows[0]?.works === true;
 }
 
-export type OpenedSearch = { id: number; query: string };
-export type Opened = { ok: true; search: OpenedSearch } | { ok: false; status: 400 | 401 | 403 | 429; message: string };
+// The number of searches the key may run in a UTC day, or null when it is unknown or revoked.
+export async function linkDailySearches(live: Kysely<LiveDatabase>, key: string): Promise<number | null> {
+  const { rows } = await sql<{ searches: number | null }>`select live.link_daily_limit(${hashKey(key)}) as searches`.execute(live);
+  return rows[0]?.searches ?? null;
+}
 
-// Why live.start_search refused a search, with the status and the sentence the visitor is sent.
-const REFUSALS = {
+export type OpenedSearch = { id: number; query: string };
+export type Opened = { ok: true; search: OpenedSearch } | { ok: false; status: 400 | 401 | 403 | 429 | 500 | 503; message: string };
+
+// Why a search was refused before it began, with the status and the sentence the visitor is sent.
+// All but no_link are live.start_search's refusals. Only live_total promises nothing for later.
+export const REFUSALS = {
+  no_link: { status: 401, message: "Live search needs an invite link. The examples below work for everyone." },
   link_not_working: { status: 403, message: "This link does not work. Ask the sender for a new one." },
-  link_day: { status: 429, message: "This link has used all of today's searches. More are allowed after midnight UTC." },
+  link_day: { status: 429, message: "This invite link has run all of its searches for today. It can search again after midnight UTC." },
   link_at_once: { status: 429, message: "Searches from this link are already running. Wait for one to finish, then try again." },
+  live_busy: { status: 503, message: "Live search is busy with other searches. Try again in a minute." },
+  live_day: {
+    status: 503,
+    message: "Live search has reached its spending limit for today. It can search again after midnight UTC. The examples below still work.",
+  },
+  live_total: { status: 503, message: "Live search has used all the money set aside for it, so it is closed. The examples below still work." },
 } as const;
 
 // Checks the query, then the key and its limits on the server, and logs the search, all before
 // anything is spent. The cookie that carries the key decides nothing by itself.
 export async function openLiveSearch(live: Kysely<LiveDatabase>, key: string | undefined, rawQuery: unknown): Promise<Opened> {
-  if (key === undefined) return { ok: false, status: 401, message: "Live search needs an invite link. The examples below work for everyone." };
+  if (key === undefined) return { ok: false, ...REFUSALS.no_link };
   const query = readQuery(rawQuery);
   if (!query.ok) return { ok: false, status: 400, message: query.message };
-  const { rows } = await sql<{ search_id: number; refusal: null } | { search_id: null; refusal: keyof typeof REFUSALS }>`
+  const { rows } = await sql<{ search_id: number; refusal: null } | { search_id: null; refusal: Exclude<keyof typeof REFUSALS, "no_link"> }>`
     select * from live.start_search(${hashKey(key)}, ${query.query})
   `.execute(live);
   const started = rows[0];
@@ -159,7 +173,10 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
   } catch (error) {
     if (error instanceof BudgetExceededError) {
       outcome = "budget";
-      emit({ stage: "failed", message: "Live search has reached its spending limit for now, so this search was stopped. The examples below still work." });
+      // live.start_search leaves room for every running search, so this comes only from a search
+      // that reserved more than search_usd in live.limits(), or from other jobs spending up to
+      // Anthropic's cap meanwhile.
+      emit({ stage: "failed", message: "Live search reached its spending limit while this search ran, so it stopped. The examples below still work." });
     } else if (timeLimit.aborted) {
       outcome = "stopped";
       emit({ stage: "failed", message: "The search took too long, so it was stopped. Try again in a minute." });

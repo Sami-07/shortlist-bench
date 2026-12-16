@@ -1,7 +1,7 @@
 import nextEnv from "@next/env";
 import { sql } from "kysely";
 import { parseArgs } from "node:util";
-import { createAccessKey, revokeAccessKey } from "../src/lib/access-keys";
+import { createAccessKey, DEFAULT_DAILY_SEARCHES, revokeAccessKey } from "../src/lib/access-keys";
 import { connectDatabase } from "../src/lib/db";
 import { readDatabaseUrl } from "../src/lib/env";
 import { formatLatency, formatUsd } from "../src/lib/format";
@@ -9,22 +9,26 @@ import { formatLatency, formatUsd } from "../src/lib/format";
 nextEnv.loadEnvConfig(process.cwd(), true);
 
 const usage =
-  "Usage: pnpm keys create <label> [--site URL]  makes a key and prints its access link, once\n" +
-  "       pnpm keys list                        every key: when its link was opened, today's searches (UTC) and the last one\n" +
-  "       pnpm keys revoke <label>              turns a key off for good\n" +
-  "       pnpm keys log [--label L] [--limit N] the latest searches, newest first (default 50)";
+  "Usage: pnpm keys create <label> [--daily N] [--site URL]  makes a key allowed N searches a UTC day\n" +
+  `                                                   (default ${DEFAULT_DAILY_SEARCHES}) and prints its access link, once\n` +
+  "       pnpm keys list                             every key: when its link was opened, today's searches (UTC) and the last one\n" +
+  "       pnpm keys revoke <label>                   turns a key off for good\n" +
+  "       pnpm keys log [--label L] [--limit N]      the latest searches, newest first (default 50)";
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     site: { type: "string", default: "https://bench.abdulsami.dev" },
+    daily: { type: "string", default: String(DEFAULT_DAILY_SEARCHES) },
     label: { type: "string" },
     limit: { type: "string", default: "50" },
   },
 });
 const [command, label] = positionals;
 const limit = Number(values.limit);
+const daily = Number(values.daily);
 const valid =
-  ((command === "create" || command === "revoke") && label !== undefined && positionals.length === 2) ||
+  (command === "create" && label !== undefined && positionals.length === 2 && Number.isInteger(daily) && daily > 0) ||
+  (command === "revoke" && label !== undefined && positionals.length === 2) ||
   ((command === "list" || command === "log") && positionals.length === 1 && Number.isInteger(limit) && limit > 0);
 if (!valid) {
   console.error(usage);
@@ -40,10 +44,10 @@ if (!ownerUrl.ok) {
 const owner = connectDatabase(ownerUrl.value);
 try {
   if (command === "create" && label !== undefined) {
-    const key = await createAccessKey(owner, label);
+    const key = await createAccessKey(owner, label, daily);
     const link = new URL("/access", values.site);
     link.searchParams.set("key", key);
-    console.log(`Made a key labelled ${JSON.stringify(label)}, allowed 40 searches a day. Its access link, shown only this once:\n${link}`);
+    console.log(`Made a key labelled ${JSON.stringify(label)}, allowed ${daily} searches a UTC day. Its access link, shown only this once:\n${link}`);
   } else if (command === "revoke" && label !== undefined) {
     if (!(await revokeAccessKey(owner, label))) {
       console.error(`No key is labelled ${JSON.stringify(label)}.`);

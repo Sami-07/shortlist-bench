@@ -25,7 +25,7 @@ type Search = {
 const MAX_QUERY_LENGTH = 300;
 const LOST = "The connection to the site was lost before the search finished. Try again in a minute.";
 
-export function LiveSearch() {
+export function LiveSearch({ dailySearches }: { dailySearches: number }) {
   const [search, setSearch] = useState<Search | null>(null);
   const running = useRef<AbortController | null>(null);
   // Leaving the page stops the search, and the server then starts no new paid call.
@@ -106,8 +106,8 @@ export function LiveSearch() {
           </button>
         </div>
         <p id="live-search-note" className="mt-2 text-sm text-muted-foreground">
-          Live searches are logged: the search, when it ran, how long it took, what it cost and which invite link ran it. Each link
-          allows 40 searches a day, counted from midnight UTC.
+          Live searches are logged: the search, when it ran, how long it took, what it cost and which invite link ran it, and when
+          the link was opened. This link allows {dailySearches} searches a day, counted from midnight UTC.
         </p>
       </form>
       {search && <LiveResult search={search} />}

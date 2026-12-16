@@ -135,7 +135,7 @@ interface LiveTables {
     label: string;
     key_hash: Buffer;
     active: Generated<boolean>;
-    daily_limit: Generated<number>;
+    daily_limit: number;
     at_once_limit: Generated<number>;
     created_at: Generated<Date>;
     first_opened_at: Date | null;
@@ -807,7 +807,7 @@ const migrations: Record<string, Migration> = {
           label text not null unique,
           key_hash bytea not null unique,
           active boolean not null default true,
-          daily_limit integer not null default 40,
+          daily_limit integer not null check (daily_limit > 0),
           at_once_limit integer not null default 2,
           created_at timestamptz not null default now(),
           first_opened_at timestamptz,
@@ -837,6 +837,28 @@ const migrations: Record<string, Migration> = {
           primary key (key_id, day, reason)
         )`.execute(db);
 
+      // An amount in the spend ledger is a real number of dollars, never negative: one negative,
+      // NaN or infinite amount would throw off every budget summed over it. Postgres sorts NaN
+      // above every number, so "< 'Infinity'" keeps it out. A check passes on null, so a
+      // reservation not yet settled still fits.
+      await sql`alter table spend add constraint spend_reserved_usd check (reserved_usd >= 0 and reserved_usd < 'Infinity')`.execute(db);
+      await sql`alter table spend add constraint spend_cost_usd check (cost_usd >= 0 and cost_usd < 'Infinity')`.execute(db);
+
+      // Live search's limits, set here and nowhere else: what it may spend in all and in one UTC
+      // day, and the most one search can hold in the spend ledger while it runs, which every
+      // search must find room for before it starts (live.start_search). That last is measured: in
+      // December 2026 a criteria check reserved at most $0.0055, so 50 of them, the parse ($0.003)
+      // and the rerank ($0.015) come to about $0.29. Anthropic's cap is every
+      // job's (PROVIDER_CAP_USD in src/lib/spend.ts, where the owner's jobs pass it to
+      // reserve_spend); a test keeps the two equal. To change one, replace this function in a new
+      // migration.
+      await sql`
+        create function live.limits()
+        returns table (total_usd double precision, day_usd double precision, search_usd double precision, anthropic_cap_usd double precision)
+        language sql immutable set search_path = '' as $$
+          select 3::double precision, 1.5::double precision, 0.3::double precision, 15::double precision
+        $$`.execute(db);
+
       // Opens an access link: says whether its key works, and if it does, records when the link was
       // first and last opened.
       await sql`
@@ -848,21 +870,36 @@ const migrations: Record<string, Migration> = {
             returning true
         $$`.execute(db);
 
-      // Checks the key and its limits and logs the search in one step, before anything is spent.
-      // Locking the key's row makes searches of one key that start at the same moment take turns,
-      // so they cannot both see room under a limit. The refusal is link_not_working, the same for a
-      // key that is unknown or revoked so the two cannot be told apart, or the limit that was
-      // reached, which is counted in live.refusal. The day is counted in UTC. A search still
-      // unfinished after five minutes, longer than the site lets a search run, no longer counts as
-      // running: the function running it was killed before it could log its end.
+      // Checks the key, its limits and live search's budgets, and logs the search, in one step
+      // before anything is spent. Locking the key's row makes searches of one key that start at
+      // the same moment take turns, so they cannot both see room under the key's limits; the
+      // ledger's lock makes them take turns with every key's searches and every reservation, so
+      // two cannot both see room in a budget.
+      //
+      // A search starts only if the budgets, and Anthropic's cap, have room for the most it can
+      // hold in the ledger (search_usd in live.limits()) and the most each search still running
+      // can add. What a running search has reserved is already spent here, so it is counted twice:
+      // this can refuse a search that would have fit, but never starts one that the budget cannot
+      // see to its end.
+      //
+      // The refusal is link_not_working, the same for a key that is unknown or revoked so the two
+      // cannot be told apart, or the limit that was reached, which is counted in live.refusal.
+      // Days are counted in UTC. A search still unfinished after five minutes, longer than the
+      // site lets a search run, no longer counts as running: the function running it was killed
+      // before it could log its end.
       await sql`
         create function live.start_search(p_key_hash bytea, p_query text)
         returns table (search_id integer, refusal text)
         language plpgsql security definer set search_path = '' as $$
         declare
           v_key live.access_key;
-          v_today integer;
+          v_limits record;
+          v_today timestamptz := date_trunc('day', now() at time zone 'UTC') at time zone 'UTC';
+          v_key_today integer;
+          v_key_running integer;
           v_running integer;
+          v_room double precision;
+          v_room_today double precision;
           v_refusal text;
           v_id integer;
         begin
@@ -871,16 +908,34 @@ const migrations: Record<string, Migration> = {
             return query select null::integer, 'link_not_working'::text;
             return;
           end if;
+          perform pg_advisory_xact_lock(hashtext('reserve_spend'));
+          select * into v_limits from live.limits();
           select
-            count(*) filter (where s.started_at >= (date_trunc('day', now() at time zone 'UTC') at time zone 'UTC')),
+            count(*) filter (where s.key_id = v_key.id and s.started_at >= v_today),
+            count(*) filter (where s.key_id = v_key.id and s.outcome is null and s.started_at > now() - interval '5 minutes'),
             count(*) filter (where s.outcome is null and s.started_at > now() - interval '5 minutes')
-          into v_today, v_running
-          from live.search as s
-          where s.key_id = v_key.id;
-          if v_today >= v_key.daily_limit then
+          into v_key_today, v_key_running, v_running
+          from live.search as s;
+          select
+            least(
+              v_limits.total_usd - coalesce(sum(coalesce(sp.cost_usd, sp.reserved_usd)) filter (where sp.job = 'live-search'), 0),
+              v_limits.anthropic_cap_usd - coalesce(sum(coalesce(sp.cost_usd, sp.reserved_usd)) filter (where sp.provider = 'anthropic'), 0)
+            ),
+            v_limits.day_usd
+              - coalesce(sum(coalesce(sp.cost_usd, sp.reserved_usd)) filter (where sp.job = 'live-search' and sp.created_at >= v_today), 0)
+          into v_room, v_room_today
+          from public.spend as sp;
+
+          if v_key_today >= v_key.daily_limit then
             v_refusal := 'link_day';
-          elsif v_running >= v_key.at_once_limit then
+          elsif v_key_running >= v_key.at_once_limit then
             v_refusal := 'link_at_once';
+          elsif v_room < v_limits.search_usd then
+            v_refusal := 'live_total';
+          elsif v_room_today < v_limits.search_usd then
+            v_refusal := 'live_day';
+          elsif least(v_room, v_room_today) < (v_running + 1) * v_limits.search_usd then
+            v_refusal := 'live_busy';
           end if;
           if v_refusal is not null then
             insert into live.refusal as r (key_id, day, reason, count, last_at)
@@ -892,6 +947,14 @@ const migrations: Record<string, Migration> = {
           insert into live.search (key_id, query) values (v_key.id, p_query) returning id into v_id;
           return query select v_id, null::text;
         end
+        $$`.execute(db);
+
+      // The number of searches a working key may run in a UTC day, or null for a key that is
+      // unknown or revoked, for the Search page to state.
+      await sql`
+        create function live.link_daily_limit(p_key_hash bytea) returns integer
+        language sql stable security definer set search_path = '' as $$
+          select daily_limit from live.access_key where key_hash = p_key_hash and active
         $$`.execute(db);
 
       // Logs how a running search ended. Each search ends once.
@@ -907,23 +970,6 @@ const migrations: Record<string, Migration> = {
             raise exception 'Search % is not running', p_search_id;
           end if;
         end
-        $$`.execute(db);
-
-      // An amount in the spend ledger is a real number of dollars, never negative: one negative,
-      // NaN or infinite amount would throw off every budget summed over it. Postgres sorts NaN
-      // above every number, so "< 'Infinity'" keeps it out. A check passes on null, so a
-      // reservation not yet settled still fits.
-      await sql`alter table spend add constraint spend_reserved_usd check (reserved_usd >= 0 and reserved_usd < 'Infinity')`.execute(db);
-      await sql`alter table spend add constraint spend_cost_usd check (cost_usd >= 0 and cost_usd < 'Infinity')`.execute(db);
-
-      // Live search's limits, set here and nowhere else: what it may spend in all and in one UTC
-      // day. Anthropic's cap is every job's (PROVIDER_CAP_USD in src/lib/spend.ts, where the
-      // owner's jobs pass it to reserve_spend); a test keeps the two equal. To change one, replace
-      // this function in a new migration.
-      await sql`
-        create function live.limits() returns table (total_usd double precision, day_usd double precision, anthropic_cap_usd double precision)
-        language sql immutable set search_path = '' as $$
-          select 3::double precision, 1.5::double precision, 15::double precision
         $$`.execute(db);
 
       // Live search's own way into the spend ledger. It works as reserve_spend does, under the
@@ -993,6 +1039,7 @@ const migrations: Record<string, Migration> = {
       await sql`grant usage on schema live to bench_live`.execute(db);
       await sql`grant execute on function live.open_link(bytea) to bench_live`.execute(db);
       await sql`grant execute on function live.start_search(bytea, text) to bench_live`.execute(db);
+      await sql`grant execute on function live.link_daily_limit(bytea) to bench_live`.execute(db);
       await sql`
         grant execute on function live.finish_search(integer, text, double precision, double precision) to bench_live`.execute(db);
       await sql`grant execute on function live.reserve_spend(text, text, double precision) to bench_live`.execute(db);

@@ -9,13 +9,15 @@ import type { Database } from "./db";
 // stored, and the key itself is shown once, when it is made.
 export const hashKey = (key: string) => createHash("sha256").update(key, "utf8").digest();
 
+// How many searches a new key may run in a UTC day, unless pnpm keys create is given --daily. Ten
+// searches cost about $0.30, so one recipient cannot use up the day's budget that every key shares
+// (live.limits() in migration 0012_live_search).
+export const DEFAULT_DAILY_SEARCHES = 10;
+
 // Makes a key for one recipient, under a label that names them in the log, and returns the key.
-export async function createAccessKey(owner: Kysely<Database>, label: string, dailyLimit?: number): Promise<string> {
+export async function createAccessKey(owner: Kysely<Database>, label: string, dailySearches: number): Promise<string> {
   const key = randomBytes(32).toString("base64url");
-  await owner
-    .insertInto("live.access_key")
-    .values({ label, key_hash: hashKey(key), ...(dailyLimit === undefined ? {} : { daily_limit: dailyLimit }) })
-    .execute();
+  await owner.insertInto("live.access_key").values({ label, key_hash: hashKey(key), daily_limit: dailySearches }).execute();
   return key;
 }
 
