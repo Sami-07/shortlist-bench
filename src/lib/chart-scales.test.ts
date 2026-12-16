@@ -36,7 +36,7 @@ describe("groupLabels", () => {
       { name: "Hybrid", x: 0.31, y: 0.46 },
       { name: "Vector", x: 0.3, y: 0.48 },
       { name: "Keyword", x: 0.04, y: 0.41 },
-    ]);
+    ], { x: 0.12, y: 0.08 });
     expect(groups).toEqual([
       { names: ["Keyword"], x: 0.04, y: 0.41 },
       { names: ["Vector", "Hybrid"], x: 0.3, y: 0.48 },

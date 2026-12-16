@@ -35,9 +35,9 @@ export function costScale(costs: number[]): { position: (cost: number) => number
   return { position, ticks };
 }
 
-// Ticks at round values from 0 up to at least the largest value: 0, 100, 200 and so on.
-export function linearTicks(max: number, count = 5): Tick[] {
-  const rough = max / count;
+// About five ticks at round values from 0 up to at least the largest value: 0, 100, 200 and so on.
+export function linearTicks(max: number): Tick[] {
+  const rough = max / 5;
   const power = 10 ** Math.floor(Math.log10(rough));
   const step = [1, 2, 5, 10].map((multiple) => multiple * power).find((candidate) => candidate >= rough) ?? 10 * power;
   const top = Math.ceil(max / step) * step;
@@ -48,7 +48,7 @@ export type Placed = { names: string[]; x: number; y: number };
 
 // Points close enough that their names would overlap share one label, listing every name, so no
 // label is pushed away from its dot.
-export function groupLabels(points: { name: string; x: number; y: number }[], near = { x: 0.12, y: 0.08 }): Placed[] {
+export function groupLabels(points: { name: string; x: number; y: number }[], near: { x: number; y: number }): Placed[] {
   const groups: Placed[] = [];
   for (const point of points.toSorted((a, b) => a.x - b.x)) {
     const group = groups.find(

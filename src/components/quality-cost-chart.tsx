@@ -1,7 +1,6 @@
+import { PercentGridlines } from "@/components/percent-gridlines";
 import { costScale, groupLabels, type Tick } from "@/lib/chart-scales";
 import { formatPercent, formatUsd, type PipelineSummary } from "@/lib/results";
-
-const QUALITY_TICKS = [0, 0.25, 0.5, 0.75, 1];
 
 type Point = { name: string; number: number; x: number; y: number; summary: string };
 
@@ -63,13 +62,7 @@ function Plot({ points, costTicks }: { points: Point[]; costTicks: Tick[] }) {
   return (
     <div aria-hidden="true" className="mt-5 pl-11 pr-8">
       <div className="relative h-56 border-b border-foreground/25">
-        {QUALITY_TICKS.map((tick) => (
-          <div key={tick} className="absolute inset-x-0 border-t border-border" style={{ bottom: `${tick * 100}%` }}>
-            <span className="absolute -left-11 w-9 -translate-y-1/2 text-right text-xs text-muted-foreground tabular-nums">
-              {formatPercent(tick)}
-            </span>
-          </div>
-        ))}
+        <PercentGridlines />
         {points.map((point) => (
           <span
             key={point.name}

@@ -8,10 +8,13 @@ import { formatLatency, formatPercent, formatUsd, type PipelineSummary, type Res
 // The size the full benchmark is planned at. A published run on a smaller firm says so.
 const FULL_FIRM_PEOPLE = 20_000;
 
+// Readers see "practice briefs" for the dev set; the run caveats say once that it is the dev set.
+const briefsName = (set: View["set"]) => (set === "test" ? "test briefs" : "practice briefs");
+
 // Everything the Results page shows from the published run. A view whose data the run does not
 // hold is left out entirely.
 export function ResultsView({ view }: { view: View }) {
-  const briefWord = view.set === "test" ? "test briefs" : "practice briefs";
+  const briefWord = briefsName(view.set);
   return (
     <>
       <RunFigures view={view} />
@@ -87,7 +90,7 @@ function RunFigures({ view }: { view: View }) {
           value: view.sampledPeople,
           label: `people searched, a sample of the ${view.firmPeople.toLocaleString("en-US")}`,
         },
-    { value: view.briefs.length, label: view.set === "test" ? "test briefs scored" : "practice briefs scored" },
+    { value: view.briefs.length, label: `${briefsName(view.set)} scored` },
     { value: view.pipelines.length, label: "pipelines compared" },
   ];
   return (
@@ -313,7 +316,7 @@ function BriefList({ view }: { view: View }) {
   return (
     <details>
       <summary className="cursor-pointer text-muted-foreground">
-        Show all {view.briefs.length} {view.set === "test" ? "test briefs" : "practice briefs"}
+        Show all {view.briefs.length} {briefsName(view.set)}
       </summary>
       <ul className="mt-4 divide-y border-y text-sm">
         {view.briefs.map((brief) => (

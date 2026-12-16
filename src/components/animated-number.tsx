@@ -4,9 +4,9 @@ import { useEffect, useRef } from "react";
 
 // Counts up to the value once on load. The server renders the final value, so it reads right
 // without JavaScript, and screen readers get only the final value.
-export function AnimatedNumber({ value, format }: { value: number; format?: Intl.NumberFormatOptions }) {
+export function AnimatedNumber({ value }: { value: number }) {
   const ref = useRef<HTMLSpanElement>(null);
-  const formatter = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0, ...format });
+  const formatter = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
   const text = formatter.format(value);
 
   useEffect(() => {
