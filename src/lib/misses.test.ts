@@ -6,7 +6,7 @@ import type { Database, PipelineDatabase, SiteDatabase } from "./db";
 import { writeFirm, type Firm } from "./firm";
 import { passHardFilters } from "./funnel";
 import type { Criterion } from "./funnel-criteria";
-import { readMisses, saveMisses, workOutMisses } from "./misses";
+import { readMisses, saveMisses, saveMissesAfterRun, workOutMisses } from "./misses";
 import { saveNotes, type WrittenNote } from "./notes-job";
 import type { CriteriaTruth, SearchDetail } from "./search-detail";
 import { openTestDatabases } from "./test-database";
@@ -274,6 +274,20 @@ describe("saving a run's misses", () => {
 
     expect(await readMisses(site, first, "T1", "keyword")).toHaveLength(1);
     expect(await readMisses(site, second, "T1", "keyword")).toHaveLength(1);
+  });
+
+  it("logs, without throwing, that the run is saved and how to work its misses out again when they cannot be", async () => {
+    const runId = await runMissingMei();
+    await sql`update bench.run set status = 'failed' where id = ${runId}`.execute(owner);
+    const logged: string[] = [];
+    expect(await saveMissesAfterRun({ owner, pipeline }, runId, fixture, (line) => logged.push(line))).toBe(false);
+    expect(logged).toEqual([
+      `Run ${runId} is saved, but its misses could not be worked out: Run ${runId} is failed, not finished, so it has no misses to work out. Work them out again with: pnpm bench:misses ${runId}`,
+    ]);
+
+    await sql`update bench.run set status = 'finished' where id = ${runId}`.execute(owner);
+    expect(await saveMissesAfterRun({ owner, pipeline }, runId, fixture, (line) => logged.push(line))).toBe(true);
+    expect(logged.at(-1)).toBe("Saved 1 misses with their reasons and evidence.");
   });
 
   it("refuses a run that is not finished, or whose record has changed since it ran", async () => {

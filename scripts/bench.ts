@@ -8,7 +8,7 @@ import { connectDatabase, type PipelineDatabase } from "../src/lib/db";
 import { readDatabaseUrl, readProviderEnv } from "../src/lib/env";
 import { readStoredFirm } from "../src/lib/firm";
 import { queryParser } from "../src/lib/funnel-criteria";
-import { saveMisses } from "../src/lib/misses";
+import { saveMissesAfterRun } from "../src/lib/misses";
 import { notesSample } from "../src/lib/notes-job";
 import { isFullFunnel, isPipelineName, PIPELINE_NAMES } from "../src/lib/pipelines";
 import { jobSpentUsd, usd } from "../src/lib/spend";
@@ -122,9 +122,9 @@ try {
       }
       runId = await runBenchmark(connections, { briefs, pipelines, commit, people }, console.log);
     }
-    const misses = await saveMisses({ owner, pipeline }, runId, firm);
-    console.log(`Saved ${misses} misses with their reasons and evidence.`);
+    const missesSaved = await saveMissesAfterRun({ owner, pipeline }, runId, firm, console.log);
     console.log(`Saved run ${runId}. The bench job has spent ${usd(await jobSpentUsd(owner, job.name))} in all. Publish it with: pnpm bench:publish ${runId}`);
+    if (!missesSaved) process.exitCode = 1;
   }
 } finally {
   await Promise.all([owner.destroy(), pipeline.destroy()]);

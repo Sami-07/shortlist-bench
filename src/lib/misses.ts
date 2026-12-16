@@ -74,6 +74,25 @@ export async function saveMisses(db: { owner: Kysely<Database>; pipeline: Kysely
   return rows.length;
 }
 
+// pnpm bench saves the misses once the run itself is saved. A failure is logged with how to try
+// again, not thrown, so the bench still says the run is saved and how to publish it. Returns
+// whether the misses were saved.
+export async function saveMissesAfterRun(
+  db: { owner: Kysely<Database>; pipeline: Kysely<PipelineDatabase> },
+  runId: number,
+  firm: Firm,
+  log: (line: string) => void,
+): Promise<boolean> {
+  try {
+    log(`Saved ${await saveMisses(db, runId, firm)} misses with their reasons and evidence.`);
+    return true;
+  } catch (error) {
+    const problem = error instanceof Error ? error.message : String(error);
+    log(`Run ${runId} is saved, but its misses could not be worked out: ${problem}. Work them out again with: pnpm bench:misses ${runId}`);
+    return false;
+  }
+}
+
 // The misses of every search in a finished run, as rows to save. Free: it reads the saved run, the
 // firm's hidden facts and the visible record, which must be the run's own, and calls no provider.
 export async function workOutRunMisses(db: { owner: Kysely<Database>; pipeline: Kysely<PipelineDatabase> }, runId: number, firm: Firm): Promise<MissRow[]> {
