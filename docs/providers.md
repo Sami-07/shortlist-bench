@@ -253,6 +253,26 @@ a median cosine similarity of 0.24 to 0.35 with the sample's chunks, a 99th perc
 0.55, about the top 1% of chunks for a dev sentence, is the best value that keeps the bonus. The differences are a few
 people in 100 top-10 places, so check again on the full firm.
 
+**Checked again on the full firm (2026-12-16), now 0.65.** Over all 20,000 people, a dev sentence has a median
+similarity of 0.24 to 0.34 with the firm's chunks, a 99th percentile of 0.41 to 0.61 and a best of 0.59 to 0.74, and
+0.55 or more holds 0.01% to 3.7% of chunks. Mean over the 10 dev briefs (Hybrid uses the same value for its Vector
+lane):
+
+| A chunk matches at | Vector: precision in the top 10 | In the top 30 | Recall in the top 100 | Hybrid: precision in the top 10 | In the top 30 | Recall in the top 100 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0.40 | 0.31 | 0.213 | 0.385 | 0.34 | 0.267 | 0.400 |
+| 0.45 | 0.30 | 0.217 | 0.391 | 0.31 | 0.270 | 0.398 |
+| 0.50 | 0.26 | 0.263 | 0.413 | 0.38 | 0.297 | 0.395 |
+| 0.55 | 0.45 | 0.340 | 0.474 | 0.46 | 0.323 | 0.444 |
+| 0.60 | 0.53 | 0.377 | 0.509 | 0.46 | 0.347 | 0.468 |
+| **0.65** | **0.53** | **0.373** | **0.521** | **0.47** | **0.350** | **0.462** |
+| never (best chunk only) | 0.54 | 0.380 | 0.521 | 0.47 | 0.350 | 0.468 |
+
+On the full firm the bonus does not help. For D2 and D9, 3 to 4% of all chunks reach 0.55, so a person with many
+loosely similar chunks outranks one with a single close match; D2's precision in the top 10 falls from 0.8 to 0.5. At 0.65 so few chunks match that
+it scores the same as no bonus, within one person in 100 top-10 places; 0.55 loses 9 of them in Vector. The value is
+0.65, not removed, so the scoring rule stays the one Keyword uses.
+
 **Search over the full firm (measured 2026-12-16, 84,260 chunks).** Before migration `0008_chunk_search`, a dev
 search took 3 to 19 seconds in Keyword, 0.8 to 54 seconds in Vector and 4 to 20 seconds in Hybrid, measured in the
 database with `explain (analyze, buffers)` as the pipeline login, every brief run twice. Where the time went:

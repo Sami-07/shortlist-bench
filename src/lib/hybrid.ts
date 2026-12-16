@@ -7,8 +7,9 @@ import type { Voyage } from "./voyage";
 
 // A chunk counts as matching a query in Vector when its cosine similarity is at least this, the
 // way a chunk matches in Keyword when it shares a word: each matching chunk past a person's best
-// adds 10%. Set on the dev set, where it is about the top 1% of chunks (docs/providers.md).
-export const MATCH_SIMILARITY = 0.55;
+// adds 10%. Set on the dev set over the full firm, where the bonus did not help: 0.65 scored the
+// same as no bonus at all, and 0.55 scored worse (docs/providers.md).
+export const MATCH_SIMILARITY = 0.65;
 
 export type RankedPerson = { personId: number; score: number };
 
