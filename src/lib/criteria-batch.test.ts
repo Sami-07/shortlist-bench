@@ -80,6 +80,16 @@ describe("the criteria check by batch", () => {
     await expect(batchCheck(deps, [item(1)])).rejects.toThrow("belongs to a different batch");
   });
 
+  it("keeps the batch's raw results on disk when asked", async () => {
+    const resultsPath = join(folder, "results.jsonl");
+    const deps = { fetch: fakeBatches().fetch, apiKey: "k", ledger, job, settings: CHECK_SETTINGS.haiku, statePath: join(folder, "state.json"), resultsPath, sleep: async () => {} };
+
+    await batchCheck(deps, [item(1), item(2)]);
+
+    const lines = (await readFile(resultsPath, "utf8")).split("\n").map((line): unknown => JSON.parse(line));
+    expect(lines).toEqual([succeeded("D7-1"), { custom_id: "D7-2", result: { type: "expired" } }]);
+  });
+
   it("keeps waiting for the batch when a look at it gets no answer", async () => {
     const api = fakeBatches();
     let lost = false;

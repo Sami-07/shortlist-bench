@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { criteriaText, INSTRUCTIONS, readCheckReply, type PersonCheck } from "./criteria-check";
 import type { Criterion } from "./funnel-criteria";
-import { hiveRequest, type HiveCall, type HiveThinking } from "./notes-hive";
+import type { HiveCall, HiveThinking } from "./notes-hive";
 import { renderRecord, type VisibleRecord } from "./visible-record";
 
 // DeepSeek V4.1 Flash on Hive as a third judge in the judge check, beside Haiku and Sonnet, with
@@ -19,10 +19,6 @@ const REPLY_FORMAT =
 
 export function judgeHivePrompt(query: string, criteria: Criterion[], record: VisibleRecord): { system: string; user: string } {
   return { system: `${INSTRUCTIONS}\n\n${REPLY_FORMAT}\n\n${criteriaText(query, criteria)}`, user: renderRecord(record) };
-}
-
-export function judgeHiveRequest(query: string, criteria: Criterion[], record: VisibleRecord): { body: string; maxCostUsd: number } {
-  return hiveRequest(judgeHivePrompt(query, criteria, record), JUDGE_HIVE_MAX_TOKENS, undefined, JUDGE_HIVE_THINKING);
 }
 
 // Hive's finish reasons, in the OpenAI format it follows, in the words the criteria check reads:

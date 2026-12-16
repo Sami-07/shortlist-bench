@@ -29,8 +29,9 @@ export type BatchDeps = {
   ledger: Kysely<Database>;
   job: Job;
   settings: CheckSettings;
-  // Where the batch's state is kept between runs of the job.
+  // Where the batch's state is kept between runs of the job, and, if given, its raw results.
   statePath: string;
+  resultsPath?: string;
   sleep?: (ms: number) => Promise<void>;
 };
 
@@ -125,6 +126,7 @@ export async function batchCheck(deps: BatchDeps, items: BatchItem[]): Promise<{
   if (status.results_url === null) throw new Error(`Batch ${batchId} ended with no results`);
   const results = await sendWithRetry(deps.fetch, status.results_url, headers, null, getOptions);
   if (results.status !== 200) throw new Error(`Reading batch ${batchId}'s results failed with HTTP ${results.status}: ${results.text.slice(0, 300)}`);
+  if (deps.resultsPath) await writeFile(deps.resultsPath, results.text);
 
   const byId = new Map(items.map((item) => [item.customId, item]));
   const checks = new Map<string, PersonCheck>();

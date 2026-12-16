@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Criterion } from "./funnel-criteria";
-import { judgeHiveRequest, readHiveCheck } from "./judge-hive";
-import type { HiveCall } from "./notes-hive";
+import { JUDGE_HIVE_MAX_TOKENS, JUDGE_HIVE_THINKING, judgeHivePrompt, readHiveCheck } from "./judge-hive";
+import { hiveRequest, type HiveCall } from "./notes-hive";
 import type { VisibleRecord } from "./visible-record";
 
 const criteria: Criterion[] = [
@@ -33,7 +33,8 @@ const answeredCall = (content: string, finishReason: string): HiveCall => ({
 
 describe("DeepSeek on Hive as a judge", () => {
   it("asks with the criteria check's instructions and criteria, thinking at high effort, for a json reply", () => {
-    const { body } = judgeHiveRequest("VPs who would move to Denver", criteria, record);
+    const prompt = judgeHivePrompt("VPs who would move to Denver", criteria, record);
+    const { body } = hiveRequest(prompt, JUDGE_HIVE_MAX_TOKENS, undefined, JUDGE_HIVE_THINKING);
     const sent: unknown = JSON.parse(body);
 
     expect(sent).toMatchObject({ reasoning_effort: "high", response_format: { type: "json_object" } });
