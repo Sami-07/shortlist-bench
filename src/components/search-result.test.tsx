@@ -263,5 +263,6 @@ describe("the search's time and cost", () => {
     );
 
     expect(shown).toContain("Time 4.2 s Cost $0.01 Models called claude-haiku-5-5, voyage-4");
+    expect(shown).toContain("The time leaves out waiting on providers' rate limits and recording what each call cost.");
   });
 });

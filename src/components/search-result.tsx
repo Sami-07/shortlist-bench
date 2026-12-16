@@ -282,19 +282,24 @@ export function SearchCost({ latencyMs, usage }: { latencyMs: number; usage: Pro
   const costUsd = usage.reduce((sum, call) => sum + call.costUsd, 0);
   const models = [...new Set(usage.map((call) => call.model))];
   return (
-    <dl className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
-      <div>
-        <dt className="text-muted-foreground">Time</dt>
-        <dd className="font-medium tabular-nums">{formatLatency(latencyMs)}</dd>
-      </div>
-      <div>
-        <dt className="text-muted-foreground">Cost</dt>
-        <dd className="font-medium tabular-nums">{formatUsd(costUsd)}</dd>
-      </div>
-      <div>
-        <dt className="text-muted-foreground">Models called</dt>
-        <dd className="font-medium">{models.join(", ")}</dd>
-      </div>
-    </dl>
+    <>
+      <dl className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
+        <div>
+          <dt className="text-muted-foreground">Time</dt>
+          <dd className="font-medium tabular-nums">{formatLatency(latencyMs)}</dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">Cost</dt>
+          <dd className="font-medium tabular-nums">{formatUsd(costUsd)}</dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">Models called</dt>
+          <dd className="font-medium">{models.join(", ")}</dd>
+        </div>
+      </dl>
+      <p className="mt-4 text-sm text-muted-foreground">
+        The time leaves out waiting on providers&apos; rate limits and recording what each call cost.
+      </p>
+    </>
   );
 }

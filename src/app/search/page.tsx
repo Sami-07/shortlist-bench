@@ -31,7 +31,6 @@ export default function SearchPage({ searchParams }: PageProps<"/search">) {
   );
 }
 
-// Live search needs an access link, which this page does not have yet, so the box is shown but off.
 function SearchBox() {
   return (
     <form role="search" className="mt-10 max-w-2xl">
