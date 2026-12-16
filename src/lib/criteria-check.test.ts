@@ -1,6 +1,6 @@
 import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { CHECK_SETTINGS, checkRequest, liveChecker, readCheckReply, type MessageReply } from "./criteria-check";
+import { CHECK_SETTINGS, CheckSettings, checkRequest, liveChecker, readCheckReply, type MessageReply } from "./criteria-check";
 import type { Database } from "./db";
 import type { Criterion } from "./funnel-criteria";
 import { BudgetExceededError } from "./spend";
@@ -88,6 +88,13 @@ describe("reading the model's checks of one person", () => {
   });
 });
 
+describe("the check's settings", () => {
+  it("refuses thinking between tools on any model but Sonnet", () => {
+    expect(CheckSettings.safeParse({ ...CHECK_SETTINGS.sonnet, thinking: "between_tools" }).success).toBe(true);
+    expect(CheckSettings.safeParse({ ...CHECK_SETTINGS.haiku, thinking: "between_tools" }).success).toBe(false);
+  });
+});
+
 describe("the check's request", () => {
   it("caches the instructions and the search's criteria, and sends only the person's record after them", () => {
     const first = checkRequest(CHECK_SETTINGS.haiku, "VPs at logistics companies", criteria, record(1));
@@ -122,7 +129,7 @@ describe("the live checker", () => {
       { status: 200 },
     );
 
-  it("checks people several at a time, reports a person whose call failed, and pays for each call in the ledger", async () => {
+  it("checks people several at a time, reports a person whose request got no answer, and pays for each call in the ledger", async () => {
     let inFlight = 0;
     let most = 0;
     const fetch: typeof globalThis.fetch = async (_input, init) => {
@@ -130,7 +137,8 @@ describe("the live checker", () => {
       most = Math.max(most, inFlight);
       await new Promise((resolve) => setTimeout(resolve, 5));
       inFlight--;
-      return String(init?.body).includes("Person 3") ? new Response("bad request", { status: 400 }) : ok();
+      if (String(init?.body).includes("Person 3")) throw new TypeError("fetch failed");
+      return ok();
     };
     const job = { name: "check-test", budgetUsd: 1, log: () => {} };
     const checker = liveChecker({ fetch, apiKey: "k", ledger, job, settings: CHECK_SETTINGS.haiku });
@@ -144,13 +152,31 @@ describe("the live checker", () => {
       [4, "checked"],
       [5, "checked"],
     ]);
-    expect(run.checks[2]?.problem).toBe("the API answered HTTP 400: bad request");
+    expect(run.checks[2]?.problem).toBe("no answer: The request got no answer (fetch failed)");
     expect(most).toBe(5);
     expect(run.calls).toHaveLength(4);
     expect(run.calls[0]).toMatchObject({ inputTokens: 2300, outputTokens: 300, cacheReadTokens: 1400, cacheWriteTokens: 0 });
     expect(run.calls[0]?.costUsd).toBeCloseTo((900 * 0.1 + 1400 * 0.01 + 300 * 0.5) / 1e6, 12);
     const spend = await ledger.selectFrom("spend").select("cost_usd").where("job", "=", "check-test").execute();
     expect(spend).toHaveLength(5);
+  });
+
+  it("stops the search on an error answer or a bug, which would come again for everyone, rather than reporting one person as failed", async () => {
+    const job = { name: "check-test", budgetUsd: 1, log: () => {} };
+    const answering = (person3: () => Response): typeof globalThis.fetch => async (_input, init) => (String(init?.body).includes("Person 3") ? person3() : ok());
+    const badRequest = liveChecker({ fetch: answering(() => new Response("bad request", { status: 400 })), apiKey: "k", ledger, job, settings: CHECK_SETTINGS.haiku });
+    const bug = liveChecker({
+      fetch: answering(() => {
+        throw new Error("a bug");
+      }),
+      apiKey: "k",
+      ledger,
+      job,
+      settings: CHECK_SETTINGS.haiku,
+    });
+
+    await expect(badRequest.check("VPs at logistics companies", criteria, [1, 2, 3].map(record))).rejects.toThrow("The Anthropic API answered HTTP 400: bad request");
+    await expect(bug.check("VPs at logistics companies", criteria, [1, 2, 3].map(record))).rejects.toThrow("a bug");
   });
 
   it("stops the search when the budget runs out, rather than reporting people as failed", async () => {

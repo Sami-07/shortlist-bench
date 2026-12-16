@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Database } from "./db";
 import { FIRM_YEAR } from "./facts";
 import type { Criterion } from "./funnel-criteria";
-import { ANTHROPIC_VERSION, sendWithRetry } from "./http";
+import { ANTHROPIC_VERSION, LostRequestError, sendWithRetry } from "./http";
 import { anthropicCostUsd, type AnthropicModel } from "./prices";
 import type { CheckOutcome, CriterionResult } from "./search-detail";
 import { paidCall, type Job, type ProviderCall } from "./spend";
@@ -206,12 +206,13 @@ export type LiveCheckerDeps = {
   sleep?: (ms: number) => Promise<void>;
 };
 
-// A call that got no usable answer about one person; the search goes on without them.
+// A request that got no answer: the search goes on without that one person.
 class CheckFailed extends Error {}
 
-// Checks people with live calls, several at a time. One person's failure is reported in their
-// check; anything else, such as the budget or the spend ledger, stops new calls, lets those in
-// flight finish, and is thrown. Latency is the slowest worker's, each less what its own calls'
+// Checks people with live calls, several at a time. A request that got no answer is reported in
+// that person's check. Anything else, such as an error answer from the API, which would come again
+// for everyone, the budget, the spend ledger or a bug, stops new calls, lets those in flight
+// finish, and is thrown. Latency is the slowest worker's, each less what its own calls'
 // latency leaves out (see ProviderCall), since a worker's calls run one after another.
 export function liveChecker(deps: LiveCheckerDeps): CriteriaChecker {
   const clock = deps.clock ?? (() => performance.now());
@@ -267,12 +268,13 @@ async function checkOne(deps: LiveCheckerDeps, query: string, criteria: Criterio
       timeoutMs: CALL_TIMEOUT_MS,
       sleep: deps.sleep,
     }).catch((error: unknown) => {
-      throw new CheckFailed(`no answer: ${error instanceof Error ? error.message : String(error)}`);
+      if (error instanceof LostRequestError) throw new CheckFailed(`no answer: ${error.message}`);
+      throw error;
     });
     const latencyMs = performance.now() - posted - response.rateLimitedMs;
-    if (response.status !== 200) throw new CheckFailed(`the API answered HTTP ${response.status}: ${response.text.slice(0, 300)}`);
+    if (response.status !== 200) throw new Error(`The Anthropic API answered HTTP ${response.status}: ${response.text.slice(0, 300)}`);
     const parsed = MessageReply.safeParse(safeJson(response.text));
-    if (!parsed.success) throw new CheckFailed("the API's response is not a message");
+    if (!parsed.success) throw new Error("The Anthropic API's response is not a message");
     const costUsd = anthropicCostUsd(settings.model, parsed.data.usage, "standard");
     return { value: { message: parsed.data, latencyMs, costUsd }, costUsd };
   });
