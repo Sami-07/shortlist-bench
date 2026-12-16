@@ -49,6 +49,7 @@ copy the Secret Key. Hive has no free endpoint for checking a key, so `pnpm chec
 | `pnpm bench --resume <run id> [--budget D] [--parse-budget P] [--check-budget C] [--voyage-tier free\|1]` | Carries on a run that stopped part way: it keeps the results the run saved and runs only the searches it has none for. It refuses unless the working tree is clean and at the commit the run started from, the funnel's settings are the code's, and the chunks and embeddings are the ones the run started with, so every result in a run comes from the same code and data. It records in the run's settings when it was carried on |
 | `pnpm tsx scripts/criteria-sample.ts --job NAME --budget D (--briefs D3,D7 --voyage-budget V --parse-budget P \| --from NAME [--people N \| --only 12,40]) [--model haiku\|sonnet] [--effort E] [--thinking adaptive\|between_tools] [--max-tokens N] [--batch]` | Measures the criteria check on dev briefs only, apart from any run: agreement with the hidden facts per criterion field and on passing every must-have, tokens with cache reads and writes, cost and latency split into retrieval, reading records and the check. `--from` checks again the people an earlier sample checked, with other settings, live or by batch. Saves each sample in `.checks/` after every brief |
 | `pnpm bench:publish <run id>` | Makes a finished run the published run, the only one the Results page shows |
+| `pnpm examples --budget D [--voyage-tier free\|1]` | Runs D1, D3, D5, D7, D8 and D9 through the full funnel on Haiku and stores them as the Search page's examples, replacing the stored set only if every search succeeds. `D` is the most the `examples` ledger job may spend in total, across all its runs |
 
 ## Spend limits
 
@@ -437,23 +438,37 @@ page reads them through `to_jsonb`, so it works before the migrations that add t
 Latency comes only from live calls. A run whose settings list pipelines as `"batchPipelines": ["<pipeline>"]`, because
 their model calls went through the batch API, shows their latency as not measured, whatever `latency_ms` holds.
 
-**Search page.** `/search` shows example searches anyone can open, with no access link. Each was run for real ahead
-of time and stored whole in `bench.example`, one JSON row per example (`StoredExample` in `src/lib/examples.ts`):
-the sentence, the search's criteria and the criteria check's result for each person (`SearchDetail`), the first 20
-people of the final ranking with their names, headlines and whole visible records, the search's time, every paid
-call with its model and cost, and when and from which commit it was made. The site's login reads only the `bench`
-schema, so the example has to hold everything the page shows. It never holds hidden facts: records are read through
-the pipeline login, which cannot read them, exactly as the criteria check read them (`readRecords` in
-`src/lib/visible-record.ts`), and the brief's rule and answer key are left out. The visible record does not name the
-recruiter who wrote a note, so the page does not either.
+**Search page.** `/search` shows example searches anyone can open, with no access link. Each was run ahead of time
+through the full funnel on Haiku, and only that pipeline, and stored whole in `bench.example`, one JSON row per
+example (`StoredExample` in `src/lib/examples.ts`): the sentence, the search's criteria and the criteria check's
+result for each person (`SearchDetail`), the first 20 people of the final ranking with their names, headlines and
+whole visible records, the search's time, every paid call with its model and cost, and when and from which commit it
+was made. The site's login reads only the `bench` schema, so the example has to hold everything the page shows. It
+never holds hidden facts: records are read through the pipeline login, which cannot read them, exactly as the criteria
+check read them (`readRecords` in `src/lib/visible-record.ts`), and the brief's rule and answer key are left out. The
+visible record does not name the recruiter who wrote a note, so the page does not either.
 
-The page shows the criteria as chips, must-haves apart from preferences, then each person with pass or fail per
-criterion and the quote, labelled by where code found it: the profile, a note and its date, a past search and its
-year, or the CRM's record of a company. A quote the record does not hold is never shown as evidence. People the
-check could not read are shown with the reason. Opening a person shows the whole record with the found quotes
-marked, using the same matcher as the check (`src/lib/quote.ts`). The search box is shown but disabled, with a line
-saying live search needs an invite link. How a result is drawn (`src/components/search-result.tsx`) is apart from where it comes from, so live search
-can draw its own result, part by part, with the same components.
+`pnpm examples --budget D` makes them from D1, D3, D5, D7, D8 and D9, one dev brief from each family. It refuses a
+working tree with uncommitted changes, runs one untimed search first as the benchmark does, then each brief through
+the shared `search()`, and prints each example's cost, the running total and the projected total. Every paid call
+goes through the spend ledger as job `examples`, so `D` caps the whole command across all its runs. The new set
+replaces the stored one in one transaction, and only if every search succeeded and no person's check failed with an
+error; a refusal or a reply cut off at its token limit is kept and shown. Measured on the ledger's earlier Haiku
+checks (about $0.0005 a person), parses ($0.0003) and reranks ($0.0014 to $0.002), six examples of up to 50 checked
+people each cost about $0.16, and under $0.25 at the dearest tenth of checks.
+
+The page shows the criteria as chips, must-haves apart from preferences, then how many people were sent to the
+check, how many it could not check and how many meet every must-have, or that the search has none. Each person is one
+row: rank, name, headline and a mark per criterion, read out with the criterion and its verdict to screen readers. A
+row opens, the first one already open, to each criterion's verdict and quote, labelled by where code found it: the
+profile, a note and its date, a past search and its year, or the CRM's record of a company. A quote the record does
+not hold is never shown as evidence, and a fail with no quote says only that the check quoted nothing. People the
+check could not read are shown with the reason. Below the verdicts is the whole record, with each found quote marked
+in the part the check found it in (`partId`). The time is shown with what it leaves out, as on the Results page. The
+search box is shown but disabled, with a line saying live search needs an invite link. The components in
+`src/components/search-result.tsx` draw a result from its data alone and, besides types, import only modules that
+import nothing (`src/lib/quote.ts`, `src/lib/format.ts`), so they can also be drawn in the browser. A row can be drawn
+before the check has answered about its person.
 
 ## Deploying on Vercel
 
