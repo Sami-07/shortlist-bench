@@ -56,7 +56,7 @@ const pipelineUrl = readDatabaseUrl("PIPELINE_DATABASE_URL", process.env);
 const voyageKey = paid ? readProviderEnv("voyage", process.env) : null;
 if (!ownerUrl.ok || !pipelineUrl.ok || voyageKey?.ok === false) {
   for (const env of [ownerUrl, pipelineUrl, voyageKey]) if (env && !env.ok) console.error(env.problem);
-  console.error("PIPELINE_DATABASE_URL is written by pnpm db:logins.");
+  if (!pipelineUrl.ok) console.error("PIPELINE_DATABASE_URL is written by pnpm db:logins.");
   process.exit(1);
 }
 
