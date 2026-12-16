@@ -87,6 +87,30 @@ describe("the Voyage client", () => {
     // the two lost ones stay counted at their maximum.
     const spend = await ledger.selectFrom("spend").select(["cost_usd", "reserved_usd"]).orderBy("id").execute();
     expect(spend.map((row) => row.cost_usd)).toEqual([null, null, call.costUsd]);
+    expect(voyage.lostRequests()).toBe(2);
+  });
+
+  it("leaves out of latency a request refused with 429, and the wait after it, before a request that got no answer", async () => {
+    const fake = fakeVoyage();
+    let clock = 0;
+    // Each request takes 200 ms; the first is refused with 429 and a retry-after of 5 seconds, the
+    // second gets no answer in 60 seconds, and the attempt after it is answered.
+    const replies = ["429", "timeout", "answer"];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const reply = replies.shift();
+      if (reply === "timeout") {
+        clock += 60_000;
+        throw timedOut();
+      }
+      clock += 200;
+      return reply === "429" ? new Response("", { status: 429, headers: { "retry-after": "5" } }) : fake.fetch(input, init);
+    };
+    const voyage = voyageClient({ fetch, apiKey: "k", ledger, job, tier: "1", now: () => clock, sleep: async (ms) => void (clock += ms) });
+
+    const { call } = await voyage.embed(["one"], "query");
+
+    expect(call.latencyMs).toBe(60_000 + 200);
+    expect(call.excludedMs).toBe(200 + 5_000);
   });
 
   it("gives up on a request that times out three times, and does not repeat other failures", async () => {
@@ -96,8 +120,9 @@ describe("the Voyage client", () => {
       throw timedOut();
     };
     const slow = voyageClient({ fetch: alwaysTimesOut, apiKey: "k", ledger, job, tier: "1" });
-    await expect(slow.embed(["one"], "query")).rejects.toMatchObject({ name: "TimeoutError" });
+    await expect(slow.embed(["one"], "query")).rejects.toThrow("The request got no answer");
     expect(requests).toBe(3);
+    expect(slow.lostRequests()).toBe(3);
 
     requests = 0;
     const refuses: typeof globalThis.fetch = async () => (requests++, new Response("bad request", { status: 400 }));

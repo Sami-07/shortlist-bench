@@ -18,14 +18,27 @@ export const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(re
 // What Node's fetch throws when a request got no answer: a TimeoutError from AbortSignal.timeout(),
 // "fetch failed" when the connection could not be made or dropped before the reply, and
 // "terminated" when it dropped during the reply.
-export function isLostRequest(error: unknown): boolean {
+function isLostRequest(error: unknown): boolean {
   if (error instanceof DOMException) return error.name === "TimeoutError";
   return error instanceof TypeError && (error.message === "fetch failed" || error.message === "terminated");
 }
 
+// Thrown by postWithRetry when a request got no answer. latencyMs is the time it took less the
+// attempts refused with 429 and the waits after them, as for a request that was answered.
+export class LostRequestError extends Error {
+  override name = "LostRequestError";
+  constructor(
+    readonly latencyMs: number,
+    cause: unknown,
+  ) {
+    super(`The request got no answer (${cause instanceof Error ? cause.message : String(cause)})`, { cause });
+  }
+}
+
 // POSTs a JSON body, waiting and trying again on the statuses `retryOn` accepts, as long as the
 // provider's retry-after (capped) or an exponential backoff says. Returns the last status and body,
-// and rateLimitedMs: the time spent on attempts refused with 429 and the waits after them.
+// and rateLimitedMs: the time spent on attempts refused with 429 and the waits after them. Throws
+// LostRequestError when a request gets no answer.
 export async function postWithRetry(
   fetch: typeof globalThis.fetch,
   url: string,
@@ -35,17 +48,25 @@ export async function postWithRetry(
 ): Promise<{ status: number; text: string; rateLimitedMs: number }> {
   const sleep = options.sleep ?? wait;
   const now = options.now ?? (() => performance.now());
+  const started = now();
   let rateLimitedMs = 0;
   for (let retry = 0; ; retry++) {
     await options.beforeEach?.();
     const attemptStarted = now();
-    const response = await fetch(url, {
-      method: "POST",
-      headers: { ...headers, "content-type": "application/json" },
-      body,
-      signal: AbortSignal.timeout(options.timeoutMs),
-    });
-    const text = await response.text();
+    let response: Response;
+    let text: string;
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body,
+        signal: AbortSignal.timeout(options.timeoutMs),
+      });
+      text = await response.text();
+    } catch (error) {
+      if (isLostRequest(error)) throw new LostRequestError(now() - started - rateLimitedMs, error);
+      throw error;
+    }
     if (options.retryOn(response.status) && retry < options.retries) {
       const seconds = Number(response.headers.get("retry-after"));
       await sleep(Math.min(Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 2 ** retry * 1000, MAX_RETRY_AFTER_MS));

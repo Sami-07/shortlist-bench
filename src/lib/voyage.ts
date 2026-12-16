@@ -1,7 +1,7 @@
 import type { Kysely } from "kysely";
 import { z } from "zod";
 import type { Database } from "./db";
-import { isLostRequest, postWithRetry, wait } from "./http";
+import { LostRequestError, postWithRetry, wait } from "./http";
 import { voyageCostUsd, type VoyageModel } from "./prices";
 import { paidCall, type Job, type ProviderCall } from "./spend";
 
@@ -51,6 +51,8 @@ export type Voyage = {
   // A relevance score for each document, in the order given. Documents that do not fit one
   // request under the rate limit are scored over several; each score depends only on its document.
   rerank: (query: string, documents: string[]) => Promise<{ scores: number[]; calls: ProviderCall[] }>;
+  // How many requests this client sent that got no answer, whether or not a later attempt did.
+  lostRequests: () => number;
 };
 
 export type VoyageDeps = {
@@ -75,6 +77,7 @@ const Rerank = z.object({
 
 export function voyageClient({ fetch, apiKey, ledger, job, tier, sleep = wait, now = () => performance.now() }: VoyageDeps): Voyage {
   const limit = VOYAGE_TIERS[tier];
+  let lostRequests = 0;
   const requestTokens = Math.floor(limit.tokens * REQUEST_SHARE_OF_MINUTE);
 
   // Requests sent in the last minute and their tokens, estimated until the reply gives the count.
@@ -102,35 +105,34 @@ export function voyageClient({ fetch, apiKey, ledger, job, tier, sleep = wait, n
     plan: { estimatedTokens: number; maxTokens: number },
   ): Promise<{ value: T; call: ProviderCall }> => {
     const started = now();
-    // The provider's time on attempts that got no answer. It stays in latency: the provider lost it.
+    // The provider's time on requests that got no answer. It stays in latency: the provider lost it.
     let lostMs = 0;
     for (let attempt = 1; ; attempt++) {
       const entry = await pace(plan.estimatedTokens);
-      let posted = now();
-      const send = async () => {
-        posted = now();
-        const response = await postWithRetry(fetch, `https://api.voyageai.com/v1/${path}`, { authorization: `Bearer ${apiKey}` }, JSON.stringify(body), {
-          retries: 6,
-          retryOn: (status) => status === 429 || status >= 500,
-          timeoutMs: REQUEST_TIMEOUT_MS,
-          sleep,
-          now,
-        });
-        // The provider's time only: what it refused with 429 is our rate limit, not the pipeline.
-        const latencyMs = now() - posted - response.rateLimitedMs;
-        if (response.status !== 200) throw new Error(`Voyage ${model} answered HTTP ${response.status}: ${response.text.slice(0, 300)}`);
-        const parsed = schema.parse(JSON.parse(response.text));
-        return { value: { value: parsed, latencyMs }, costUsd: voyageCostUsd(model, parsed.usage.total_tokens) };
-      };
-
       // Each attempt is a paid call of its own, so one that got no answer, which Voyage may still
-      // have billed, stays counted in the ledger at its maximum.
+      // have billed, stays in the spend ledger at its maximum cost.
       let answer: { value: T; latencyMs: number };
       try {
-        answer = await paidCall(ledger, job, { provider: "voyage", model, maxCostUsd: voyageCostUsd(model, plan.maxTokens) }, send);
+        answer = await paidCall(ledger, job, { provider: "voyage", model, maxCostUsd: voyageCostUsd(model, plan.maxTokens) }, async () => {
+          const posted = now();
+          const response = await postWithRetry(fetch, `https://api.voyageai.com/v1/${path}`, { authorization: `Bearer ${apiKey}` }, JSON.stringify(body), {
+            retries: 6,
+            retryOn: (status) => status === 429 || status >= 500,
+            timeoutMs: REQUEST_TIMEOUT_MS,
+            sleep,
+            now,
+          });
+          // The provider's time only: what it refused with 429 is our rate limit, not the pipeline.
+          const latencyMs = now() - posted - response.rateLimitedMs;
+          if (response.status !== 200) throw new Error(`Voyage ${model} answered HTTP ${response.status}: ${response.text.slice(0, 300)}`);
+          const parsed = schema.parse(JSON.parse(response.text));
+          return { value: { value: parsed, latencyMs }, costUsd: voyageCostUsd(model, parsed.usage.total_tokens) };
+        });
       } catch (error) {
-        if (attempt === REQUEST_ATTEMPTS || !isLostRequest(error)) throw error;
-        lostMs += now() - posted;
+        if (!(error instanceof LostRequestError)) throw error;
+        lostRequests++;
+        if (attempt === REQUEST_ATTEMPTS) throw error;
+        lostMs += error.latencyMs;
         continue;
       }
 
@@ -174,6 +176,7 @@ export function voyageClient({ fetch, apiKey, ledger, job, tier, sleep = wait, n
 
   return {
     tier,
+    lostRequests: () => lostRequests,
     embeddingBatches: (items, text) =>
       group(items, (item) => estimateTokens(text(item)), MAX_EMBED_INPUTS, Math.min(requestTokens, MAX_EMBED_TOKENS)),
 
