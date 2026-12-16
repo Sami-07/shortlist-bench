@@ -6,7 +6,7 @@ import type { Criterion } from "./funnel-criteria";
 import { ANTHROPIC_VERSION, LostRequestError, sendWithRetry } from "./http";
 import { anthropicCostUsd, type AnthropicModel } from "./prices";
 import type { CheckOutcome, CriterionResult } from "./search-detail";
-import { paidCall, type Job, type ProviderCall } from "./spend";
+import { reserveSpend, settleSpend, type Job, type ProviderCall } from "./spend";
 import { matchQuote } from "./quote";
 import { renderRecord, type VisibleRecord } from "./visible-record";
 
@@ -206,82 +206,100 @@ export type LiveCheckerDeps = {
   sleep?: (ms: number) => Promise<void>;
 };
 
-// A request that got no answer: the search goes on without that one person.
-class CheckFailed extends Error {}
-
-// Checks people with live calls, several at a time. A request that got no answer is reported in
-// that person's check. Anything else, such as an error answer from the API, which would come again
-// for everyone, the budget, the spend ledger or a bug, stops new calls, lets those in flight
-// finish, and is thrown. Latency is the slowest worker's, each less what its own calls'
-// latency leaves out (see ProviderCall), since a worker's calls run one after another.
+// Checks people with live calls, several at a time.
+//
+// The whole stage is reserved in the spend ledger before the first call, at every call's most, so
+// a budget that cannot cover all of them stops the search before it pays for any, and it is
+// settled at the real cost once the calls end. A call that got no readable answer counts at its
+// most, since whether it was billed cannot be told.
+//
+// A request that got no answer is reported in that person's check and the stage goes on. Anything
+// else, such as an error answer from the API, which would come again for everyone, or a bug, stops
+// new calls, lets those in flight finish, and is thrown.
+//
+// Latency is the slowest worker's, each less the 429 waits of its own calls, since a worker's
+// calls run one after another. Every time is read from one clock.
 export function liveChecker(deps: LiveCheckerDeps): CriteriaChecker {
+  const { settings } = deps;
   const clock = deps.clock ?? (() => performance.now());
   return {
-    settings: deps.settings,
+    settings,
     async check(query, criteria, records) {
+      if (records.length === 0) return { checks: [], calls: [], latencyMs: 0 };
+      const requests = records.map((record) => checkRequest(settings, query, criteria, record));
+      const maxCosts = requests.map((request) => maxCheckCostUsd(settings, request, "standard"));
+      const ledgerSpec = { provider: "anthropic" as const, model: settings.model, maxCostUsd: maxCosts.reduce((sum, cost) => sum + cost, 0) };
+      const reservationId = await reserveSpend(deps.ledger, deps.job, ledgerSpec);
+
       const checks = new Map<number, PersonCheck>();
       const calls: ProviderCall[] = [];
+      let costUsd = 0;
       let stoppedBy: unknown = null;
       let next = 0;
       const worker = async () => {
         const started = clock();
         let excludedMs = 0;
-        while (stoppedBy === null) {
-          const record = records[next++];
-          if (!record) break;
+        while (stoppedBy === null && next < records.length) {
+          const i = next++;
+          const record = records[i];
+          const request = requests[i];
+          const maxCostUsd = maxCosts[i];
+          if (record === undefined || request === undefined || maxCostUsd === undefined) throw new Error(`No request for person number ${i}`);
+          const callStarted = clock();
           try {
-            const { check, call } = await checkOne(deps, query, criteria, record);
-            checks.set(record.personId, check);
+            const { message, latencyMs } = await sendCheck(deps, clock, request);
+            const callCostUsd = anthropicCostUsd(settings.model, message.usage, "standard");
+            costUsd += callCostUsd;
+            const call = { ...usageCall(settings.model, message.usage, callCostUsd, latencyMs), excludedMs: clock() - callStarted - latencyMs };
             calls.push(call);
             excludedMs += call.excludedMs;
+            checks.set(record.personId, readCheckReply(message, criteria, record));
           } catch (error) {
-            if (error instanceof CheckFailed) checks.set(record.personId, { personId: record.personId, outcome: "failed", problem: error.message, results: [] });
-            else stoppedBy ??= error;
+            costUsd += maxCostUsd;
+            if (!(error instanceof LostRequestError)) {
+              stoppedBy ??= error;
+              break;
+            }
+            excludedMs += clock() - callStarted - error.latencyMs;
+            checks.set(record.personId, { personId: record.personId, outcome: "failed", problem: `no answer: ${error.message}`, results: [] });
           }
         }
         return clock() - started - excludedMs;
       };
       const workerLatencies = await Promise.all(Array.from({ length: Math.min(CONCURRENCY, records.length) }, worker));
+      await settleSpend(deps.ledger, deps.job, ledgerSpec, reservationId, costUsd);
       if (stoppedBy !== null) throw stoppedBy;
       return {
-        checks: records.map((record) => checks.get(record.personId) ?? { personId: record.personId, outcome: "failed", problem: "not checked", results: [] }),
+        checks: records.map((record) => {
+          const check = checks.get(record.personId);
+          if (!check) throw new Error(`Person ${record.personId} was not checked`);
+          return check;
+        }),
         calls,
-        latencyMs: Math.max(0, ...workerLatencies),
+        latencyMs: Math.max(...workerLatencies),
       };
     },
   };
 }
 
-async function checkOne(deps: LiveCheckerDeps, query: string, criteria: Criterion[], record: VisibleRecord): Promise<{ check: PersonCheck; call: ProviderCall }> {
-  const { settings } = deps;
-  const request = checkRequest(settings, query, criteria, record);
-  const body = JSON.stringify(request);
-  const ledgerSpec = { provider: "anthropic" as const, model: settings.model, maxCostUsd: maxCheckCostUsd(settings, request, "standard") };
-  const started = performance.now();
-  // A call that fails throws inside the paid call, so it stays counted at its maximum cost.
-  const { message, latencyMs, costUsd } = await paidCall(deps.ledger, deps.job, ledgerSpec, async () => {
-    const posted = performance.now();
-    const headers = { "x-api-key": deps.apiKey, "anthropic-version": ANTHROPIC_VERSION };
-    const response = await sendWithRetry(deps.fetch, ANTHROPIC_URL, headers, body, {
-      retries: MAX_RETRIES,
-      retryOn: (status) => status === 429 || status >= 500,
-      timeoutMs: CALL_TIMEOUT_MS,
-      sleep: deps.sleep,
-    }).catch((error: unknown) => {
-      if (error instanceof LostRequestError) throw new CheckFailed(`no answer: ${error.message}`);
-      throw error;
-    });
-    const latencyMs = performance.now() - posted - response.rateLimitedMs;
-    if (response.status !== 200) throw new Error(`The Anthropic API answered HTTP ${response.status}: ${response.text.slice(0, 300)}`);
-    const parsed = MessageReply.safeParse(safeJson(response.text));
-    if (!parsed.success) throw new Error("The Anthropic API's response is not a message");
-    const costUsd = anthropicCostUsd(settings.model, parsed.data.usage, "standard");
-    return { value: { message: parsed.data, latencyMs, costUsd }, costUsd };
+// Sends one person's check and returns the model's message and the call's latency, less the 429
+// waits. Throws LostRequestError when the request got no answer, and an error for any answer that
+// is not a message.
+async function sendCheck(deps: LiveCheckerDeps, clock: () => number, request: CheckRequest): Promise<{ message: MessageReply; latencyMs: number }> {
+  const headers = { "x-api-key": deps.apiKey, "anthropic-version": ANTHROPIC_VERSION };
+  const posted = clock();
+  const response = await sendWithRetry(deps.fetch, ANTHROPIC_URL, headers, JSON.stringify(request), {
+    retries: MAX_RETRIES,
+    retryOn: (status) => status === 429 || status >= 500,
+    timeoutMs: CALL_TIMEOUT_MS,
+    sleep: deps.sleep,
+    now: clock,
   });
-  return {
-    check: readCheckReply(message, criteria, record),
-    call: { ...usageCall(settings.model, message.usage, costUsd, latencyMs), excludedMs: performance.now() - started - latencyMs },
-  };
+  const latencyMs = clock() - posted - response.rateLimitedMs;
+  if (response.status !== 200) throw new Error(`The Anthropic API answered HTTP ${response.status}: ${response.text.slice(0, 300)}`);
+  const parsed = MessageReply.safeParse(safeJson(response.text));
+  if (!parsed.success) throw new Error("The Anthropic API's response is not a message");
+  return { message: parsed.data, latencyMs };
 }
 
 // A call's tokens and cost as the search reports them, with its cache reads and writes, which

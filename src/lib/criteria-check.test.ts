@@ -1,6 +1,6 @@
 import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { CHECK_SETTINGS, CheckSettings, checkRequest, liveChecker, readCheckReply, type MessageReply } from "./criteria-check";
+import { CHECK_SETTINGS, CheckSettings, checkRequest, liveChecker, maxCheckCostUsd, readCheckReply, type MessageReply } from "./criteria-check";
 import type { Database } from "./db";
 import type { Criterion } from "./funnel-criteria";
 import { BudgetExceededError } from "./spend";
@@ -129,7 +129,7 @@ describe("the live checker", () => {
       { status: 200 },
     );
 
-  it("checks people several at a time, reports a person whose request got no answer, and pays for each call in the ledger", async () => {
+  it("checks people several at a time, reports a person whose request got no answer, and pays for the stage in the ledger", async () => {
     let inFlight = 0;
     let most = 0;
     const fetch: typeof globalThis.fetch = async (_input, init) => {
@@ -157,8 +157,25 @@ describe("the live checker", () => {
     expect(run.calls).toHaveLength(4);
     expect(run.calls[0]).toMatchObject({ inputTokens: 2300, outputTokens: 300, cacheReadTokens: 1400, cacheWriteTokens: 0 });
     expect(run.calls[0]?.costUsd).toBeCloseTo((900 * 0.1 + 1400 * 0.01 + 300 * 0.5) / 1e6, 12);
+    // The lost request counts at its most, since whether it was billed cannot be told.
+    const lost = maxCheckCostUsd(CHECK_SETTINGS.haiku, checkRequest(CHECK_SETTINGS.haiku, "VPs at logistics companies", criteria, record(3)), "standard");
     const spend = await ledger.selectFrom("spend").select("cost_usd").where("job", "=", "check-test").execute();
-    expect(spend).toHaveLength(5);
+    expect(spend).toEqual([{ cost_usd: expect.closeTo(run.calls.reduce((sum, call) => sum + call.costUsd, 0) + lost, 12) }]);
+  });
+
+  it("times every call and the stage on the clock it is given", async () => {
+    let now = 0;
+    const fetch: typeof globalThis.fetch = async () => {
+      now += 1000;
+      return ok();
+    };
+    const job = { name: "check-test", budgetUsd: 1, log: () => {} };
+    const checker = liveChecker({ fetch, apiKey: "k", ledger, job, settings: CHECK_SETTINGS.haiku, clock: () => now });
+
+    const run = await checker.check("VPs at logistics companies", criteria, [record(1)]);
+
+    expect(run.calls.map((call) => [call.latencyMs, call.excludedMs])).toEqual([[1000, 0]]);
+    expect(run.latencyMs).toBe(1000);
   });
 
   it("stops the search on an error answer or a bug, which would come again for everyone, rather than reporting one person as failed", async () => {
@@ -179,10 +196,17 @@ describe("the live checker", () => {
     await expect(bug.check("VPs at logistics companies", criteria, [1, 2, 3].map(record))).rejects.toThrow("a bug");
   });
 
-  it("stops the search when the budget runs out, rather than reporting people as failed", async () => {
-    const job = { name: "check-test", budgetUsd: 0.001, log: () => {} };
-    const checker = liveChecker({ fetch: async () => ok(), apiKey: "k", ledger, job, settings: CHECK_SETTINGS.haiku });
+  it("refuses to start when the budget cannot cover every check, rather than stopping part way", async () => {
+    const most = maxCheckCostUsd(CHECK_SETTINGS.haiku, checkRequest(CHECK_SETTINGS.haiku, "VPs at logistics companies", criteria, record(1)), "standard");
+    const job = { name: "check-test", budgetUsd: most * 1.5, log: () => {} };
+    let sent = 0;
+    const fetch: typeof globalThis.fetch = async () => {
+      sent++;
+      return ok();
+    };
+    const checker = liveChecker({ fetch, apiKey: "k", ledger, job, settings: CHECK_SETTINGS.haiku });
 
     await expect(checker.check("VPs at logistics companies", criteria, [1, 2].map(record))).rejects.toThrow(BudgetExceededError);
+    expect(sent).toBe(0);
   });
 });
