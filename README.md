@@ -46,6 +46,7 @@ copy the Secret Key. Hive has no free endpoint for checking a key, so `pnpm chec
 | `pnpm notes:evidence` | Prints every person in a dev or test answer key, and tested fact, that their finished visible record does not support. Free: no model calls |
 | `pnpm embed (--sample \| --all \| --people 3,5,8) --budget D [--voyage-tier free\|1]` | Embeds with Voyage every chunk text of those people that has no embedding yet, after printing the projected tokens, cost and time. `D` is the most the embed job may spend in total, at list price. Safe to stop and run again |
 | `pnpm bench [--set dev\|test] [--family N] [--pipeline keyword,vector,hybrid,hybrid_rerank,funnel] [--sample] [--budget D] [--parse-budget P] [--voyage-tier free\|1]` | Runs the chosen briefs (default all) through the chosen pipelines (default all), scores each against its answer key and saves the run with its settings, results, latency, token usage and cost. `--sample` searches only the 200 people of the notes sample. `D`, the most the bench may spend in total, is needed when a pipeline calls Voyage. `P`, the most the funnel's query parsing may spend on Anthropic in total (ledger job `funnel-parse`), is needed for the funnel |
+| `pnpm bench --resume <run id> [--budget D] [--parse-budget P] [--voyage-tier free\|1]` | Carries on a run that stopped part way: it keeps the results the run saved and runs only the searches it has none for. It refuses unless the working tree is clean and at the commit the run started from, so every result in a run comes from the same code |
 | `pnpm bench:publish <run id>` | Makes a finished run the published run, the only one the Results page shows |
 
 ## Spend limits
@@ -345,7 +346,10 @@ top 30 is the share of those places held by answer-key people; a shorter list co
 Latency is end to end on the machine running the benchmark, after the connection is open. It leaves out what is not
 the pipeline's: our pacing to Voyage's rate limit, which depends on the account's tier; the spend ledger's bookkeeping
 around each paid call; and every request Voyage refused with HTTP 429, with the wait after it. Time lost to a Voyage
-5xx error, with the backoff after it, stays in; a request that times out fails the search. A rerank split over several
+5xx error, with the backoff after it, stays in. A Voyage request with no answer in 60 seconds, or whose connection
+drops, is sent again, up to three attempts in all; the time it lost stays in latency too, and each attempt is reserved
+in the spend ledger on its own, since Voyage may have billed one that never answered. A search that still fails stops
+the run, which `pnpm bench --resume` carries on. A rerank split over several
 requests on the free tier counts the time of each request, added up. The funnel's two branches run at the same
 time, so its latency is the slower branch, each less its own left-out time, plus the merge and rerank: a rate-limit
 wait in one branch does not hide time spent in the other. A run stores its settings (code commit, firm seed

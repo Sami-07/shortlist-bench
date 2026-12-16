@@ -1,6 +1,6 @@
 import { sql, type Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { precisionAt, publishRun, readPublishedRun, recallAt, runBenchmark } from "./bench";
+import { precisionAt, publishRun, readPublishedRun, recallAt, resumeBenchmark, runBenchmark } from "./bench";
 import { BRIEFS, type Brief } from "./briefs";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
 import { embedChunks } from "./embed";
@@ -114,6 +114,48 @@ describe("the benchmark harness", () => {
 
     await expect(publishRun(owner, rows[0]?.id ?? 0)).rejects.toThrow("is failed, not finished");
     await expect(publishRun(owner, 999)).rejects.toThrow("Run 999 does not exist");
+  });
+
+  it("carries on a stopped run from its saved results, searching only what is missing", async () => {
+    const fake = fakeVoyage();
+    let refuse = true;
+    const fetch: typeof globalThis.fetch = async (input, init) =>
+      refuse ? new Response("bad request", { status: 400 }) : fake.fetch(input, init);
+    const voyage = voyageClient({ fetch, apiKey: "k", ledger: owner, job: { name: "bench", budgetUsd: 1, log: () => {} }, tier: "1" });
+    refuse = false;
+    await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
+    refuse = true;
+    const both = { ...plan, pipelines: ["keyword" as const, "vector" as const] };
+    await expect(runBenchmark({ owner, pipeline, voyage }, both)).rejects.toThrow("HTTP 400");
+    const [stopped] = await owner.selectFrom("bench.run").select(["id", "status"]).execute();
+    expect(stopped?.status).toBe("failed");
+    const embedded = fake.requests.length;
+
+    refuse = false;
+    await resumeBenchmark({ owner, pipeline, voyage }, stopped?.id ?? 0, "abc123");
+    await publishRun(owner, stopped?.id ?? 0);
+
+    const run = await readPublishedRun(site);
+    expect(run?.results.map((result) => [result.briefId, result.pipeline, result.recallAt100])).toEqual([
+      ["T1", "keyword", 1],
+      ["T1", "vector", 1],
+    ]);
+    // Only Vector's query was embedded: Keyword's result was kept.
+    expect(fake.requests.slice(embedded)).toHaveLength(1);
+  });
+
+  it("refuses to carry on a finished run, or a run of other code", async () => {
+    const finished = await runBenchmark({ owner, pipeline }, plan);
+    await expect(resumeBenchmark({ owner, pipeline }, finished, "abc123")).rejects.toThrow(`Run ${finished} is finished`);
+
+    const unwritten: Brief = { ...t1[0], id: "X1" };
+    await expect(runBenchmark({ owner, pipeline }, { ...plan, briefs: [unwritten] })).rejects.toThrow();
+    const failed = finished + 1;
+    await expect(resumeBenchmark({ owner, pipeline }, failed, "def456")).rejects.toThrow(
+      `Run ${failed} ran the code at abc123, not def456`,
+    );
+    await expect(resumeBenchmark({ owner, pipeline }, failed, "abc123-dirty")).rejects.toThrow("uncommitted");
+    await expect(resumeBenchmark({ owner, pipeline }, 999, "abc123")).rejects.toThrow("Run 999 does not exist");
   });
 
   it("limits a run to the people given: every pipeline searches only them, answer keys count only them, and the run says so", async () => {
