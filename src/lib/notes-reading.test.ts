@@ -155,6 +155,8 @@ describe("comparing a blind reading of a note with its plan", () => {
     fits("Beacon Hill, in Massachusetts", "Boston");
     fits("Rathmines, Ireland, where his partner's family lives", "Dublin");
     fits("Buckhead, Georgia, where his oldest friend lives", "Atlanta");
+    fits("Los Feliz, near her cousins", "Los Angeles");
+    fits("France, near her in-laws, who live in Montmartre", "Paris");
     fails("Capitol Hill, Washington, D.C.", "Seattle");
     fails("Capitol Hill", "Seattle");
     fails("Beacon Hill", "Boston");

@@ -159,9 +159,10 @@ const isPublic = (value: string) => same(value, "public");
 
 const words = (text: string) => text.toLowerCase().replace(/’/g, "'").match(/[a-z0-9'-]+/g) ?? [];
 // Words that join a place's names without moving it elsewhere, as in "Hackney, in the UK" or
-// "Rathmines, where his sister lives". "Near" and "outside" are not among them: they point past
-// the city.
-const JOINING = new Set(["in", "the", "where", "his", "her", "their", ...RELATIONS.flatMap(words)]);
+// "Rathmines, where his sister lives". "Near" joins only before family ("near her cousins"):
+// before a place, like "outside", it points past the city.
+const OWNERS = ["his", "her", "their"];
+const JOINING = new Set(["in", "the", "where", "who", ...OWNERS, ...RELATIONS.flatMap(words)]);
 
 // The city a place, as the note writes it, points at, mapped by code so the reader needs no
 // geography. Anything left besides one city's names and joining words may name another town of
@@ -182,7 +183,7 @@ function relocationCity(place: string): City | typeof UNCLEAR | null {
     const area = region ? at(region) : [];
     const covered = new Set([...own, ...district, ...area]);
     const pinned = own.length > 0 || (district.length > 0 && (region === null || area.length > 0));
-    return { city, any: covered.size > 0, fits: pinned && said.every((word, i) => covered.has(i) || JOINING.has(word)) };
+    return { city, any: covered.size > 0, fits: pinned && said.every((word, i) => covered.has(i) || JOINING.has(word) || (word === "near" && OWNERS.includes(said[i + 1] ?? ""))) };
   });
   const [fitting, ...more] = named.filter((entry) => entry.fits);
   if (fitting && more.length === 0) return fitting.city;
