@@ -21,7 +21,12 @@ export async function POST(request: NextRequest) {
   const voyageKey = readProviderEnv("voyage", process.env);
   if (!anthropicKey.ok || !voyageKey.ok) throw new Error("Live search needs ANTHROPIC_API_KEY and VOYAGE_API_KEY");
 
-  const body: unknown = await request.json().catch(() => null);
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return Response.json({ message: "The search was sent in a form the site could not read. Reload the page and try again." }, { status: 400 });
+  }
   const query = typeof body === "object" && body !== null && "query" in body ? body.query : undefined;
   let opened: Opened;
   try {
