@@ -17,7 +17,7 @@ export function readProviderEnv(provider: Provider, env: Record<string, string |
   return provider === "supabase" ? readDatabaseUrl("DATABASE_URL", env) : { ok: true, value };
 }
 
-export type DatabaseUrlVariable = "DATABASE_URL" | "PIPELINE_DATABASE_URL" | "SITE_DATABASE_URL";
+export type DatabaseUrlVariable = "DATABASE_URL" | "PIPELINE_DATABASE_URL" | "SITE_DATABASE_URL" | "LIVE_DATABASE_URL";
 
 export function readDatabaseUrl(name: DatabaseUrlVariable, env: Record<string, string | undefined>): ProviderEnv {
   const value = env[name]?.trim();
