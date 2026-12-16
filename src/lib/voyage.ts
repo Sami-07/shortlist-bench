@@ -1,7 +1,7 @@
 import type { Kysely } from "kysely";
 import { z } from "zod";
 import type { Database } from "./db";
-import { LostRequestError, postWithRetry, wait } from "./http";
+import { LostRequestError, sendWithRetry, wait } from "./http";
 import { voyageCostUsd, type VoyageModel } from "./prices";
 import { paidCall, type Job, type ProviderCall } from "./spend";
 
@@ -115,7 +115,7 @@ export function voyageClient({ fetch, apiKey, ledger, job, tier, sleep = wait, n
       try {
         answer = await paidCall(ledger, job, { provider: "voyage", model, maxCostUsd: voyageCostUsd(model, plan.maxTokens) }, async () => {
           const posted = now();
-          const response = await postWithRetry(fetch, `https://api.voyageai.com/v1/${path}`, { authorization: `Bearer ${apiKey}` }, JSON.stringify(body), {
+          const response = await sendWithRetry(fetch, `https://api.voyageai.com/v1/${path}`, { authorization: `Bearer ${apiKey}` }, JSON.stringify(body), {
             retries: 6,
             retryOn: (status) => status === 429 || status >= 500,
             timeoutMs: REQUEST_TIMEOUT_MS,

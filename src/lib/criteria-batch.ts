@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Kysely } from "kysely";
 import { z } from "zod";
 import { checkRequest, maxCheckCostUsd, MessageReply, readCheckReply, usageCall, type CheckSettings, type PersonCheck } from "./criteria-check";
 import type { Database } from "./db";
 import type { Criterion } from "./funnel-criteria";
-import { ANTHROPIC_VERSION, postWithRetry, wait } from "./http";
+import { ANTHROPIC_VERSION, LostRequestError, sendWithRetry, wait, type RetryOptions } from "./http";
 import { anthropicCostUsd } from "./prices";
 import { reserveSpend, settleSpend, type Job, type ProviderCall } from "./spend";
 import type { VisibleRecord } from "./visible-record";
@@ -60,6 +60,8 @@ export async function batchCheck(deps: BatchDeps, items: BatchItem[]): Promise<{
   const { settings, job } = deps;
   const sleep = deps.sleep ?? wait;
   const headers = { "x-api-key": deps.apiKey, "anthropic-version": ANTHROPIC_VERSION };
+  // Looking at a batch changes nothing, so a 429 or a server error is tried again.
+  const getOptions: RetryOptions = { retries: MAX_RETRIES, retryOn: (status) => status === 429 || status >= 500, timeoutMs: CALL_TIMEOUT_MS, sleep };
   const requests = items.map((item) => ({ custom_id: item.customId, params: checkRequest(settings, item.query, item.criteria, item.record) }));
   const body = JSON.stringify({ requests });
   const requestsHash = createHash("sha256").update(body).digest("hex");
@@ -81,13 +83,20 @@ export async function batchCheck(deps: BatchDeps, items: BatchItem[]): Promise<{
     state = { requestsHash, reservationId, batchId: null, settled: false };
     await writeState(deps.statePath, state);
     // Only a 429 is tried again: a batch refused with a server error may still have been made.
-    const created = await postWithRetry(deps.fetch, BATCHES_URL, headers, body, {
+    const created = await sendWithRetry(deps.fetch, BATCHES_URL, headers, body, {
       retries: MAX_RETRIES,
       retryOn: (status) => status === 429,
       timeoutMs: CALL_TIMEOUT_MS,
       sleep,
     });
-    if (created.status !== 200) throw new Error(`Creating the batch failed with HTTP ${created.status}: ${created.text.slice(0, 300)}`);
+    // A 4xx answer, 429 included, refused the batch, so none was made: the reservation is released
+    // and the state removed, and the job can start afresh. After a server error one may exist.
+    if (created.status >= 400 && created.status < 500) {
+      await settleSpend(deps.ledger, job, ledgerSpec, reservationId, 0);
+      await rm(deps.statePath);
+      throw new Error(`Creating the batch was refused with HTTP ${created.status}: ${created.text.slice(0, 300)}`);
+    }
+    if (created.status !== 200) throw new Error(`Creating the batch failed with HTTP ${created.status}, so it may exist: ${created.text.slice(0, 300)}`);
     state = { ...state, batchId: BatchStatus.parse(JSON.parse(created.text)).id };
     await writeState(deps.statePath, state);
     job.log(`Created batch ${state.batchId} of ${requests.length} checks.`);
@@ -95,20 +104,33 @@ export async function batchCheck(deps: BatchDeps, items: BatchItem[]): Promise<{
   const batchId = state.batchId;
   if (batchId === null) throw new Error("The batch has no id");
 
-  let status = BatchStatus.parse(JSON.parse(await getWithRetry(deps.fetch, `${BATCHES_URL}/${batchId}`, headers, sleep)));
-  while (status.processing_status !== "ended") {
-    const counts = status.request_counts;
-    job.log(`Batch ${batchId}: ${counts.processing} processing, ${counts.succeeded} succeeded, ${counts.errored} errored.`);
+  // The batch's status, or null when the look got no answer: the network failing for a while
+  // does not end a wait that can last a day, so the job just looks again at the next poll.
+  const look = async () => {
+    const answer = await sendWithRetry(deps.fetch, `${BATCHES_URL}/${batchId}`, headers, null, getOptions).catch((error: unknown) => {
+      if (error instanceof LostRequestError) return null;
+      throw error;
+    });
+    if (answer === null) return null;
+    if (answer.status !== 200) throw new Error(`Looking at batch ${batchId} failed with HTTP ${answer.status}: ${answer.text.slice(0, 300)}`);
+    return BatchStatus.parse(JSON.parse(answer.text));
+  };
+  let status = await look();
+  while (status?.processing_status !== "ended") {
+    if (status === null) job.log(`Batch ${batchId}: no answer when looking at it; looking again in ${POLL_MS / 1000} s.`);
+    else job.log(`Batch ${batchId}: ${status.request_counts.processing} processing, ${status.request_counts.succeeded} succeeded, ${status.request_counts.errored} errored.`);
     await sleep(POLL_MS);
-    status = BatchStatus.parse(JSON.parse(await getWithRetry(deps.fetch, `${BATCHES_URL}/${batchId}`, headers, sleep)));
+    status = await look();
   }
   if (status.results_url === null) throw new Error(`Batch ${batchId} ended with no results`);
+  const results = await sendWithRetry(deps.fetch, status.results_url, headers, null, getOptions);
+  if (results.status !== 200) throw new Error(`Reading batch ${batchId}'s results failed with HTTP ${results.status}: ${results.text.slice(0, 300)}`);
 
   const byId = new Map(items.map((item) => [item.customId, item]));
   const checks = new Map<string, PersonCheck>();
   const calls: ProviderCall[] = [];
   let costUsd = 0;
-  const lines = (await getWithRetry(deps.fetch, status.results_url, headers, sleep)).split("\n").filter((line) => line.trim() !== "");
+  const lines = results.text.split("\n").filter((line) => line.trim() !== "");
   for (const line of lines) {
     const { custom_id, result } = ResultLine.parse(JSON.parse(line));
     const item = byId.get(custom_id);
@@ -140,14 +162,4 @@ async function readState(path: string): Promise<BatchState | null> {
 async function writeState(path: string, state: BatchState): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, JSON.stringify(state, null, 2));
-}
-
-async function getWithRetry(fetch: typeof globalThis.fetch, url: string, headers: Record<string, string>, sleep: (ms: number) => Promise<void>): Promise<string> {
-  for (let retry = 0; ; retry++) {
-    const response = await fetch(url, { headers, signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
-    const text = await response.text();
-    if (response.status === 200) return text;
-    if ((response.status !== 429 && response.status < 500) || retry >= MAX_RETRIES) throw new Error(`GET ${url} failed with HTTP ${response.status}: ${text.slice(0, 300)}`);
-    await sleep(2 ** retry * 1000);
-  }
 }

@@ -23,7 +23,7 @@ function isLostRequest(error: unknown): boolean {
   return error instanceof TypeError && (error.message === "fetch failed" || error.message === "terminated");
 }
 
-// Thrown by postWithRetry when a request got no answer. latencyMs is the time it took less the
+// Thrown by sendWithRetry when a request got no answer. latencyMs is the time it took less the
 // attempts refused with 429 and the waits after them, as for a request that was answered.
 export class LostRequestError extends Error {
   override name = "LostRequestError";
@@ -35,15 +35,15 @@ export class LostRequestError extends Error {
   }
 }
 
-// POSTs a JSON body, waiting and trying again on the statuses `retryOn` accepts, as long as the
-// provider's retry-after (capped) or an exponential backoff says. Returns the last status and body,
-// and rateLimitedMs: the time spent on attempts refused with 429 and the waits after them. Throws
-// LostRequestError when a request gets no answer.
-export async function postWithRetry(
+// POSTs a JSON body, or GETs when body is null, waiting and trying again on the statuses `retryOn`
+// accepts, as long as the provider's retry-after (capped) or an exponential backoff says. Returns
+// the last status and body, and rateLimitedMs: the time spent on attempts refused with 429 and the
+// waits after them. Throws LostRequestError when a request gets no answer.
+export async function sendWithRetry(
   fetch: typeof globalThis.fetch,
   url: string,
   headers: Record<string, string>,
-  body: string,
+  body: string | null,
   options: RetryOptions,
 ): Promise<{ status: number; text: string; rateLimitedMs: number }> {
   const sleep = options.sleep ?? wait;
@@ -56,12 +56,11 @@ export async function postWithRetry(
     let response: Response;
     let text: string;
     try {
-      response = await fetch(url, {
-        method: "POST",
-        headers: { ...headers, "content-type": "application/json" },
-        body,
-        signal: AbortSignal.timeout(options.timeoutMs),
-      });
+      const signal = AbortSignal.timeout(options.timeoutMs);
+      response = await fetch(
+        url,
+        body === null ? { headers, signal } : { method: "POST", headers: { ...headers, "content-type": "application/json" }, body, signal },
+      );
       text = await response.text();
     } catch (error) {
       if (isLostRequest(error)) throw new LostRequestError(now() - started - rateLimitedMs, error);

@@ -8,7 +8,7 @@ import { BRIEFS } from "../src/lib/briefs";
 import { connectDatabase, type Database } from "../src/lib/db";
 import { readDatabaseUrl, readProviderEnv } from "../src/lib/env";
 import { generateFirm, type Firm } from "../src/lib/firm";
-import { ANTHROPIC_VERSION, postWithRetry } from "../src/lib/http";
+import { ANTHROPIC_VERSION, sendWithRetry } from "../src/lib/http";
 import { describeFact, notesInput, type NoteInput } from "../src/lib/notes";
 import { answered } from "../src/lib/notes-hive";
 import { notesSample } from "../src/lib/notes-job";
@@ -73,7 +73,7 @@ const CountReply = z.object({ input_tokens: z.number() });
 
 // Token counting is free, and gives the input tokens of a message holding the record.
 async function countTokens(model: string, text: string, apiKey: string): Promise<number> {
-  const reply = await postWithRetry(
+  const reply = await sendWithRetry(
     fetch,
     "https://api.anthropic.com/v1/messages/count_tokens",
     { "x-api-key": apiKey, "anthropic-version": ANTHROPIC_VERSION },

@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { Database } from "./db";
 import type { NoteInput } from "./notes";
 import { compareReading, NoteReading, READING_INSTRUCTIONS, READING_SCHEMA, type Finding } from "./notes-reading";
-import { ANTHROPIC_VERSION, postWithRetry } from "./http";
+import { ANTHROPIC_VERSION, sendWithRetry } from "./http";
 import { anthropicCostUsd } from "./prices";
 import { paidCall, type Job } from "./spend";
 
@@ -107,7 +107,7 @@ async function readNote(deps: SpotCheckDeps, note: SpotNote): Promise<SpotResult
 
   // The reading is saved before the ledger is settled, so a paid reading survives a ledger error.
   const result = await paidCall<Cached | NoteUnreadable>(deps.db, deps.job, { provider: "anthropic", model: SPOT_CHECK_MODEL, maxCostUsd }, async () => {
-    const reply = await postWithRetry(deps.fetch, ANTHROPIC_URL, { "x-api-key": deps.apiKey, "anthropic-version": ANTHROPIC_VERSION }, body, {
+    const reply = await sendWithRetry(deps.fetch, ANTHROPIC_URL, { "x-api-key": deps.apiKey, "anthropic-version": ANTHROPIC_VERSION }, body, {
       retries: MAX_RETRIES,
       retryOn: (status) => status === 429 || status >= 500,
       timeoutMs: CALL_TIMEOUT_MS,

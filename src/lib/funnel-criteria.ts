@@ -12,7 +12,7 @@ import {
   REVENUE_BANDS,
   STAGES,
 } from "./facts";
-import { ANTHROPIC_VERSION, postWithRetry } from "./http";
+import { ANTHROPIC_VERSION, sendWithRetry } from "./http";
 import { anthropicCostUsd } from "./prices";
 import { paidCall, type Job, type ProviderCall } from "./spend";
 
@@ -177,7 +177,7 @@ export function queryParser(deps: QueryParserDeps): QueryParser {
     const { message, latencyMs, costUsd } = await paidCall(deps.ledger, deps.job, ledgerSpec, async () => {
       const posted = performance.now();
       const headers = { "x-api-key": deps.apiKey, "anthropic-version": ANTHROPIC_VERSION };
-      const response = await postWithRetry(deps.fetch, ANTHROPIC_URL, headers, body, {
+      const response = await sendWithRetry(deps.fetch, ANTHROPIC_URL, headers, body, {
         retries: MAX_RETRIES,
         retryOn: (status) => status === 429 || status >= 500,
         timeoutMs: CALL_TIMEOUT_MS,

@@ -9,7 +9,7 @@ import { connectDatabase } from "../src/lib/db";
 import { readDatabaseUrl, readProviderEnv } from "../src/lib/env";
 import { generateFirm } from "../src/lib/firm";
 import { FEMININE_FIRST_NAMES } from "../src/lib/firm-lists";
-import { postWithRetry } from "../src/lib/http";
+import { sendWithRetry } from "../src/lib/http";
 import type { NoteInput } from "../src/lib/notes";
 import { HIVE_URL, hiveRequest, NOTES_MODEL } from "../src/lib/notes-hive";
 import { compareReading, readingPrompt } from "../src/lib/notes-reading";
@@ -117,7 +117,7 @@ try {
       const reply =
         cached ??
         (await paidCall(db, job, { provider: "deepseek", model: NOTES_MODEL, maxCostUsd }, async () => {
-          const answer = await postWithRetry(fetch, HIVE_URL, { authorization: `Bearer ${key.value}` }, body, {
+          const answer = await sendWithRetry(fetch, HIVE_URL, { authorization: `Bearer ${key.value}` }, body, {
             retries: 6,
             retryOn: (status) => status === 429,
             timeoutMs: 120_000,

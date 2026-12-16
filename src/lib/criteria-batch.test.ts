@@ -80,6 +80,35 @@ describe("the criteria check by batch", () => {
     await expect(batchCheck(deps, [item(1)])).rejects.toThrow("belongs to a different batch");
   });
 
+  it("keeps waiting for the batch when a look at it gets no answer", async () => {
+    const api = fakeBatches();
+    let lost = false;
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      if (String(input).endsWith("/msgbatch_1") && !lost) {
+        lost = true;
+        throw new TypeError("fetch failed");
+      }
+      return api.fetch(input, init);
+    };
+    const deps = { fetch, apiKey: "k", ledger, job, settings: CHECK_SETTINGS.haiku, statePath: join(folder, "state.json"), sleep: async () => {} };
+
+    const done = await batchCheck(deps, [item(1), item(2)]);
+
+    expect(done.checks.get("D7-1")).toMatchObject({ outcome: "checked" });
+  });
+
+  it("releases the reservation and starts afresh when creating the batch was refused", async () => {
+    const api = fakeBatches();
+    const refusing: typeof globalThis.fetch = async (input, init) => (init?.method === "POST" ? new Response("bad request", { status: 400 }) : api.fetch(input, init));
+    const deps = { fetch: refusing, apiKey: "k", ledger, job, settings: CHECK_SETTINGS.haiku, statePath: join(folder, "state.json"), sleep: async () => {} };
+
+    await expect(batchCheck(deps, [item(1), item(2)])).rejects.toThrow("refused with HTTP 400");
+    expect(await spend()).toEqual([{ cost_usd: 0, settled_at: expect.any(Date) }]);
+    const done = await batchCheck({ ...deps, fetch: api.fetch }, [item(1), item(2)]);
+
+    expect(done.checks.get("D7-1")).toMatchObject({ outcome: "checked" });
+  });
+
   it("refuses to make a second batch when the first may have been made without its id saved", async () => {
     const api = fakeBatches();
     const statePath = join(folder, "state.json");
