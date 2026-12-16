@@ -1,5 +1,8 @@
+import type { Kysely } from "kysely";
 import { z } from "zod";
+import type { Database, SiteDatabase } from "./db";
 import { Criterion } from "./funnel-criteria";
+import { CheckOutcome } from "./search-detail";
 
 // How a judge did on the judge check's pairs, in the shape the database stores for the site.
 
@@ -96,4 +99,38 @@ export function compareJudges(first: JudgedPair[], second: JudgedPair[]): Compar
   }
   const pValue = Math.min(1, 2 * tail);
   return { pairs, onlyFirstRight, onlySecondRight, pValue, real: pValue < 0.05 };
+}
+
+// What the judge check stores for each judge. outcomes counts calls by how their reply was read:
+// a refused, cut-off or unreadable reply judges none of its pairs. latencyMs is the median and
+// 90th percentile of live calls, and null for the batch API, whose wait says nothing about a
+// model's speed. comparisons holds this judge against each other judge, on the same pairs.
+export const StoredJudge = z.object({
+  judge: z.enum(["haiku", "sonnet", "deepseek"]),
+  model: z.string(),
+  settings: z.record(z.string(), z.unknown()),
+  calls: z.number(),
+  outcomes: z.record(CheckOutcome, z.number()),
+  costUsd: z.number(),
+  latencyMs: z.object({ median: z.number(), p90: z.number() }).nullable(),
+  score: JudgeScore,
+  comparisons: z.record(z.string(), Comparison),
+});
+export type StoredJudge = z.infer<typeof StoredJudge>;
+
+export async function readJudgeChecks(site: Kysely<SiteDatabase>): Promise<StoredJudge[]> {
+  const rows = await site.selectFrom("bench.judge_check").select("result").orderBy("judge").execute();
+  return rows.map((row) => StoredJudge.parse(row.result));
+}
+
+// Replaces every stored judge with these in one transaction, so the judges stored were always
+// compared with each other.
+export async function replaceJudgeChecks(owner: Kysely<Database>, judges: StoredJudge[]): Promise<void> {
+  await owner.transaction().execute(async (trx) => {
+    await trx.deleteFrom("bench.judge_check").execute();
+    await trx
+      .insertInto("bench.judge_check")
+      .values(judges.map((judge) => ({ judge: judge.judge, result: JSON.stringify(StoredJudge.parse(judge)) })))
+      .execute();
+  });
 }

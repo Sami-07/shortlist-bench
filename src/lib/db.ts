@@ -124,6 +124,8 @@ interface BenchTables {
     headline: string;
     evidence: ColumnType<unknown, string, never>;
   };
+  // One judge's result in the judge check, in the shape of StoredJudge (src/lib/judge-score.ts).
+  "bench.judge_check": { judge: string; result: ColumnType<unknown, string, never> };
 }
 
 // Live search's access keys and its log of searches. Only the owner reads these tables; the live
@@ -1068,6 +1070,14 @@ const migrations: Record<string, Migration> = {
         grant execute on function live.finish_search(integer, text, double precision, double precision) to bench_live`.execute(db);
       await sql`grant execute on function live.reserve_spend(text, text, double precision) to bench_live`.execute(db);
       await sql`grant execute on function live.settle_spend(integer, double precision) to bench_live`.execute(db);
+    },
+  },
+  // The judge check: each model's accuracy when it judges people against criteria whose truth is
+  // known. Numbered after the migrations other work has taken.
+  "0014_judge_check": {
+    async up(db) {
+      await sql`create table bench.judge_check (judge text primary key, result jsonb not null)`.execute(db);
+      await sql`grant select on bench.judge_check to bench_site`.execute(db);
     },
   },
 };

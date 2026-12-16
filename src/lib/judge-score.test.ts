@@ -1,5 +1,7 @@
+import { sql } from "kysely";
 import { describe, expect, it } from "vitest";
-import { compareJudges, rate, scoreJudge, type JudgedPair } from "./judge-score";
+import { compareJudges, rate, readJudgeChecks, replaceJudgeChecks, scoreJudge, type JudgedPair, type StoredJudge } from "./judge-score";
+import { openTestDatabases } from "./test-database";
 
 const pair = (personId: number, truth: boolean, verdict: boolean | null, field: JudgedPair["field"] = "level", evidence: JudgedPair["evidence"] = "profile"): JudgedPair => ({
   searchId: "J01",
@@ -70,5 +72,38 @@ describe("comparing two judges on the same pairs", () => {
 
     expect(comparison).toMatchObject({ pairs: 7, onlyFirstRight: 5, onlySecondRight: 2, real: false });
     expect(comparison.pValue).toBeCloseTo(58 / 128, 10);
+  });
+});
+
+describe("stored judge results", () => {
+  const storedFor = (judge: StoredJudge["judge"]): StoredJudge => ({
+    judge,
+    model: judge === "deepseek" ? "deepseek-ai/deepseek-v4.1-flash-1214" : `claude-${judge}-5-5`,
+    settings: { effort: judge === "deepseek" ? "high" : "medium" },
+    calls: 2,
+    outcomes: { checked: 1, refused: 0, cut_off: 1, failed: 0 },
+    costUsd: 0.004,
+    latencyMs: judge === "deepseek" ? { median: 4200, p90: 9100 } : null,
+    score: scoreJudge([pair(1, true, true), pair(2, false, null)]),
+    comparisons: { [judge === "haiku" ? "sonnet" : "haiku"]: compareJudges([pair(1, true, true)], [pair(1, true, false)]) },
+  });
+
+  it("are read back by the site's login as they were saved", async () => {
+    const { owner, site, close } = await openTestDatabases();
+    await replaceJudgeChecks(owner, [storedFor("haiku"), storedFor("deepseek")]);
+
+    expect(await readJudgeChecks(site)).toEqual([storedFor("deepseek"), storedFor("haiku")]);
+    await close();
+  });
+
+  it("are replaced as a whole set, and the pipeline's login cannot read them", async () => {
+    const { owner, site, pipeline, close } = await openTestDatabases();
+    await replaceJudgeChecks(owner, [storedFor("haiku"), storedFor("sonnet")]);
+
+    await replaceJudgeChecks(owner, [storedFor("deepseek")]);
+
+    expect((await readJudgeChecks(site)).map((stored) => stored.judge)).toEqual(["deepseek"]);
+    await expect(sql`select * from bench.judge_check`.execute(pipeline)).rejects.toThrow();
+    await close();
   });
 });
