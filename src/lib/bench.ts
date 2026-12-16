@@ -2,8 +2,8 @@ import { sql, type Kysely } from "kysely";
 import { z } from "zod";
 import type { Brief } from "./briefs";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
-import { pipelineLabel, search, type PipelineName, type ProviderCall } from "./pipelines";
-import { usd } from "./spend";
+import { pipelineLabel, search, type PipelineName } from "./pipelines";
+import { ProviderCall, usd } from "./spend";
 import type { Voyage } from "./voyage";
 
 // How many people each pipeline returns per brief: recall is measured in the top 100.
@@ -37,18 +37,6 @@ export type RunSettings = z.infer<typeof RunSettings>;
 
 // people limits the run to those people, such as the 200-person sample; null runs the whole firm.
 export type BenchmarkPlan = { briefs: Brief[]; pipelines: PipelineName[]; commit: string | null; people: number[] | null };
-
-const ProviderCalls = z.array(
-  z.object({
-    provider: z.enum(["anthropic", "deepseek", "voyage"]),
-    model: z.string(),
-    inputTokens: z.number(),
-    outputTokens: z.number(),
-    costUsd: z.number(),
-    latencyMs: z.number(),
-    waitedMs: z.number(),
-  }),
-);
 
 // Runs every brief through every pipeline and saves the scored run. Pipelines search with their
 // own connection; the answer keys are read and the scores written with the owner's. A run limited
@@ -219,7 +207,7 @@ export async function readPublishedRun(site: Kysely<SiteDatabase>): Promise<Publ
       precisionAt30: row.precision_at_30,
       latencyMs: row.latency_ms,
       costUsd: row.cost_usd,
-      usage: ProviderCalls.parse(row.usage),
+      usage: z.array(ProviderCall).parse(row.usage),
       rankedPersonIds: row.ranked_person_ids,
     })),
   };

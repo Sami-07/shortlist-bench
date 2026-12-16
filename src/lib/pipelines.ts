@@ -1,6 +1,6 @@
 import { sql, type Kysely } from "kysely";
 import type { PipelineDatabase } from "./db";
-import type { PaidProvider } from "./spend";
+import type { ProviderCall } from "./spend";
 import type { Voyage } from "./voyage";
 
 export const PIPELINE_NAMES = ["keyword", "vector", "hybrid", "hybrid_rerank"] as const;
@@ -29,17 +29,6 @@ export const RERANK_DEPTH = 100;
 // people limits a search to those people, for a run on a sample; leave it out to search everyone.
 export type SearchRequest = { pipeline: PipelineName; query: string; limit: number; people?: number[] };
 export type RankedPerson = { personId: number; score: number };
-// One paid call: its tokens, cost, how long the provider took, and how long it first waited for
-// our own pacing to the provider's rate limit.
-export type ProviderCall = {
-  provider: PaidProvider;
-  model: string;
-  inputTokens: number;
-  outputTokens: number;
-  costUsd: number;
-  latencyMs: number;
-  waitedMs: number;
-};
 export type Usage = { costUsd: number; calls: ProviderCall[] };
 // latencyMs is the whole search, less any time spent waiting for the rate limit: that wait comes
 // from the provider tier this account is on, not from the pipeline.

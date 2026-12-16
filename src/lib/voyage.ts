@@ -2,9 +2,8 @@ import type { Kysely } from "kysely";
 import { z } from "zod";
 import type { Database } from "./db";
 import { postWithRetry, wait } from "./http";
-import type { ProviderCall } from "./pipelines";
 import { voyageCostUsd, type VoyageModel } from "./prices";
-import { paidCall, type Job } from "./spend";
+import { paidCall, type Job, type ProviderCall } from "./spend";
 
 export const EMBEDDING_MODEL = "voyage-4";
 // Matches the halfvec(512) column in migration 0007; docs/providers.md says why 512.

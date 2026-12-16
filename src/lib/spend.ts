@@ -1,7 +1,22 @@
 import { sql, type Kysely } from "kysely";
+import { z } from "zod";
 import { retryOnLostConnection, type Database } from "./db";
 
-export type PaidProvider = "anthropic" | "deepseek" | "voyage";
+const PaidProvider = z.enum(["anthropic", "deepseek", "voyage"]);
+export type PaidProvider = z.infer<typeof PaidProvider>;
+
+// One paid call: its tokens, cost, how long the provider took, and how long it first waited for
+// our own pacing to the provider's rate limit.
+export const ProviderCall = z.object({
+  provider: PaidProvider,
+  model: z.string(),
+  inputTokens: z.number(),
+  outputTokens: z.number(),
+  costUsd: z.number(),
+  latencyMs: z.number(),
+  waitedMs: z.number(),
+});
+export type ProviderCall = z.infer<typeof ProviderCall>;
 
 // Hard totals across every job, process and machine that writes to this database.
 // Voyage has no cap: it stays inside its free token allowance.
