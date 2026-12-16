@@ -226,10 +226,12 @@ unmeasured cost in quality is not paid. `halfvec` takes `2 x 512 + 8` = 1,032 by
 ([pgvector](https://github.com/pgvector/pgvector)).
 
 **Embeddings are keyed by their text, not by chunk.** `visible.chunk_embedding` holds one row per distinct chunk
-text: the SHA-256 of the text as UTF-8, and its vector. A search joins chunks to it on
-`sha256(convert_to(body, 'UTF8'))`. The notes job deletes and stores again a person's notes, and at its end every note
+text: the SHA-256 of the text as UTF-8, and its vector. A search joins chunks to it on the hash stored for each chunk
+in `visible.chunk_search`. The notes job deletes and stores again a person's notes, and at its end every note
 chunk under new ids; a note whose text did not change keeps its embedding with no new call, and a rewritten note
-simply has none until `pnpm embed` runs again. A text no chunk holds any more keeps its row. Next to keeping the
+simply has none until `pnpm embed` runs again. A text no chunk holds any more keeps its row until `pnpm embed --all`
+has embedded everything and deletes it: on 2026-12-16 that deleted 335 such rows, which Vector had scored on every
+search. Next to keeping the
 vector in `visible.chunk`, this costs about 33 bytes a row for the hash and a 5 MB primary key at 84,300 texts, and
 it leaves `visible.chunk` unaltered.
 
@@ -253,7 +255,8 @@ a median cosine similarity of 0.24 to 0.35 with the sample's chunks, a 99th perc
 0.55, about the top 1% of chunks for a dev sentence, is the best value that keeps the bonus. The differences are a few
 people in 100 top-10 places, so check again on the full firm.
 
-**Checked again on the full firm (2026-12-16), now 0.65.** Over all 20,000 people, a dev sentence has a median
+**Checked again on the full firm (2026-12-16), now 0.65.** This is a separate sweep, run on the dev set while the
+value was being chosen; the pipelines' scores to quote are those of the final run below. Over all 20,000 people, a dev sentence has a median
 similarity of 0.24 to 0.34 with the firm's chunks, a 99th percentile of 0.41 to 0.61 and a best of 0.59 to 0.74, and
 0.55 or more holds 0.01% to 3.7% of chunks. Mean over the 10 dev briefs (Hybrid uses the same value for its Vector
 lane):
@@ -269,9 +272,10 @@ lane):
 | never (best chunk only) | 0.54 | 0.380 | 0.521 | 0.47 | 0.350 | 0.468 |
 
 On the full firm the bonus does not help. For D2 and D9, 3 to 4% of all chunks reach 0.55, so a person with many
-loosely similar chunks outranks one with a single close match; D2's precision in the top 10 falls from 0.8 to 0.5. At 0.65 so few chunks match that
-it scores the same as no bonus, within one person in 100 top-10 places; 0.55 loses 9 of them in Vector. The value is
-0.65, not removed, so the scoring rule stays the one Keyword uses.
+loosely similar chunks outranks one with a single close match; D2's precision in the top 10 falls from 0.8 to 0.5. At
+0.65 so few chunks match that the bonus hardly ever applies: no bonus at all scored about the same, within one person
+in 100 top-10 places, while 0.55 loses 9 of them in Vector. The value is 0.65, not removed, so the scoring rule stays
+the one Keyword uses.
 
 **Search over the full firm (measured 2026-12-16, 84,260 chunks).** Before migration `0008_chunk_search`, a dev
 search took 3 to 19 seconds in Keyword, 0.8 to 54 seconds in Vector and 4 to 20 seconds in Hybrid, measured in the
@@ -292,7 +296,7 @@ score chunks first and group a person and a number by person, so nothing spills.
 `visible.chunk` is dropped, since nothing searches it now. Rankings are unchanged: on the 10 dev briefs, every top
 200 of Keyword and Vector is identical, person and score, to the old SQL on the same data.
 
-| Search, warm, in the database | Before | After |
+| Search, warm, in the database only (not end to end) | Before | After |
 | --- | --- | --- |
 | Keyword | 2.9 to 18.5 s | 0.09 to 0.52 s |
 | Vector | 0.76 to 2.1 s (54 s once, reading from disk) | 0.27 to 0.29 s (2.3 s for the first brief, still reading from disk) |
@@ -300,12 +304,14 @@ score chunks first and group a person and a number by person, so nothing spills.
 
 The first search after the database has been idle still reads from disk: 3.5 seconds for Keyword and 6.5 for Vector
 once. The round trip from the machine running the benchmark adds about 0.15 seconds to each. The migration took 68
-seconds on the free plan, most of it working out the text vectors; writes to chunks waited for it, reads did not. The
+seconds on the free plan, most of it working out the text vectors. Creating the triggers locked `visible.chunk` against
+writes until the commit, and dropping the old index at the end locked it against reads too, briefly, until the commit;
+with `lock_timeout` at 5 seconds, a lock it could not get in time would have rolled the whole migration back. The
 database went from 269 MB to 320 MB: `chunk_search` takes 78 MB with its indexes, and the dropped index freed 27 MB.
 
-**No HNSW index.** Exact Vector takes about 0.28 seconds over the whole firm, and an HNSW index on 84,260
-`halfvec(512)` vectors would take about 110 to 130 MB, which would put the database past 400 MB of the free 500, and
-make the rankings approximate. It is not worth it at this size.
+**No HNSW index.** Exact search over the firm's 84,000 chunks is affordable: about 0.28 seconds in the database. An
+HNSW index on them, at an estimated 110 to 130 MB, would take the database from 320 MB to about 430 to 450 MB of the
+free 500, and it would make the results approximate. It is not worth it at this size.
 
 ## Supabase
 
