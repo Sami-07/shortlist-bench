@@ -245,8 +245,7 @@ a median cosine similarity of 0.24 to 0.35 with the sample's chunks, a 99th perc
 | never (best chunk only) | 0.51 | 0.197 | 1.00 |
 
 0.55, about the top 1% of chunks for a dev sentence, is the best value that keeps the bonus. The differences are a few
-people in 100 top-10 places, so check again on the full firm. The bonus helps Keyword, where a match means a shared
-word, more than it helps Vector, where every chunk is somewhat similar.
+people in 100 top-10 places, so check again on the full firm.
 
 **Not built yet, for the full index:** the HNSW index on `chunk_embedding`, which pgvector advises building after the
 data is loaded, and an index on `sha256(convert_to(body, 'UTF8'))` over `visible.chunk`, without which a search over
