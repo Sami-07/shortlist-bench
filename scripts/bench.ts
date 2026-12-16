@@ -3,25 +3,27 @@ import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { readRun, resumeBenchmark, runBenchmark } from "../src/lib/bench";
 import { BRIEFS } from "../src/lib/briefs";
+import { CHECK_SETTINGS, liveChecker } from "../src/lib/criteria-check";
 import { connectDatabase, type PipelineDatabase } from "../src/lib/db";
 import { readDatabaseUrl, readProviderEnv } from "../src/lib/env";
-import { generateFirm } from "../src/lib/firm";
+import { generateFirm, type Firm } from "../src/lib/firm";
 import { queryParser } from "../src/lib/funnel-criteria";
 import { notesSample } from "../src/lib/notes-job";
-import { isPipelineName, PIPELINE_NAMES } from "../src/lib/pipelines";
+import { isFullFunnel, isPipelineName, PIPELINE_NAMES } from "../src/lib/pipelines";
 import { jobSpentUsd, usd } from "../src/lib/spend";
 import { isVoyageTier, voyageClient } from "../src/lib/voyage";
 
 nextEnv.loadEnvConfig(process.cwd(), true);
 
 const usage =
-  "Usage: pnpm bench [--set dev|test] [--family N] [--pipeline keyword,vector,...] [--sample] [--budget D] [--parse-budget D] [--voyage-tier free|1]\n" +
-  "       pnpm bench --resume <run id> [--budget D] [--parse-budget D] [--voyage-tier free|1]\n" +
+  "Usage: pnpm bench [--set dev|test] [--family N] [--pipeline keyword,vector,...] [--sample] [--budget D] [--parse-budget D] [--check-budget D] [--voyage-tier free|1]\n" +
+  "       pnpm bench --resume <run id> [--budget D] [--parse-budget D] [--check-budget D] [--voyage-tier free|1]\n" +
   `  --pipeline     one or more of ${PIPELINE_NAMES.join(", ")} (default: all)\n` +
   "  --sample       search only the 200 people of the notes sample, and score against their part of each answer key\n" +
   "  --resume       carry on a run that stopped part way, running only the searches it has no result for, with the same code\n" +
   "  --budget       the most the bench may spend in total, across all its runs; needed when a pipeline calls Voyage\n" +
-  "  --parse-budget the most the funnel's query parsing may spend on Anthropic in total, across all runs; needed for the funnel\n" +
+  "  --parse-budget the most the funnels' query parsing may spend on Anthropic in total, across all runs; needed for a funnel\n" +
+  "  --check-budget the most the full funnels' criteria checks may spend on Anthropic in total, across all runs; needed for a full funnel\n" +
   "  --voyage-tier  the Voyage account's rate-limit tier: free (no payment method, the default) or 1";
 const { values } = parseArgs({
   options: {
@@ -32,6 +34,7 @@ const { values } = parseArgs({
     resume: { type: "string" },
     budget: { type: "string" },
     "parse-budget": { type: "string" },
+    "check-budget": { type: "string" },
     "voyage-tier": { type: "string", default: "free" },
   },
 });
@@ -74,9 +77,11 @@ try {
   // A resumed run searches with the pipelines it was started with.
   const searched = resume === null ? pipelines : ((await readRun(owner, resume))?.settings.pipelines ?? []);
   const paid = searched.some((name) => name !== "keyword");
-  const parsing = searched.includes("funnel");
+  const checking = searched.some((name) => isPipelineName(name) && isFullFunnel(name));
+  const parsing = checking || searched.includes("funnel");
   const parseBudget = Number(values["parse-budget"] ?? 0);
-  if ((paid && !(budget > 0)) || (parsing && !(parseBudget > 0))) {
+  const checkBudget = Number(values["check-budget"] ?? 0);
+  if ((paid && !(budget > 0)) || (parsing && !(parseBudget > 0)) || (checking && !(checkBudget > 0))) {
     console.error(usage);
     process.exitCode = 1;
   } else {
@@ -90,19 +95,35 @@ try {
     // Parsing has its own job, so its Anthropic spend has its own budget in the ledger.
     const parseJob = { name: "funnel-parse", budgetUsd: parseBudget, log: console.log, quiet: true };
     const parse = anthropicKey?.ok ? queryParser({ fetch, apiKey: anthropicKey.value, ledger: owner, job: parseJob }) : undefined;
+    // The criteria checks have their own job too; each search prints what they cost.
+    const checkJob = { name: "criteria-check", budgetUsd: checkBudget, log: console.log, quiet: true };
+    const checkers =
+      anthropicKey?.ok && checking
+        ? {
+            full_funnel_haiku: liveChecker({ fetch, apiKey: anthropicKey.value, ledger: owner, job: checkJob, settings: CHECK_SETTINGS.haiku }),
+            full_funnel_sonnet: liveChecker({ fetch, apiKey: anthropicKey.value, ledger: owner, job: checkJob, settings: CHECK_SETTINGS.sonnet }),
+          }
+        : undefined;
+    // The stored firm's hidden facts, made again from its seed: the sample is drawn from them, and
+    // the criteria check is scored against them.
+    let firm: Firm | undefined;
+    if (values.sample || checking) {
+      const stored = await owner.selectFrom("hidden.firm").select(["seed", "people"]).executeTakeFirstOrThrow();
+      firm = generateFirm({ seed: stored.seed, size: stored.people, briefs: BRIEFS });
+    }
+    const connections = { owner, pipeline, voyage, parse, checkers, hidden: firm };
 
     let runId: number;
     if (resume !== null) {
-      await resumeBenchmark({ owner, pipeline, voyage, parse }, resume, commit, console.log);
+      await resumeBenchmark(connections, resume, commit, console.log);
       runId = resume;
     } else {
       let people: number[] | null = null;
-      if (values.sample) {
-        const stored = await owner.selectFrom("hidden.firm").select(["seed", "people"]).executeTakeFirstOrThrow();
-        people = notesSample(generateFirm({ seed: stored.seed, size: stored.people, briefs: BRIEFS }), BRIEFS);
+      if (values.sample && firm) {
+        people = notesSample(firm, BRIEFS);
         console.log(`Searching only the ${people.length} people of the notes sample.`);
       }
-      runId = await runBenchmark({ owner, pipeline, voyage, parse }, { briefs, pipelines, commit, people }, console.log);
+      runId = await runBenchmark(connections, { briefs, pipelines, commit, people }, console.log);
     }
     console.log(`Saved run ${runId}. The bench job has spent ${usd(await jobSpentUsd(owner, job.name))} in all. Publish it with: pnpm bench:publish ${runId}`);
   }
