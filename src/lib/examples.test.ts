@@ -1,7 +1,7 @@
 import { sql } from "kysely";
 import { describe, expect, it } from "vitest";
 import { BRIEFS } from "./briefs";
-import { readExamples, replaceExamples, showPeople, type StoredExample } from "./examples";
+import { readExamples, replaceExamples, showPeople, StoredExample } from "./examples";
 import { writeFirm } from "./firm";
 import { openTestDatabases } from "./test-database";
 import { fixture } from "./test-firm";
@@ -11,7 +11,7 @@ const exampleOf = (briefId: string): StoredExample => ({
   briefId,
   family: 2,
   sentence: "sales leaders open to moving to Singapore",
-  pipeline: "funnel_haiku",
+  pipeline: "full_funnel_haiku",
   detail: {
     criteria: [{ kind: "semantic", field: "relocation", value: ["Singapore"], mustHave: true }],
     lanes: { structured: [], notes: [7] },
@@ -107,6 +107,12 @@ describe("stored example searches", () => {
 
     expect((await readExamples(site)).map((example) => example.briefId)).toEqual(["D3"]);
     await close();
+  });
+
+  it("come only from the full funnel on Haiku, never from a pipeline that checks nobody", () => {
+    expect(StoredExample.safeParse(exampleOf("D3")).success).toBe(true);
+    expect(StoredExample.safeParse({ ...exampleOf("D3"), pipeline: "funnel" }).success).toBe(false);
+    expect(StoredExample.safeParse({ ...exampleOf("D3"), pipeline: "full_funnel_sonnet" }).success).toBe(false);
   });
 
   it("can be read by the site's login but not by a pipeline's", async () => {

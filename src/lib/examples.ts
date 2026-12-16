@@ -20,7 +20,8 @@ export const StoredExample = z.object({
   briefId: z.string(),
   family: z.number(),
   sentence: z.string(),
-  pipeline: z.string(),
+  // Only the full funnel on Haiku checks people against the criteria, which is what the page shows.
+  pipeline: z.literal("full_funnel_haiku"),
   detail: SearchDetail,
   // The people shown, in the order of the search's final ranking.
   people: z.array(ShownPerson),
