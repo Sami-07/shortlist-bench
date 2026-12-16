@@ -9,7 +9,7 @@ import { z } from "zod";
 import { answerKey, BRIEFS } from "./briefs";
 import type { Database } from "./db";
 import { FULL_SIZE, generateFirm, writeFirm } from "./firm";
-import { notesInput, type NoteInput } from "./notes";
+import { notesInput, notesPrompt, type NoteInput } from "./notes";
 import { notesSample, readRecord, runNotesJob, saveNotes, type NotesJobDeps } from "./notes-job";
 import type { NoteReading } from "./notes-reading";
 import { spentUsd } from "./spend";
@@ -206,6 +206,23 @@ describe("the notes job", () => {
     const notes = await storedNotes();
     expect(notes.some((note) => note.body.endsWith("first"))).toBe(false);
     expect(notes.filter((note) => note.person_id === 5)).toHaveLength(planFor(5).length);
+  });
+
+  it("tells a rewrite, after the first write's prompt, what was wrong with each note in words a writer can act on", async () => {
+    const first = inputFor(3).name.split(" ")[0] ?? "";
+    const lowercased = goodNotes(3);
+    lowercased.note_1 = `${first.toLowerCase()} ${lowercased.note_1 ?? ""}`;
+    const hive = fakeHive({ 3: [hiveReply(JSON.stringify(lowercased))] }, { 5: [hiveReply(readings(5, addsAFact))] });
+    await run(hive.fetch);
+
+    for (const personId of people) expect(hive.writes(personId)[0]?.user).toBe(notesPrompt(inputFor(personId)).user);
+    const [scanned, read] = [hive.writes(3)[1]?.user ?? "", hive.writes(5)[1]?.user ?? ""];
+    expect(scanned.startsWith(notesPrompt(inputFor(3)).user)).toBe(true);
+    expect(read.startsWith(notesPrompt(inputFor(5)).user)).toBe(true);
+    const correction = (user: string, personId: number) => user.slice(notesPrompt(inputFor(personId)).user.length);
+    expect(correction(scanned, 3)).toContain(`Note 1 wrote "${first.toLowerCase()}" without its capital letters`);
+    expect(correction(read, 5)).toContain(`Note 1 reads as giving next role "SVP Sales", which is not what its facts give`);
+    expect(correction(read, 5)).not.toMatch(/added|next role:/);
   });
 
   it("gives up after four tries that read back wrong, says what was wrong, saves nothing for them and pays no more on a rerun", async () => {

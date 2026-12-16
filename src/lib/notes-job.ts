@@ -419,12 +419,16 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
         // A write paid for but not yet checked, when an earlier run stopped, is checked first.
         let attempt = record.attempts.find((entry) => current(entry) && entry.problems === undefined);
         if (!attempt) {
-          if (record.attempts.filter(current).length >= MAX_ATTEMPTS) break;
+          const tried = record.attempts.filter(current);
+          if (tried.length >= MAX_ATTEMPTS) break;
+          // The correction follows the whole first-write prompt, so a rewrite shares its cached
+          // prefix, and the first-write prompt, which PROMPT_VERSION identifies, stays the same.
+          const prompt = notesPrompt(input);
           attempt = await callHive(
             record,
             record.attempts,
             () => ({ startedAt: new Date(now()).toISOString(), promptVersion: PROMPT_VERSION, inputHash }),
-            notesPrompt(input),
+            { system: prompt.system, user: prompt.user + correction(input, tried.at(-1)?.problems ?? []) },
             MAX_REPLY_TOKENS,
           );
         }
@@ -489,6 +493,44 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
   } finally {
     await releaseLock();
   }
+}
+
+// What was wrong with the previous write, as the problems the checks wrote down, told to the
+// writer as one line per problem. A fact that did not come across is named only where the
+// writer's facts give its words (a company, a year, a city): a fact put another way is given
+// without its plain words. Problems that are not the writer's, such as an unusable reading, get
+// no line, and with no line the prompt is left as it was.
+export function correction(input: NotesInput, problems: string[]): string {
+  const first = input.name.split(" ")[0] ?? input.name;
+  const pronouns = input.pronoun === "she" ? "she/her" : "he/him";
+  const lines = problems.flatMap((problem) => {
+    const length = problem.match(/^note (\d+) has (\d+) words$/);
+    if (length) return [`Note ${length[1]} had ${length[2]} words: keep it to its length line.`];
+    if (problem.startsWith("expected note_")) return ["The reply did not hold every note: reply with exactly the keys asked for."];
+    const found = problem.match(/^note (\d+): (added|lost|missing) ([a-z ]+?): ([\s\S]*)$/);
+    if (!found) return [];
+    const [, seq = "", change = "", kind = "", detail = ""] = found;
+    const note = `Note ${seq}`;
+    if (change !== "added" || kind === "unclear") {
+      const fact = { seat: "job", unclear: "level, function, city or job-search status" }[kind] ?? kind;
+      const named = ["company", "year", "relocation"].includes(kind) ? ` (${detail})` : "";
+      return [`In note ${seq}, the ${fact}${named} its facts give did not come across: convey it as its wording instruction says, so that a careful reader takes it in exactly one way.`];
+    }
+    if (kind === "case") return [`${note} wrote "${detail}" without its capital letters: names of people and companies, and titles, keep them, even in a lowercase voice.`];
+    if (kind === "pronoun" || detail === "the recruiter" || detail.startsWith("the recruiter's name")) {
+      return [`${note} wrote "${detail}": ${first} is ${pronouns}, and the recruiter writes the note as I, never by name or as "the recruiter".`];
+    }
+    if (kind === "plain words") return [`${note} used "${detail}" for a fact it was told to put another way: follow that fact's wording instruction alone.`];
+    if (kind === "unclear sentence") return [`${note} has a sentence a reader cannot follow on a first read: "${detail}". Write it as clear, complete English.`];
+    if (kind === "ending") return [`${note} ended on "${detail}": end it on ${first}, the work or the plans.`];
+    if (["job", "relocation", "job search", "next role", "company detail", "past search", "pay"].includes(kind)) {
+      return [`${note} reads as giving ${kind} "${detail}", which is not what its facts give: leave it out or make it match them.`];
+    }
+    const words = kind === "other" ? detail.replace(/^[a-z ]+: /, "") : detail;
+    return [`${note} wrote "${words}", which is not among its facts or is ruled out above: leave it out or put it another way.`];
+  });
+  if (lines.length === 0) return "";
+  return `\n\nThese notes were written once before, and a check sent them back. Write all ${input.notes.length} notes again, keeping to everything above, and this time:\n${[...new Set(lines)].map((line) => `- ${line}`).join("\n")}`;
 }
 
 // A person's note chunks. Each note is stored once, as its chunk: a context line (person, current
