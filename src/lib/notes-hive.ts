@@ -166,7 +166,13 @@ export function openHive(deps: HiveDeps): Hive {
   // gets no reply is kept as a possibly billed call with its error. A reply is saved before the
   // ledger is settled, so a paid reply is never lost.
   type Outcome = { answered: true } | { answered: false; problem: string; retryAfterMs: number | null };
-  const send = async <T extends HiveCall>(calls: T[], entry: T, save: () => Promise<void>, body: string, maxCostUsd: number): Promise<Outcome> => {
+  const send = async <T extends HiveCall>(
+    calls: T[],
+    entry: T,
+    save: () => Promise<void>,
+    body: string,
+    maxCostUsd: number,
+  ): Promise<Outcome> => {
     let retryAfterMs: number | null = null;
     try {
       const notSent = await paidCall(db, job, { provider: "deepseek", model: NOTES_MODEL, maxCostUsd }, async () => {

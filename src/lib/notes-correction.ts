@@ -50,9 +50,10 @@ function correctionLine(problem: string, problems: string[], input: NotesInput):
 
   // A planned fact that did not come across.
   if (change === "lost" && (kind === "seat" || kind === "past search")) {
-    const fact = jobsOf(seq).find((fact) =>
-      fact.kind === "seat" ? detail === `${fact.level} ${fact.function} at ${fact.company}` : detail.startsWith(`${fact.company} ${fact.year} `),
-    );
+    const fact = jobsOf(seq).find((fact) => {
+      if (fact.kind === "seat") return detail === `${fact.level} ${fact.function} at ${fact.company}`;
+      return detail.startsWith(`${fact.company} ${fact.year} `);
+    });
     const misread = `note ${seq}: added ${kind === "seat" ? "job" : kind}: `;
     if (fact && problems.some((other) => other.startsWith(misread) && readAt(fact.company, other))) return [];
   }

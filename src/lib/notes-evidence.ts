@@ -19,10 +19,14 @@ export function readSavedReading(
   const readings = new Map<number, NoteReading>();
   for (const seq of seqs) {
     const saved = z.record(z.string(), z.unknown()).safeParse(notes.data[`note_${seq}`]);
-    if (!saved.success) return { ok: false, problems: [`the reading of note ${seq} is not a reading: ${saved.error.issues[0]?.message ?? ""}`] };
+    if (!saved.success) {
+      return { ok: false, problems: [`the reading of note ${seq} is not a reading: ${saved.error.issues[0]?.message ?? ""}`] };
+    }
     const { relocation_cities: cities, ...note } = saved.data;
     const reading = NoteReading.safeParse({ ...EMPTY_READING, relocation_places: cities ?? [], ...note });
-    if (!reading.success) return { ok: false, problems: [`the reading of note ${seq} is not a reading: ${reading.error.issues[0]?.message ?? ""}`] };
+    if (!reading.success) {
+      return { ok: false, problems: [`the reading of note ${seq} is not a reading: ${reading.error.issues[0]?.message ?? ""}`] };
+    }
     readings.set(seq, reading.data);
   }
   return { ok: true, readings };
@@ -38,7 +42,9 @@ export function unsupportedFacts(rule: Rule, firm: Firm, personId: number, holds
   if (!person || !visible) throw new Error(`Person ${personId} is not in the firm`);
   const index = indexFacts(firm);
   const noted = (fact: NoteFact) =>
-    (firm.notePlans[personId - 1] ?? []).some((note) => note.facts.some((planned) => factCode(planned) === factCode(fact)) && holds(note.seq, fact));
+    (firm.notePlans[personId - 1] ?? []).some(
+      (note) => note.facts.some((planned) => factCode(planned) === factCode(fact)) && holds(note.seq, fact),
+    );
   const missing: string[] = [];
 
   if (rule.seat) {
@@ -65,7 +71,8 @@ export function unsupportedFacts(rule: Rule, firm: Firm, personId: number, holds
     const supported = person.candidacies.filter(
       (candidacy) =>
         candidacyMatches(condition, candidacy, index) &&
-        (visible.pastSearches.some((entry) => entry.searchId === candidacy.searchId) || noted({ kind: "candidacy", searchId: candidacy.searchId })),
+        (visible.pastSearches.some((entry) => entry.searchId === candidacy.searchId) ||
+          noted({ kind: "candidacy", searchId: candidacy.searchId })),
     );
     if (supported.length < (condition.searches ?? 1)) missing.push(`past search ${JSON.stringify(condition)}`);
   }
