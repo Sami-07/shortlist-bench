@@ -2,11 +2,12 @@ import nextEnv from "@next/env";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
+import type { Kysely } from "kysely";
 import { z } from "zod";
 import { BRIEFS } from "../src/lib/briefs";
-import { connectDatabase } from "../src/lib/db";
+import { connectDatabase, type Database } from "../src/lib/db";
 import { readDatabaseUrl, readProviderEnv } from "../src/lib/env";
-import { generateFirm } from "../src/lib/firm";
+import { generateFirm, type Firm } from "../src/lib/firm";
 import { ANTHROPIC_VERSION, postWithRetry } from "../src/lib/http";
 import { describeFact, notesInput, type NoteInput } from "../src/lib/notes";
 import { answered, notesSample, readRecord } from "../src/lib/notes-job";
@@ -20,14 +21,18 @@ nextEnv.loadEnvConfig(process.cwd(), true);
 
 const usage =
   "Usage: pnpm notes:check (--sample | --people 3,5,8) --budget <dollars> --spot <count> --out <page.html> [--picks <picks.json>]\n" +
+  "       pnpm notes:check --all --budget <dollars> --spot <count> --out <flagged.txt>\n" +
   "  Checks the stored notes with the word scan and a Haiku spot check, reports how often the\n" +
   "  notes job wrote people again and why, measures tokens and cost, and writes a page for reading them.\n" +
+  "  --all     checks every stored note with the word scan and a fixed random --spot of them with the\n" +
+  "            spot check, counts who has all their planned notes, and lists the flagged notes in --out\n" +
   "  --budget  the most the spot check may spend in total, across all its runs\n" +
   "  --spot    how many notes the spot check reads, a fixed random choice; the page marks the rest\n" +
   '  --picks   a json list of {"id": 58, "why": "..."} shown first on the page';
 const { values } = parseArgs({
   options: {
     sample: { type: "boolean", default: false },
+    all: { type: "boolean", default: false },
     people: { type: "string" },
     budget: { type: "string" },
     out: { type: "string" },
@@ -38,7 +43,8 @@ const { values } = parseArgs({
 const budget = Number(values.budget);
 const spotCount = Number(values.spot);
 const listed = values.people?.split(",").map(Number) ?? [];
-if (values.sample === (values.people !== undefined) || !(budget > 0) || !Number.isInteger(spotCount) || spotCount < 1 || !values.out || listed.some((id) => !Number.isInteger(id) || id < 1)) {
+const chosen = [values.sample, values.all, values.people !== undefined].filter(Boolean).length;
+if (chosen !== 1 || !(budget > 0) || !Number.isInteger(spotCount) || spotCount < 1 || !values.out || listed.some((id) => !Number.isInteger(id) || id < 1)) {
   console.error(usage);
   process.exit(1);
 }
@@ -100,142 +106,221 @@ try {
   const rawDir = join(process.cwd(), ".notes", `seed-${stored.seed}`);
   const companies = firm.visible.companies.map((company) => company.name);
 
-  const chunks = await db
-    .selectFrom("visible.chunk")
-    .select(["person_id", "kind", "note_seq", "body"])
-    .where("person_id", "in", personIds)
-    .orderBy("person_id")
-    .orderBy("id")
-    .execute();
+  if (values.all) {
+    await checkEveryone(db, firm, rawDir, companies, anthropic.value);
+  } else {
+    const chunks = await db
+      .selectFrom("visible.chunk")
+      .select(["person_id", "kind", "note_seq", "body"])
+      .where("person_id", "in", personIds)
+      .orderBy("person_id")
+      .orderBy("id")
+      .execute();
 
-  const people: PersonReport[] = [];
-  for (const id of personIds) {
-    const input = notesInput(firm, id);
-    const own = chunks.filter((chunk) => chunk.person_id === id);
-    const record = await readRecord(rawDir, id);
-    const latest = record?.attempts.at(-1);
-    // Calls Hive never answered used no one's tries, but they count in what was spent.
-    const tried = record?.attempts.filter((attempt) => attempt.promptVersion === latest?.promptVersion && attempt.inputHash === latest.inputHash) ?? [];
-    const paid = tried.filter(answered);
-    const good = paid.findLast((attempt) => attempt.problems?.length === 0);
-    const allReadings = tried.flatMap((attempt) => attempt.readings ?? []);
-    const readings = allReadings.filter(answered);
-    people.push({
-      id,
-      name: input.name,
-      pronoun: input.pronoun,
-      record: {
-        profile: own.find((chunk) => chunk.kind === "profile")?.body ?? "",
-        pastSearches: own.filter((chunk) => chunk.kind === "past_search").map((chunk) => chunk.body),
-      },
-      notes: input.notes.map((note) => {
-        const body = own.find((chunk) => chunk.kind === "note" && chunk.note_seq === note.seq)?.body ?? null;
-        const text = body === null ? null : body.slice(body.indexOf("\n") + 1);
-        return { input: note, text, scan: text === null ? [] : scanNote(text, note, input, companies), spot: null, chosen: false };
+    const people: PersonReport[] = [];
+    for (const id of personIds) {
+      const input = notesInput(firm, id);
+      const own = chunks.filter((chunk) => chunk.person_id === id);
+      const record = await readRecord(rawDir, id);
+      const latest = record?.attempts.at(-1);
+      // Calls Hive never answered used no one's tries, but they count in what was spent.
+      const tried = record?.attempts.filter((attempt) => attempt.promptVersion === latest?.promptVersion && attempt.inputHash === latest.inputHash) ?? [];
+      const paid = tried.filter(answered);
+      const good = paid.findLast((attempt) => attempt.problems?.length === 0);
+      const allReadings = tried.flatMap((attempt) => attempt.readings ?? []);
+      const readings = allReadings.filter(answered);
+      people.push({
+        id,
+        name: input.name,
+        pronoun: input.pronoun,
+        record: {
+          profile: own.find((chunk) => chunk.kind === "profile")?.body ?? "",
+          pastSearches: own.filter((chunk) => chunk.kind === "past_search").map((chunk) => chunk.body),
+        },
+        notes: input.notes.map((note) => {
+          const body = own.find((chunk) => chunk.kind === "note" && chunk.note_seq === note.seq)?.body ?? null;
+          const text = body === null ? null : body.slice(body.indexOf("\n") + 1);
+          return { input: note, text, scan: text === null ? [] : scanNote(text, note, input, companies), spot: null, chosen: false };
+        }),
+        hive: latest
+          ? {
+              accepted: good !== undefined,
+              writes: paid.length,
+              reads: readings.length,
+              costUsd: [...tried, ...allReadings].reduce((sum, call) => sum + (call.reply?.costUsd ?? 0), 0),
+              write: usageOf(good?.reply?.body),
+              read: usageOf(good?.readings?.findLast((reading) => reading.reply)?.reply?.body),
+              sentBack: paid.filter((attempt) => attempt !== good).map((attempt) => attempt.problems ?? [attempt.error ?? "no reply was saved"]),
+              startedAt: [...paid, ...readings].map((call) => call.startedAt),
+            }
+          : null,
+        tokens: {},
+      });
+    }
+
+    const allNotes: SpotNote[] = people.flatMap((person) =>
+      person.notes.flatMap((note) =>
+        note.text === null ? [] : [{ personId: person.id, seq: note.input.seq, name: person.name, writtenOn: note.input.writtenOn, kind: note.input.kind, text: note.text }],
+      ),
+    );
+    // A fixed choice, so a rerun reads the same notes and finds their readings on disk.
+    shuffle(randomFor(stored.seed, "notes-spot-check"), allNotes);
+    const spotNotes = allNotes.slice(0, spotCount);
+    for (const spotNote of spotNotes) {
+      const note = people.find((person) => person.id === spotNote.personId)?.notes.find((entry) => entry.input.seq === spotNote.seq);
+      if (note) note.chosen = true;
+    }
+    console.log(`Spot-checking ${spotNotes.length} of ${allNotes.length} notes with Haiku`);
+    const { results: readings, unread } = await runSpotCheck(
+      { db, fetch, apiKey: anthropic.value, cacheDir: join(rawDir, "spot-check"), job: { name: "notes-spot-check", budgetUsd: budget, log: console.log } },
+      spotNotes,
+    );
+    for (const result of readings) {
+      const note = people.find((person) => person.id === result.note.personId)?.notes.find((entry) => entry.input.seq === result.note.seq);
+      if (note) note.spot = spotFindings(result.reading, note.input, result.note.name);
+    }
+
+    console.log("Counting the tokens of each visible record");
+    let next = 0;
+    await Promise.all(
+      Array.from({ length: 4 }, async () => {
+        while (next < people.length) {
+          const person = people[next++];
+          if (!person) return;
+          const text = [person.record.profile, ...person.record.pastSearches, ...person.notes.flatMap((note) => (note.text === null ? [] : [note.text]))].join("\n\n");
+          for (const model of COUNT_MODELS) person.tokens[model] = await countTokens(model, text, anthropic.value);
+        }
       }),
-      hive: latest
-        ? {
-            accepted: good !== undefined,
-            writes: paid.length,
-            reads: readings.length,
-            costUsd: [...tried, ...allReadings].reduce((sum, call) => sum + (call.reply?.costUsd ?? 0), 0),
-            write: usageOf(good?.reply?.body),
-            read: usageOf(good?.readings?.findLast((reading) => reading.reply)?.reply?.body),
-            sentBack: paid.filter((attempt) => attempt !== good).map((attempt) => attempt.problems ?? [attempt.error ?? "no reply was saved"]),
-            startedAt: [...paid, ...readings].map((call) => call.startedAt),
-          }
-        : null,
-      tokens: {},
-    });
+    );
+
+    const notes = people.flatMap((person) => person.notes);
+    const written = notes.filter((note) => note.text !== null);
+    const scanFlagged = written.filter((note) => note.scan.length > 0);
+    const spotFlagged = written.filter((note) => (note.spot?.length ?? 0) > 0);
+    const both = written.filter((note) => note.scan.length > 0 && (note.spot?.length ?? 0) > 0);
+    const tally = (findings: string[]) => {
+      const counts = new Map<string, number>();
+      for (const finding of findings) counts.set(finding, (counts.get(finding) ?? 0) + 1);
+      return [...counts].sort((a, b) => b[1] - a[1]).map(([kind, count]) => `${kind} ${count}`).join(", ") || "none";
+    };
+    const facts = notes.flatMap((note) => note.input.facts);
+    const hivePeople = people.flatMap((person) => (person.hive ? [person.hive] : []));
+    const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / Math.max(values.length, 1);
+    const hiveCost = mean(hivePeople.map((hive) => hive.costUsd));
+    const callsPerPerson = mean(hivePeople.map((hive) => hive.writes + hive.reads));
+    const sentBack = hivePeople.flatMap((hive) => hive.sentBack.flat());
+    // What kind of problem sent a draft back, without the note number or detail.
+    const reasonKind = (reason: string) => reason.replace(/^note \d+: /, "").replace(/^(added|lost|missing) ([a-z ]+?)(: .*)?$/, "$1 $2").replace(/^note \d+ has \d+ words$/, "wrong length").replace(/^expected .*/, "wrong notes in the reply");
+    const starts = hivePeople.flatMap((hive) => hive.startedAt.map((at) => Date.parse(at))).sort((a, b) => a - b);
+    const callsMade = starts.length;
+    const seconds = ((starts.at(-1) ?? 0) - (starts[0] ?? 0)) / 1000;
+    const spotCost = mean(readings.map((result) => result.costUsd));
+
+    const summary = [
+      `${people.length} people, ${written.length} of ${notes.length} planned notes written.`,
+      `Wording: ${facts.filter((fact) => fact.say === "plain").length} of ${facts.length} facts (${pct(facts.filter((fact) => fact.say === "plain").length, facts.length)}) were meant to be said plainly, the rest in other words.`,
+      `Writes under the newest prompt: ${hivePeople.filter((hive) => hive.accepted && hive.writes === 1).length} of ${hivePeople.length} people accepted on the first write, ${hivePeople.filter((hive) => hive.accepted && hive.writes > 1).length} accepted after writing again (${hivePeople.filter((hive) => hive.accepted && hive.writes > 2).length} more than twice), ${hivePeople.filter((hive) => !hive.accepted).length} never accepted, who keep notes an earlier prompt wrote, and ${people.length - hivePeople.length} never written; a mean of ${mean(hivePeople.map((hive) => hive.writes)).toFixed(2)} writes and ${mean(hivePeople.map((hive) => hive.reads)).toFixed(2)} blind readings per person.`,
+      `Why drafts were sent back (by the reply check, the word scan or the blind reading): ${tally(sentBack.map(reasonKind))}.`,
+      `Word scan of the stored notes: ${scanFlagged.length} notes flagged (${pct(scanFlagged.length, written.length)}): ${tally(scanFlagged.flatMap((note) => note.scan.map((finding) => `${finding.problem} ${finding.kind}`)))}.`,
+      `Haiku spot check of a fixed random ${spotNotes.length} of the ${written.length} stored notes: ${spotFlagged.length} flagged (${pct(spotFlagged.length, spotNotes.length)}): ${tally(spotFlagged.flatMap((note) => (note.spot ?? []).map((finding) => `${finding.problem} ${finding.kind}`)))}. ${unread} notes could not be read.`,
+      `Flagged by both: ${both.length}; by either: ${scanFlagged.length + spotFlagged.length - both.length}.`,
+      `Notes model, per person: ${mean(hivePeople.flatMap((hive) => (hive.write ? [hive.write.prompt_tokens] : []))).toFixed(0)} input and ${mean(hivePeople.flatMap((hive) => (hive.write ? [hive.write.completion_tokens] : []))).toFixed(0)} output tokens to write, ${mean(hivePeople.flatMap((hive) => (hive.read ? [hive.read.prompt_tokens] : []))).toFixed(0)} input and ${mean(hivePeople.flatMap((hive) => (hive.read ? [hive.read.completion_tokens] : []))).toFixed(0)} output tokens to read back; ${callsPerPerson.toFixed(2)} calls and ${usd(hiveCost)} including rewrites and readings.`,
+      `Projected for 20,000 people: ${usd(hiveCost * 20_000)}, and ${Math.round(callsPerPerson * 20_000).toLocaleString("en-US")} calls, which take ${((callsPerPerson * 20_000) / 4 / 3600).toFixed(1)} hours at the job's 4 calls a second. This run made ${callsMade} calls in ${Math.round(seconds)} seconds, ${(callsMade / Math.max(seconds, 1)).toFixed(2)} a second.`,
+      `Haiku spot check: ${usd(spotCost)} a note.`,
+      ...COUNT_MODELS.map((model) => {
+        const counts = people.map((person) => person.tokens[model] ?? 0).sort((a, b) => a - b);
+        return `${model} tokens for a whole visible record with notes: mean ${mean(counts).toFixed(0)}, median ${counts[Math.floor(counts.length / 2)] ?? 0}, largest ${counts.at(-1) ?? 0}.`;
+      }),
+      `Spent in total: notes job ${usd(await jobSpentUsd(db, "notes"))}, spot check ${usd(await jobSpentUsd(db, "notes-spot-check"))}.`,
+    ];
+    for (const line of summary) console.log(line);
+
+    const picked = picks.flatMap((pick) => people.filter((person) => person.id === pick.id).map((person) => ({ person, why: pick.why })));
+    const rest = people.filter((person) => !picks.some((pick) => pick.id === person.id));
+    const problems = people.flatMap((person) =>
+      person.notes.filter((note) => note.text === null || note.scan.length > 0 || (note.spot?.length ?? 0) > 0).map((note) => ({ person, note })),
+    );
+    await mkdir(dirname(out), { recursive: true });
+    await writeFile(out, page(summary, picked, rest, problems));
+    console.log(`Wrote ${out}`);
+  }
+} finally {
+  await db.destroy();
+}
+
+// The firm-wide check: every stored note through the word scan, a fixed random part of them
+// through the spot check, and the flagged notes listed for reading by hand. It reads no raw
+// responses, counts no tokens and draws no page.
+async function checkEveryone(db: Kysely<Database>, firm: Firm, rawDir: string, companies: string[], apiKey: string): Promise<void> {
+  const rows = await db.selectFrom("visible.chunk").select(["person_id", "note_seq", "body"]).where("kind", "=", "note").execute();
+  const stored = new Map<number, Map<number, string>>();
+  for (const row of rows) {
+    if (row.note_seq === null) continue;
+    const notes = stored.get(row.person_id) ?? new Map<number, string>();
+    notes.set(row.note_seq, row.body.slice(row.body.indexOf("\n") + 1));
+    stored.set(row.person_id, notes);
+  }
+  const lacking = firm.people.filter((person) => !(firm.notePlans[person.id - 1] ?? []).every((note) => stored.get(person.id)?.has(note.seq))).map((person) => person.id);
+
+  type Checked = { personId: number; name: string; pronoun: "she" | "he"; input: NoteInput; text: string; scan: ScanFinding[]; spot: Finding[] | null };
+  const checked: Checked[] = [];
+  for (const [personId, notes] of stored) {
+    const person = notesInput(firm, personId);
+    for (const input of person.notes) {
+      const text = notes.get(input.seq);
+      if (text !== undefined) checked.push({ personId, name: person.name, pronoun: person.pronoun, input, text, scan: scanNote(text, input, person, companies), spot: null });
+    }
+  }
+  // Each note's place in the choice comes from its own random stream, so the choice stays the same
+  // as notes are added, and a rerun finds its readings on disk.
+  const rank = (note: Checked) => randomFor(firm.seed, "notes-spot-check", note.personId, note.input.seq).next();
+  const chosen = [...checked].sort((a, b) => rank(a) - rank(b)).slice(0, spotCount);
+  console.log(`Spot-checking ${chosen.length} of ${checked.length} stored notes with Haiku`);
+  const spotNotes: SpotNote[] = chosen.map((note) => ({ personId: note.personId, seq: note.input.seq, name: note.name, writtenOn: note.input.writtenOn, kind: note.input.kind, text: note.text }));
+  const { results, unread } = await runSpotCheck({ db, fetch, apiKey, cacheDir: join(rawDir, "spot-check"), job: { name: "notes-spot-check", budgetUsd: budget, log: console.log } }, spotNotes);
+  for (const result of results) {
+    const note = chosen.find((entry) => entry.personId === result.note.personId && entry.input.seq === result.note.seq);
+    if (note) note.spot = spotFindings(result.reading, note.input, note.name);
   }
 
-  const allNotes: SpotNote[] = people.flatMap((person) =>
-    person.notes.flatMap((note) =>
-      note.text === null ? [] : [{ personId: person.id, seq: note.input.seq, name: person.name, writtenOn: note.input.writtenOn, kind: note.input.kind, text: note.text }],
-    ),
-  );
-  // A fixed choice, so a rerun reads the same notes and finds their readings on disk.
-  shuffle(randomFor(stored.seed, "notes-spot-check"), allNotes);
-  const spotNotes = allNotes.slice(0, spotCount);
-  for (const spotNote of spotNotes) {
-    const note = people.find((person) => person.id === spotNote.personId)?.notes.find((entry) => entry.input.seq === spotNote.seq);
-    if (note) note.chosen = true;
-  }
-  console.log(`Spot-checking ${spotNotes.length} of ${allNotes.length} notes with Haiku`);
-  const { results: readings, unread } = await runSpotCheck(
-    { db, fetch, apiKey: anthropic.value, cacheDir: join(rawDir, "spot-check"), job: { name: "notes-spot-check", budgetUsd: budget, log: console.log } },
-    spotNotes,
-  );
-  for (const result of readings) {
-    const note = people.find((person) => person.id === result.note.personId)?.notes.find((entry) => entry.input.seq === result.note.seq);
-    if (note) note.spot = spotFindings(result.reading, note.input, result.note.name);
-  }
-
-  console.log("Counting the tokens of each visible record");
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: 4 }, async () => {
-      while (next < people.length) {
-        const person = people[next++];
-        if (!person) return;
-        const text = [person.record.profile, ...person.record.pastSearches, ...person.notes.flatMap((note) => (note.text === null ? [] : [note.text]))].join("\n\n");
-        for (const model of COUNT_MODELS) person.tokens[model] = await countTokens(model, text, anthropic.value);
-      }
-    }),
-  );
-
-  const notes = people.flatMap((person) => person.notes);
-  const written = notes.filter((note) => note.text !== null);
-  const scanFlagged = written.filter((note) => note.scan.length > 0);
-  const spotFlagged = written.filter((note) => (note.spot?.length ?? 0) > 0);
-  const both = written.filter((note) => note.scan.length > 0 && (note.spot?.length ?? 0) > 0);
-  const tally = (findings: string[]) => {
+  const tally = (findings: { problem: string; kind: string }[]) => {
     const counts = new Map<string, number>();
-    for (const finding of findings) counts.set(finding, (counts.get(finding) ?? 0) + 1);
+    for (const finding of findings) counts.set(`${finding.problem} ${finding.kind}`, (counts.get(`${finding.problem} ${finding.kind}`) ?? 0) + 1);
     return [...counts].sort((a, b) => b[1] - a[1]).map(([kind, count]) => `${kind} ${count}`).join(", ") || "none";
   };
-  const facts = notes.flatMap((note) => note.input.facts);
-  const hivePeople = people.flatMap((person) => (person.hive ? [person.hive] : []));
-  const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / Math.max(values.length, 1);
-  const hiveCost = mean(hivePeople.map((hive) => hive.costUsd));
-  const callsPerPerson = mean(hivePeople.map((hive) => hive.writes + hive.reads));
-  const sentBack = hivePeople.flatMap((hive) => hive.sentBack.flat());
-  // What kind of problem sent a draft back, without the note number or detail.
-  const reasonKind = (reason: string) => reason.replace(/^note \d+: /, "").replace(/^(added|lost|missing) ([a-z ]+?)(: .*)?$/, "$1 $2").replace(/^note \d+ has \d+ words$/, "wrong length").replace(/^expected .*/, "wrong notes in the reply");
-  const starts = hivePeople.flatMap((hive) => hive.startedAt.map((at) => Date.parse(at))).sort((a, b) => a - b);
-  const callsMade = starts.length;
-  const seconds = ((starts.at(-1) ?? 0) - (starts[0] ?? 0)) / 1000;
-  const spotCost = mean(readings.map((result) => result.costUsd));
-
+  const scanFlagged = checked.filter((note) => note.scan.length > 0);
+  const spotRead = chosen.filter((note) => note.spot !== null);
+  const spotFlagged = spotRead.filter((note) => (note.spot?.length ?? 0) > 0);
   const summary = [
-    `${people.length} people, ${written.length} of ${notes.length} planned notes written.`,
-    `Wording: ${facts.filter((fact) => fact.say === "plain").length} of ${facts.length} facts (${pct(facts.filter((fact) => fact.say === "plain").length, facts.length)}) were meant to be said plainly, the rest in other words.`,
-    `Writes under the newest prompt: ${hivePeople.filter((hive) => hive.accepted && hive.writes === 1).length} of ${hivePeople.length} people accepted on the first write, ${hivePeople.filter((hive) => hive.accepted && hive.writes > 1).length} accepted after writing again (${hivePeople.filter((hive) => hive.accepted && hive.writes > 2).length} more than twice), ${hivePeople.filter((hive) => !hive.accepted).length} never accepted, who keep notes an earlier prompt wrote, and ${people.length - hivePeople.length} never written; a mean of ${mean(hivePeople.map((hive) => hive.writes)).toFixed(2)} writes and ${mean(hivePeople.map((hive) => hive.reads)).toFixed(2)} blind readings per person.`,
-    `Why drafts were sent back (by the reply check, the word scan or the blind reading): ${tally(sentBack.map(reasonKind))}.`,
-    `Word scan of the stored notes: ${scanFlagged.length} notes flagged (${pct(scanFlagged.length, written.length)}): ${tally(scanFlagged.flatMap((note) => note.scan.map((finding) => `${finding.problem} ${finding.kind}`)))}.`,
-    `Haiku spot check of a fixed random ${spotNotes.length} of the ${written.length} stored notes: ${spotFlagged.length} flagged (${pct(spotFlagged.length, spotNotes.length)}): ${tally(spotFlagged.flatMap((note) => (note.spot ?? []).map((finding) => `${finding.problem} ${finding.kind}`)))}. ${unread} notes could not be read.`,
-    `Flagged by both: ${both.length}; by either: ${scanFlagged.length + spotFlagged.length - both.length}.`,
-    `Notes model, per person: ${mean(hivePeople.flatMap((hive) => (hive.write ? [hive.write.prompt_tokens] : []))).toFixed(0)} input and ${mean(hivePeople.flatMap((hive) => (hive.write ? [hive.write.completion_tokens] : []))).toFixed(0)} output tokens to write, ${mean(hivePeople.flatMap((hive) => (hive.read ? [hive.read.prompt_tokens] : []))).toFixed(0)} input and ${mean(hivePeople.flatMap((hive) => (hive.read ? [hive.read.completion_tokens] : []))).toFixed(0)} output tokens to read back; ${callsPerPerson.toFixed(2)} calls and ${usd(hiveCost)} including rewrites and readings.`,
-    `Projected for 20,000 people: ${usd(hiveCost * 20_000)}, and ${Math.round(callsPerPerson * 20_000).toLocaleString("en-US")} calls, which take ${((callsPerPerson * 20_000) / 4 / 3600).toFixed(1)} hours at the job's 4 calls a second. This run made ${callsMade} calls in ${Math.round(seconds)} seconds, ${(callsMade / Math.max(seconds, 1)).toFixed(2)} a second.`,
-    `Haiku spot check: ${usd(spotCost)} a note.`,
-    ...COUNT_MODELS.map((model) => {
-      const counts = people.map((person) => person.tokens[model] ?? 0).sort((a, b) => a - b);
-      return `${model} tokens for a whole visible record with notes: mean ${mean(counts).toFixed(0)}, median ${counts[Math.floor(counts.length / 2)] ?? 0}, largest ${counts.at(-1) ?? 0}.`;
-    }),
-    `Spent in total: notes job ${usd(await jobSpentUsd(db, "notes"))}, spot check ${usd(await jobSpentUsd(db, "notes-spot-check"))}.`,
+    `${firm.people.length - lacking.length} of ${firm.people.length} people have all their planned notes; ${lacking.length} do not${lacking.length > 0 ? `: ${lacking.join(", ")}` : ""}.`,
+    `Word scan of all ${checked.length} stored notes: ${scanFlagged.length} flagged (${pct(scanFlagged.length, checked.length)}): ${tally(scanFlagged.flatMap((note) => note.scan))}.`,
+    `Haiku spot check of a fixed random ${chosen.length} of them: ${spotFlagged.length} of ${spotRead.length} read flagged (${pct(spotFlagged.length, spotRead.length)}): ${tally(spotFlagged.flatMap((note) => note.spot ?? []))}. ${unread} could not be read. Read the flagged notes by hand before taking this as a leak rate.`,
+    `Spent in total: spot check ${usd(await jobSpentUsd(db, "notes-spot-check"))}.`,
   ];
   for (const line of summary) console.log(line);
 
-  const picked = picks.flatMap((pick) => people.filter((person) => person.id === pick.id).map((person) => ({ person, why: pick.why })));
-  const rest = people.filter((person) => !picks.some((pick) => pick.id === person.id));
-  const problems = people.flatMap((person) =>
-    person.notes.filter((note) => note.text === null || note.scan.length > 0 || (note.spot?.length ?? 0) > 0).map((note) => ({ person, note })),
-  );
+  const entry = (note: Checked) =>
+    [
+      `person ${note.personId} ${note.name}, note ${note.input.seq} (${note.input.writtenOn}, ${note.input.kind === "call" ? "call summary" : "note"})`,
+      "Facts it should carry:",
+      ...(note.input.facts.length === 0 ? ["  none"] : note.input.facts.map((fact) => `  [${fact.say}] ${describeFact(fact, note.pronoun)}`)),
+      "Note:",
+      `  ${note.text.replace(/\n+/g, "\n  ")}`,
+      ...note.scan.map((finding) => `Word scan: ${finding.problem} ${finding.kind}: ${finding.detail}`),
+      ...(note.spot ?? []).map((finding) => `Spot check: ${finding.problem} ${finding.kind}: ${finding.detail}`),
+    ].join("\n");
   await mkdir(dirname(out), { recursive: true });
-  await writeFile(out, page(summary, picked, rest, problems));
+  await writeFile(
+    out,
+    [
+      ...summary,
+      `\n== Flagged by the spot check (${spotFlagged.length}) ==\n`,
+      ...spotFlagged.map(entry),
+      `\n== Flagged by the word scan (${scanFlagged.length}) ==\n`,
+      ...scanFlagged.map(entry),
+    ].join("\n\n"),
+  );
   console.log(`Wrote ${out}`);
-} finally {
-  await db.destroy();
 }
 
 function pct(part: number, whole: number): string {
