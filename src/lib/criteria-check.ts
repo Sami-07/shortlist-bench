@@ -170,7 +170,7 @@ export type PersonCheck = { personId: number; outcome: CheckOutcome; problem: st
 // that does not judge every criterion exactly once is reported and passes nothing. A pass whose
 // quote is not in the record becomes a fail marked unproven, keeping the quote to show what the
 // model claimed. A fail keeps its quote only when the quote is in the record.
-export function readCheckReply(message: MessageReply, criteria: Criterion[], record: VisibleRecord): PersonCheck {
+export function readCheckReply(message: Omit<MessageReply, "usage">, criteria: Criterion[], record: VisibleRecord): PersonCheck {
   const failed = (outcome: CheckOutcome, problem: string): PersonCheck => ({ personId: record.personId, outcome, problem, results: [] });
   if (message.stop_reason === "refusal") {
     const details = message.stop_details;

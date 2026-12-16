@@ -201,12 +201,12 @@ export function openHive(deps: HiveDeps): Hive {
           await save();
           throw new HiveRefusedError(refused);
         }
-        const usage = HiveUsage.safeParse(safeJson(reply.text));
+        const usage = hiveUsage(reply.text);
         // Without a usage report the call is counted at its maximum.
-        const costUsd = usage.success ? deepseekCostUsd(usage.data.usage) : maxCostUsd;
-        if (usage.success) {
-          spending.promptTokens += usage.data.usage.prompt_tokens;
-          spending.cachedTokens += usage.data.usage.prompt_tokens_details?.cached_tokens ?? 0;
+        const costUsd = usage ? deepseekCostUsd(usage) : maxCostUsd;
+        if (usage) {
+          spending.promptTokens += usage.prompt_tokens;
+          spending.cachedTokens += usage.prompt_tokens_details?.cached_tokens ?? 0;
         }
         entry.reply = { status: reply.status, body: reply.text, costUsd, latencyMs: now() - sentAt };
         await save();
@@ -321,8 +321,15 @@ const HiveUsage = z.object({
     prompt_tokens: z.number(),
     completion_tokens: z.number(),
     prompt_tokens_details: z.object({ cached_tokens: z.number() }).nullish(),
+    completion_tokens_details: z.object({ reasoning_tokens: z.number() }).nullish(),
   }),
 });
+
+// The usage a Hive response reports, or null when its body is not json or reports none.
+export function hiveUsage(body: string): z.infer<typeof HiveUsage>["usage"] | null {
+  const parsed = HiveUsage.safeParse(safeJson(body));
+  return parsed.success ? parsed.data.usage : null;
+}
 const HiveChoice = z.object({
   choices: z
     .array(z.object({ message: z.object({ content: z.string().nullable() }), finish_reason: z.string().nullable() }))
