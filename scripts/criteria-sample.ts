@@ -240,6 +240,20 @@ function report(title: string, sample: SampledBrief[], calls: ProviderCall[]) {
   const outcomes = people.reduce<Record<string, number>>((counts, person) => ({ ...counts, [person.check.outcome]: (counts[person.check.outcome] ?? 0) + 1 }), {});
   const unproven = people.flatMap((person) => person.check.results).filter((result) => result.unproven).length;
   console.log(`\n${title}: ${people.length} people in ${sample.length} searches; outcomes ${JSON.stringify(outcomes)}; ${unproven} unproven passes.`);
+  // The decision that orders a search: does the person pass every must-have criterion?
+  const decisions = { truePass: 0, falsePass: 0, falseFail: 0, trueFail: 0, unknown: 0 };
+  for (const brief of sample) {
+    const mustHave = brief.criteria.map((criterion) => criterion.mustHave);
+    for (const person of brief.people.filter((person) => person.check.outcome === "checked")) {
+      const passes = person.check.results.every((result, i) => result.pass || !mustHave[i]);
+      const truths = person.truth.filter((_, i) => mustHave[i]);
+      const isTrue = truths.includes(false) ? false : truths.includes(null) ? null : true;
+      if (isTrue === null) decisions.unknown++;
+      else if (passes) decisions[isTrue ? "truePass" : "falsePass"]++;
+      else decisions[isTrue ? "falseFail" : "trueFail"]++;
+    }
+  }
+  console.log(`Passes every must-have: ${JSON.stringify(decisions)}`);
   console.log("field          scored  correct  false pass  false fail  unscored");
   for (const t of tallies.values()) {
     console.log(`${t.field.padEnd(14)} ${String(t.scored).padStart(6)} ${String(t.correct).padStart(8)} ${String(t.falsePass).padStart(11)} ${String(t.falseFail).padStart(11)} ${String(t.unscored).padStart(9)}`);
