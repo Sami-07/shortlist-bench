@@ -17,10 +17,10 @@ const Finding = z.object({ title: z.string().min(1), body: z.string().min(1) });
 export type Finding = z.infer<typeof Finding>;
 
 // Recall of one brief's final list when the criteria check reviews the top `reviewed` people, and
-// how many people adaptive mode reviewed on that brief before it stopped.
+// how many people adaptive mode reviewed on that brief before it stopped: none when its pool was empty.
 const RecallByDepth = z.object({
   points: z.array(z.object({ reviewed: z.number().int().positive(), recall: z.number().min(0).max(1) })).min(2),
-  adaptiveReviewed: z.number().positive().nullable(),
+  adaptiveReviewed: z.number().min(0).nullable(),
 });
 export type RecallByDepth = z.infer<typeof RecallByDepth>;
 

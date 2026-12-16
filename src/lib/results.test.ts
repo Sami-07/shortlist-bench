@@ -1,6 +1,7 @@
 import { sql } from "kysely";
 import { describe, expect, it } from "vitest";
-import type { PublishedRun } from "./bench";
+import { recallByDepth, type PublishedRun } from "./bench";
+import { REVIEWS } from "./full-funnel";
 import { formatPercent, readRunExtras, shapeResults, type RunExtras } from "./results";
 import { openTestDatabases } from "./test-database";
 
@@ -246,6 +247,18 @@ describe("readRunExtras", () => {
         modelComparison: ["funnel_a", "funnel_b"],
         batchPipelines: ["funnel_b"],
       });
+    } finally {
+      await close();
+    }
+  });
+  it("reads the sweep of a search whose pool was empty, which an adaptive review read nobody of", async () => {
+    const { owner, site, close } = await openTestDatabases();
+    try {
+      const id = await insertRun(owner);
+      const sweep = recallByDepth([], [], [1], REVIEWS.adaptive);
+      await sql`update bench.result set recall_by_depth = ${JSON.stringify(sweep)}::jsonb`.execute(owner);
+
+      expect((await readRunExtras(site, id)).recallByDepth).toEqual([{ briefId: "T1", pipeline: "keyword", recallByDepth: sweep }]);
     } finally {
       await close();
     }
