@@ -209,10 +209,10 @@ Sources: [pricing](https://docs.voyageai.com/docs/pricing),
   about $0.63 at list price, billed $0 inside the 200 million free tokens. At 10,000 tokens a minute that takes about
   17.5 hours; at Tier 1, about 6 minutes of pacing plus request time.
 - **Hybrid + rerank on the free tier (measured, 10 dev briefs on the sample):** a search sends `rerank-3` 100 people's
-  whole records, a mean of 58,740 tokens ($0.0029 at list price). Under 10,000 tokens a minute that is split into 10
-  requests, one a minute, so a search takes about 13 minutes, of which about 20 seconds is request time; the saved
-  latency leaves out the waiting but still adds up the 10 requests, so it overstates what one Tier 1 request would
-  take. The whole run took 2 hours 20 minutes. With a payment method a search is one request.
+  whole records, a mean of 58,740 tokens ($0.0029 at list price). Under 10,000 tokens a minute that is split into 9 or
+  10 requests, one a minute, so a search takes about 9 minutes, of which about 20 seconds is request time; the saved
+  latency leaves out the waiting but still adds up the separate requests, so it overstates what one Tier 1 request
+  would take. The whole run of 40 searches took about an hour and a half. With a payment method a search is one request.
 
 ## Vectors in the database
 
