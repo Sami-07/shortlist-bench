@@ -45,8 +45,9 @@ copy the Secret Key. Hive has no free endpoint for checking a key, so `pnpm chec
 | `pnpm notes:check --all --budget D --spot N --out flagged.txt` | Checks every stored note with the word scan and a fixed random N of them with the Haiku spot check, prints how many people have all their planned notes, the scan's findings and the share the spot check flags, and lists every flagged note with its facts and the reason in `flagged.txt`. Counts no tokens and draws no page |
 | `pnpm notes:evidence` | Prints every person in a dev or test answer key, and tested fact, that their finished visible record does not support. Free: no model calls |
 | `pnpm embed (--sample \| --all \| --people 3,5,8) --budget D [--voyage-tier free\|1]` | Embeds with Voyage every chunk text of those people that has no embedding yet, after printing the projected tokens, cost and time. `D` is the most the embed job may spend in total, at list price. Safe to stop and run again. With `--all`, once every text is embedded, it deletes the embeddings of texts no chunk holds any more, which Vector would still score |
-| `pnpm bench [--set dev\|test] [--family N] [--pipeline keyword,vector,hybrid,hybrid_rerank,funnel] [--sample] [--budget D] [--parse-budget P] [--voyage-tier free\|1]` | Runs the chosen briefs (default all) through the chosen pipelines (default all), scores each against its answer key and saves the run with its settings, results, latency, token usage and cost. `--sample` searches only the 200 people of the notes sample. `D`, the most the bench may spend in total, is needed when a pipeline calls Voyage. `P`, the most the funnel's query parsing may spend on Anthropic in total (ledger job `funnel-parse`), is needed for the funnel |
-| `pnpm bench --resume <run id> [--budget D] [--parse-budget P] [--voyage-tier free\|1]` | Carries on a run that stopped part way: it keeps the results the run saved and runs only the searches it has none for. It refuses unless the working tree is clean and at the commit the run started from, the funnel's settings are the code's, and the chunks and embeddings are the ones the run started with, so every result in a run comes from the same code and data. It records in the run's settings when it was carried on |
+| `pnpm bench [--set dev\|test] [--family N] [--pipeline keyword,vector,hybrid,hybrid_rerank,funnel,full_funnel_haiku,full_funnel_sonnet] [--sample] [--budget D] [--parse-budget P] [--check-budget C] [--voyage-tier free\|1]` | Runs the chosen briefs (default all) through the chosen pipelines (default all), scores each against its answer key and saves the run with its settings, results, latency, token usage and cost. `--sample` searches only the 200 people of the notes sample. `D`, the most the bench may spend in total, is needed when a pipeline calls Voyage. `P`, the most the funnels' query parsing may spend on Anthropic in total (ledger job `funnel-parse`), is needed for a funnel. `C`, the most the full funnels' criteria checks may spend on Anthropic in total (ledger job `criteria-check`), is needed for a full funnel |
+| `pnpm bench --resume <run id> [--budget D] [--parse-budget P] [--check-budget C] [--voyage-tier free\|1]` | Carries on a run that stopped part way: it keeps the results the run saved and runs only the searches it has none for. It refuses unless the working tree is clean and at the commit the run started from, the funnel's settings are the code's, and the chunks and embeddings are the ones the run started with, so every result in a run comes from the same code and data. It records in the run's settings when it was carried on |
+| `pnpm tsx scripts/criteria-sample.ts --job NAME --budget D (--briefs D3,D7 --voyage-budget V --parse-budget P \| --from NAME [--people N]) [--model haiku\|sonnet] [--effort E] [--thinking adaptive\|between_tools] [--max-tokens N] [--batch]` | Measures the criteria check on dev briefs only, apart from any run: accuracy per criterion field against the hidden facts, tokens with cache reads and writes, cost and latency. `--from` checks again the people an earlier sample checked, with other settings, live or by batch. Saves each sample in `.checks/` |
 | `pnpm bench:publish <run id>` | Makes a finished run the published run, the only one the Results page shows |
 
 ## Spend limits
@@ -332,6 +333,30 @@ constant, the boost weights) is `FUNNEL_SETTINGS` in `src/lib/funnel.ts`. The pa
 `src/lib/funnel-criteria.ts`. A run that includes the funnel saves both as `funnel` in its settings. Settings are tuned on the dev briefs only. A sentence
 about two different jobs ("moved from fintech into healthtech") is read as one seat plus `other`, which only the notes
 lane and the reranker see.
+
+**Full funnel pipelines** (`full_funnel_haiku` and `full_funnel_sonnet`, in `src/lib/full-funnel.ts`). The funnel's
+four steps, then two more; the two differ only in the model that checks.
+
+5. **Check.** The top 50 reranked people (`CHECK_DEPTH`, saved with the run as `criteria_check`) are read from the
+   visible record (`src/lib/visible-record.ts`): profile, notes oldest first with their dates, past-search lines, and
+   the CRM's record of every company a note or past-search line names that the work history does not. The model reads
+   one person per call (`src/lib/criteria-check.ts`) and gives, for every criterion, pass or fail, the part it relied
+   on and a quote from it. The instructions and the search's criteria are the same for every person, so both are
+   cached; only the record is read at full price. Every quote is looked for in the stored text (`src/lib/quote.ts`),
+   allowing only different spacing and quotation marks, and only on whole words. A pass whose quote is not there
+   becomes a fail marked unproven. A refusal, a reply cut off at its token limit, or a call that failed is reported
+   for that person and passes nothing; the search goes on. Checks run 16 at a time, waiting out a 429 with backoff.
+6. **Order.** The checked people who pass every must-have criterion come first, by rerank score, then everyone else
+   in the funnel's order.
+
+Each search saves what it found beside the ranking (`SearchDetail` in `src/lib/search-detail.ts`, the `detail`
+column): the criteria, the people each lane found and, for each checked person, rank, rerank score and each
+criterion's verdict with its quote and source (profile, a note with its date, a past search with its year, or a
+company's record). The benchmark, never the pipeline, scores the check against the hidden facts (`criteria_truth`,
+`src/lib/criteria-truth.ts`): the seat criteria are judged together against the jobs that meet every must-have one
+(or, if none does, those that come closest, unknown where they disagree), the others by the brief's own condition of
+the same kind. The same check runs through the Message Batches API at half price (`src/lib/criteria-batch.ts`); its
+state is kept in `.checks/`, so a stopped job finds its batch again and pays nothing twice.
 
 Search runs as functions in the `visible` schema (`keyword_people`, `vector_people`, `hybrid_people`), each granted to
 the pipeline login by name and running with its rights, so they read the visible record and nothing else.
