@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { candidacyMatches, indexFacts, seatMatches, type Rule } from "./briefs";
 import type { Firm } from "./firm";
-import type { NoteFact } from "./note-plan";
+import { factCode, type NoteFact } from "./note-plan";
 import { replyObject } from "./notes-job";
 import { EMPTY_READING, NoteReading } from "./notes-reading";
 
@@ -38,7 +38,7 @@ export function unsupportedFacts(rule: Rule, firm: Firm, personId: number, holds
   if (!person || !visible) throw new Error(`Person ${personId} is not in the firm`);
   const index = indexFacts(firm);
   const noted = (fact: NoteFact) =>
-    (firm.notePlans[personId - 1] ?? []).some((note) => note.facts.some((planned) => JSON.stringify(planned) === JSON.stringify(fact)) && holds(note.seq, fact));
+    (firm.notePlans[personId - 1] ?? []).some((note) => note.facts.some((planned) => factCode(planned) === factCode(fact)) && holds(note.seq, fact));
   const missing: string[] = [];
 
   if (rule.seat) {

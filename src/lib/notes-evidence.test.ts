@@ -26,6 +26,16 @@ describe("answer-key evidence", () => {
     if (!stale) throw new Error("no answer-key person with a stale profile for a current-seat brief");
     expect(unsupportedFacts(stale.brief.rule, firm, stale.personId, (_, fact) => fact.kind !== "seat").some((fact) => fact.startsWith("seat "))).toBe(true);
   });
+
+  it("finds a planned fact whatever order its fields were stored in", () => {
+    const stale = keyed.find(
+      ({ brief, personId }) => brief.rule.seat?.when === "current" && (firm.visible.people[personId - 1]?.workHistory.length ?? 0) < (firm.people[personId - 1]?.seats.length ?? 0),
+    );
+    if (!stale) throw new Error("no answer-key person with a stale profile for a current-seat brief");
+    const reordered = structuredClone(firm);
+    for (const note of reordered.notePlans[stale.personId - 1] ?? []) note.facts = note.facts.map((fact) => Object.fromEntries(Object.entries(fact).reverse()) as typeof fact);
+    expect(unsupportedFacts(stale.brief.rule, reordered, stale.personId, () => true)).toEqual([]);
+  });
 });
 
 describe("reading a saved blind reading back", () => {
