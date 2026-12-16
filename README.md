@@ -240,36 +240,43 @@ top 100 cannot change recall in the top 100; it can only move answer-key people 
 
 **Funnel retrieval pipeline** (`funnel`, in `src/lib/funnel.ts`). The funnel without its criteria check: it parses
 the sentence into criteria, searches a structured lane and a notes lane at the same time, merges them into one pool
-and reranks the top of it. `funnel()` runs those four steps in that order.
+and reranks the top of it. `funnel()` runs the first two steps as two branches at the same time (parse, then search
+the structured lane; embed, then search the notes lane), then merges and reranks.
 
 1. **Parse.** Claude Haiku 5.5 turns the sentence into criteria (`src/lib/funnel-criteria.ts`), with structured
    outputs, effort fixed at `low`, and no temperature (the API version this project uses rejects it). Each criterion
    has a **kind**, a **field**, a **value** and a **must-have** flag. The value is a list, and any one item meets it
    ("VP or SVP"). Must-have is false only when the sentence marks a preference ("ideally", "a plus").
    - *Structured* fields describe the one seat the sentence is about, and can be checked against work-history rows
-     and company records: `years` ("current", or a range such as "2019-2022"), `function`, `level`, `industry`,
+     and company records: `years` ("current", or one or more ranges such as "2019-2022"; "in 2015 or 2021" is two), `function`, `level`, `industry`,
      `funding_stage`, `ownership`, `revenue`, `headcount`, `headquarters`.
    - *Semantic* fields only notes and past-search lines hold: `relocation`, `availability`, `pay`, `next_role`,
      `past_search` (one candidacy: the kind of search, the stage reached, placed or not, and why), and `other`.
 
    The reply is checked in code: every field must be known, a field with a fixed list (functions, levels,
-   industries, stages, ownerships, bands, availabilities) takes only its values, and years must be "current" or a
-   range ending by 2026. A schema that allowed only each field's own values made a grammar the API refused as too
+   industries, stages, ownerships, bands, availabilities) takes only its values, and each years value must be
+   "current" or a range ending by 2026. A schema that allowed only each field's own values made a grammar the API refused as too
    large, so the schema fixes the shape and code checks the values. A reply that fails a check, no criteria, a
    refusal, a reply cut off at its token limit or an API error stops the search with a `QueryParseError` that names
    the query and the reason. The prompt explains each field in general terms; it holds no sentence from any brief.
+   Its rules were tuned on the 10 dev briefs only: each one answers a dev brief's wording or a mistake seen parsing
+   one, and rules no dev brief needed were taken out. Parsed live on 2026-12-16, all 10 gave the right criteria.
    The parsed criteria are part of the search result, for the criteria check and the Search page.
 2. **Two lanes, in parallel.** The query is parsed and embedded at the same time. The notes lane starts as soon as
-   the embedding is back and the structured lane as soon as the criteria are, so neither waits for the other.
+   the embedding is back and the structured lane as soon as the criteria are, so neither waits for the other. If one
+   branch fails, the search waits for the other to finish, so every paid call it started reaches the spend ledger,
+   then fails with the first branch's error (the parse branch's if both fail).
    - **Structured lane:** work-history rows joined to their company's record, in plain SQL from the pipeline login.
      *Hard filters*, applied to the same row: must-have **years**, as overlap (a row from 2021 to 2024 meets
      "2019-2022"; "current" is the row with no end year), and must-have **industry**. Both are reliable in the record:
      every row has its years, and no company lacks its industry. *Soft boosts* for everything else in the seat:
      **function** and **level**, read from the title by patterns a recruiter would use ("VP, Eng", "Chief Technology
      Officer"; "Head of" counts as VP or SVP), and **funding stage, ownership, revenue, head count and
-     headquarters**. These are unreliable (titles come in many forms, and company records lack some details), so
-     they only raise a score and never exclude anyone: a strict title filter would drop the Head of Engineering who
-     is a real VP. A matching must-have adds 1 to the row's score and a matching preference 0.5; a company detail
+     headquarters**. In a real CRM these are unreliable (titles come in many forms, and company records lack some
+     details), so they only raise a score and never exclude anyone: a strict title filter would drop the Head of
+     Engineering who is a real VP. The title patterns cover the title forms that appear in the firm's visible records
+     (all 97 distinct titles map to the right function and level), so this lane reads titles better than it would in
+     a real, messier CRM. A matching must-have adds 1 to the row's score and a matching preference 0.5; a company detail
      the record lacks adds half of that, since it may match, and a detail that does not match adds nothing. Years or
      industry given only as a preference become boosts too. A person scores their best row. People who tie share
      the middle rank of their tie, so a large tie, which says little, weighs little in the merge. The lane keeps
@@ -285,8 +292,8 @@ and reranks the top of it. `funnel()` runs those four steps in that order.
    filter excluded.
 
 Every setting that can be tuned (the depths of each lane, the pool of about 200, the rerank of 100, the merge
-constant, the boost weights, the parsing model and effort) is `FUNNEL_SETTINGS` in `src/lib/funnel.ts`, and a run
-that includes the funnel saves it as `funnel` in its settings. Settings are tuned on the dev briefs only. A sentence
+constant, the boost weights) is `FUNNEL_SETTINGS` in `src/lib/funnel.ts`. The parsing model and effort are fixed in
+`src/lib/funnel-criteria.ts`. A run that includes the funnel saves both as `funnel` in its settings. Settings are tuned on the dev briefs only. A sentence
 about two different jobs ("moved from fintech into healthtech") is read as one seat plus `other`, which only the notes
 lane and the reranker see.
 
@@ -294,9 +301,10 @@ Search runs as functions in the `visible` schema (`keyword_people`, `vector_peop
 the pipeline login by name and running with its rights, so they read the visible record and nothing else.
 
 **Pipeline interface.** Every pipeline is called through `search()` in `src/lib/pipelines.ts`: a pipeline name, a query,
-a limit and optionally the people to search in, plus a Voyage client for the pipelines that need one and a query
-parser for the funnel; ranked people, latency and usage out, and for the funnel its criteria and lanes. Usage lists every paid call with its tokens, cost and time, and each goes through the spend
-ledger.
+a limit and optionally the people to search in, plus one object with what the pipeline needs: a Voyage client for
+the pipelines that embed or rerank, a query parser for the funnel, and optionally a clock. Ranked people, latency and
+usage come out, and for the funnel its criteria and lanes. Usage lists every paid call with its tokens, cost and
+time, and each goes through the spend ledger.
 
 **Scores.** Recall in the top 100 is the share of the answer key in a pipeline's top 100. Precision in the top 10 and
 top 30 is the share of those places held by answer-key people; a shorter list counts its empty places as misses.
@@ -304,7 +312,9 @@ Latency is end to end on the machine running the benchmark, after the connection
 the pipeline's: our pacing to Voyage's rate limit, which depends on the account's tier; the spend ledger's bookkeeping
 around each paid call; and every request Voyage refused with HTTP 429, with the wait after it. Time lost to a Voyage
 5xx error, with the backoff after it, stays in; a request that times out fails the search. A rerank split over several
-requests on the free tier counts the time of each request, added up. A run stores its settings (code commit, firm seed
+requests on the free tier counts the time of each request, added up. The funnel's two branches run at the same
+time, so its latency is the slower branch, each less its own left-out time, plus the merge and rerank: a rate-limit
+wait in one branch does not hide time spent in the other. A run stores its settings (code commit, firm seed
 and size, the people searched, briefs, pipelines), every brief's scores, latency, cost, each paid call's tokens, cost,
 latency and the time its latency leaves out, and the ranking. A run with `--sample` searches only the 200 people of
 the notes sample in every pipeline, scores against the part of each answer key among them, saves their ids as `people` in its settings,
