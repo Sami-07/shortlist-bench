@@ -131,7 +131,7 @@ describe("the benchmark harness", () => {
 
     const run = await readPublishedRun(site);
     expect(run?.settings.people).toEqual([2, 3]);
-    expect(run?.settings.funnel).toEqual(FUNNEL_SETTINGS);
+    expect(run?.settings.funnel).toEqual({ ...FUNNEL_SETTINGS, parseModel: "claude-haiku-5-5", parseEffort: "low" });
     expect(run?.results.map((result) => [result.briefId, result.pipeline, result.answerKeySize])).toEqual(
       PIPELINE_NAMES.toSorted().map((name) => ["T1", name, 1]),
     );

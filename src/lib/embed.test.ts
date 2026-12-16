@@ -78,7 +78,7 @@ describe("embedding chunks", () => {
     await owner.insertInto("visible.chunk").values({ person_id: 1, kind: "note", note_seq: 1, body }).execute();
 
     const report = await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
-    const result = await search(pipeline, { pipeline: "vector", query: "Open to relocating to London", limit: 10 }, voyage);
+    const result = await search(pipeline, { pipeline: "vector", query: "Open to relocating to London", limit: 10 }, { voyage });
 
     expect(report.embedded).toBe(0);
     expect(result.people[0]?.personId).toBe(1);

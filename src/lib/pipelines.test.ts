@@ -91,7 +91,7 @@ describe("pipelines", () => {
     const voyage = connectVoyage();
     await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
 
-    const result = await search(pipeline, { pipeline: "vector", query: "Open to relocating to London", limit: 10 }, voyage);
+    const result = await search(pipeline, { pipeline: "vector", query: "Open to relocating to London", limit: 10 }, { voyage });
     const strict = await pipeline.selectFrom("visible.person").select("id").where("location", "=", "London").execute();
 
     expect(result.people[0]?.personId).toBe(1);
@@ -112,7 +112,7 @@ describe("pipelines", () => {
     const voyage = connectVoyage();
     await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
 
-    const result = await search(pipeline, { pipeline: "vector", query: note, limit: 10 }, voyage);
+    const result = await search(pipeline, { pipeline: "vector", query: note, limit: 10 }, { voyage });
 
     expect(result.people.slice(0, 2).map((person) => person.personId)).toEqual([2, 4]);
     expect(result.people[0]?.score).toBeCloseTo(1.1, 2);
@@ -127,8 +127,8 @@ describe("pipelines", () => {
     const query = "Open to relocating to London";
 
     const keyword = await search(pipeline, { pipeline: "keyword", query, limit: 10 });
-    const vector = await search(pipeline, { pipeline: "vector", query, limit: 10 }, voyage);
-    const hybrid = await search(pipeline, { pipeline: "hybrid", query, limit: 10 }, voyage);
+    const vector = await search(pipeline, { pipeline: "vector", query, limit: 10 }, { voyage });
+    const hybrid = await search(pipeline, { pipeline: "hybrid", query, limit: 10 }, { voyage });
 
     const ids = (result: typeof hybrid) => result.people.map((person) => person.personId);
     expect(ids(keyword)[0]).toBe(1);
@@ -158,8 +158,8 @@ describe("pipelines", () => {
     await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
     const query = "relocating marketing to London";
 
-    const hybrid = await search(pipeline, { pipeline: "hybrid", query, limit: 10 }, voyage);
-    const reranked = await search(pipeline, { pipeline: "hybrid_rerank", query, limit: 10 }, voyage);
+    const hybrid = await search(pipeline, { pipeline: "hybrid", query, limit: 10 }, { voyage });
+    const reranked = await search(pipeline, { pipeline: "hybrid_rerank", query, limit: 10 }, { voyage });
 
     expect(hybrid.people.map((person) => person.personId)).toEqual([2, 4, 1, 3]);
     expect(reranked.people.map((person) => person.personId)).toEqual([4, 2, 1, 3]);
@@ -185,7 +185,7 @@ describe("pipelines", () => {
     // Uses up the free tier's 3 requests a minute, so the search's first call waits for the next minute.
     for (const text of ["one", "two", "three"]) await voyage.embed([text], "query");
 
-    const result = await search(pipeline, { pipeline: "hybrid_rerank", query: T1_SENTENCE, limit: 10 }, voyage, () => clock);
+    const result = await search(pipeline, { pipeline: "hybrid_rerank", query: T1_SENTENCE, limit: 10 }, { voyage, clock: () => clock });
 
     // Two answers of 200 ms; the database takes no time by this clock.
     expect(result.usage.calls.map((call) => call.latencyMs)).toEqual([200, 200]);
@@ -198,7 +198,7 @@ describe("pipelines", () => {
     await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
     const before = await owner.selectFrom("spend").select(["model", "cost_usd"]).where("job", "=", job.name).execute();
 
-    const result = await search(pipeline, { pipeline: "hybrid_rerank", query: T1_SENTENCE, limit: 10 }, voyage);
+    const result = await search(pipeline, { pipeline: "hybrid_rerank", query: T1_SENTENCE, limit: 10 }, { voyage });
 
     const call = { provider: "voyage", inputTokens: expect.any(Number), outputTokens: 0, costUsd: expect.any(Number), latencyMs: expect.any(Number), excludedMs: expect.any(Number) };
     expect(result.usage.calls).toEqual([

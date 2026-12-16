@@ -2,8 +2,8 @@ import { sql, type Kysely, type RawBuilder } from "kysely";
 import { z } from "zod";
 import type { PipelineDatabase } from "./db";
 import { FIRM_YEAR } from "./facts";
-import { PARSE_EFFORT, PARSE_MODEL, type Criterion, type CriterionField, type QueryParser } from "./funnel-criteria";
-import { MATCH_SIMILARITY, rerank, type RankedPerson } from "./pipelines";
+import type { Criterion, CriterionField, QueryParser } from "./funnel-criteria";
+import { hybrid, rerank, type RankedPerson } from "./hybrid";
 import type { ProviderCall } from "./spend";
 import type { Voyage } from "./voyage";
 
@@ -24,8 +24,6 @@ export const FunnelSettings = z.object({
   // matches: mustHave or niceToHave. A company detail the record lacks adds unknownShare of that,
   // since it may match.
   boost: z.object({ mustHave: z.number(), niceToHave: z.number(), unknownShare: z.number() }),
-  parseModel: z.string(),
-  parseEffort: z.string(),
 });
 export type FunnelSettings = z.infer<typeof FunnelSettings>;
 
@@ -37,8 +35,6 @@ export const FUNNEL_SETTINGS: FunnelSettings = {
   rerankDepth: 100,
   mergeK: 60,
   boost: { mustHave: 1, niceToHave: 0.5, unknownShare: 0.5 },
-  parseModel: PARSE_MODEL,
-  parseEffort: PARSE_EFFORT,
 };
 
 export type FunnelRequest = { query: string; limit: number; people: number[] | null };
@@ -73,7 +69,12 @@ export async function funnel(
   const [criteria, structured, notes] = await Promise.all([
     parsing,
     parsing.then((parsed) => structuredLane(db, parsed, people, settings)),
-    embedding.then((embedded) => notesLane(db, query, embedded, people, settings)),
+    // The notes lane: Hybrid over every chunk for the whole query, with no filter, so it finds
+    // people whose work history is stale or incomplete.
+    embedding.then(async (embedded) => {
+      const rows = await hybrid(db, { query, embedding: embedded, people, laneDepth: settings.notesLaneDepth, limit: settings.notesDepth });
+      return rows.map((row) => row.person_id);
+    }),
   ]);
 
   // 3. Merge the lanes into one pool.
@@ -102,33 +103,13 @@ async function embedQuery(deps: FunnelDeps, query: string): Promise<string> {
   return JSON.stringify(embeddings[0]);
 }
 
-// The notes lane: Hybrid over every chunk (profiles, notes and past-search lines) for the whole
-// query, with no filter, so it can find people whose work history is stale or incomplete.
-async function notesLane(
-  db: Kysely<PipelineDatabase>,
-  query: string,
-  embedding: string,
-  people: number[] | null,
-  settings: FunnelSettings,
-): Promise<number[]> {
-  const { rows } = await sql<{ person_id: number }>`
-    select person_id from visible.hybrid_people(
-      ${query}, ${embedding}::extensions.halfvec, ${MATCH_SIMILARITY}, ${people}::integer[],
-      ${settings.notesLaneDepth}, ${settings.notesDepth}
-    )
-  `.execute(db);
-  return rows.map((row) => row.person_id);
-}
-
 type StructuredEntry = { personId: number; rank: number };
 const HARD_FILTER_FIELDS: CriterionField[] = ["years", "industry"];
 
-// The structured lane: work-history rows with their company records. Must-have years (as overlap)
-// and industry are hard filters on the row: those fields are reliable. Every other seat criterion
-// only adds to the row's score, because titles and company details are messy: a strict title
-// filter would drop the Head of Engineering who is a real VP. A person scores their best row.
-// People who tie share the middle rank of their tie, so a large tie, which says little, weighs
-// little in the merge.
+// Years and industry are the only hard filters because every row has its years and every company
+// its industry. Titles vary and company records lack details, so the rest only add to a row's
+// score: a strict title filter would drop the Head of Engineering who is a real VP. Tied people
+// share the middle rank of their tie, so a large tie, which says little, weighs little in the merge.
 async function structuredLane(
   db: Kysely<PipelineDatabase>,
   criteria: Criterion[],
@@ -160,53 +141,37 @@ async function structuredLane(
   return rows.map((row) => ({ personId: row.person_id, rank: row.rank }));
 }
 
-// What a soft criterion adds to a row's score.
 function boost(criterion: Criterion, settings: FunnelSettings): RawBuilder<number> {
   const weight = criterion.mustHave ? settings.boost.mustHave : settings.boost.niceToHave;
-  const missing = missingColumn(criterion);
-  if (!missing) return sql<number>`(case when ${rowMatches(criterion)} then ${weight}::float8 else 0::float8 end)`;
-  const unknownWeight = weight * settings.boost.unknownShare;
-  return sql<number>`(case
-    when ${rowMatches(criterion)} then ${weight}::float8
-    when ${missing} is null then ${unknownWeight}::float8
-    else 0::float8 end)`;
+  const column = COMPANY_COLUMNS[criterion.field];
+  // A company detail the record lacks may match, so it adds a share of the weight.
+  const unknown = column ? sql`when ${column} is null then ${weight * settings.boost.unknownShare}::float8` : sql``;
+  return sql<number>`(case when ${rowMatches(criterion)} then ${weight}::float8 ${unknown} else 0::float8 end)`;
 }
 
-// The company record's column for a detail the CRM may lack.
-function missingColumn(criterion: Criterion): RawBuilder<unknown> | null {
-  if (criterion.field === "funding_stage") return sql`company.stage`;
-  if (criterion.field === "ownership") return sql`company.ownership`;
-  if (criterion.field === "revenue") return sql`company.revenue`;
-  return null;
-}
+// The company record's column for each field of a seat that describes the company.
+const COMPANY_COLUMNS: Partial<Record<CriterionField, RawBuilder<string | null>>> = {
+  industry: sql`company.industry`,
+  funding_stage: sql`company.stage`,
+  ownership: sql`company.ownership`,
+  revenue: sql`company.revenue`,
+  headcount: sql`company.headcount`,
+  headquarters: sql`company.hq`,
+};
 
 // Whether a work-history row and its company meet a structured criterion.
-function rowMatches(criterion: Criterion): RawBuilder<boolean> {
-  const { value } = criterion;
-  switch (criterion.field) {
-    case "years":
-      return sql<boolean>`(${sql.join(value.map(heldIn), sql` or `)})`;
-    case "function":
-      return sql<boolean>`${TITLE_FUNCTION} = any(${value}::text[])`;
-    case "level": {
-      const headOf = value.includes("VP") || value.includes("SVP");
-      return sql<boolean>`${TITLE_LEVEL} = any(${headOf ? [...value, HEAD_OF] : value}::text[])`;
-    }
-    case "industry":
-      return sql<boolean>`company.industry = any(${value}::text[])`;
-    case "funding_stage":
-      return sql<boolean>`company.stage = any(${value}::text[])`;
-    case "ownership":
-      return sql<boolean>`company.ownership = any(${value}::text[])`;
-    case "revenue":
-      return sql<boolean>`company.revenue = any(${value}::text[])`;
-    case "headcount":
-      return sql<boolean>`company.headcount = any(${value}::text[])`;
-    case "headquarters":
-      return sql<boolean>`lower(company.hq) = any(${value.map((city) => city.toLowerCase())}::text[])`;
-    default:
-      throw new Error(`${criterion.field} is not a field of a seat`);
+function rowMatches({ field, value }: Criterion): RawBuilder<boolean> {
+  if (field === "years") return sql<boolean>`(${sql.join(value.map(heldIn), sql` or `)})`;
+  if (field === "function") return sql<boolean>`${TITLE_FUNCTION} = any(${value}::text[])`;
+  if (field === "level") {
+    const headOf = value.includes("VP") || value.includes("SVP");
+    return sql<boolean>`${TITLE_LEVEL} = any(${headOf ? [...value, HEAD_OF] : value}::text[])`;
   }
+  const column = COMPANY_COLUMNS[field];
+  if (!column) throw new Error(`${field} is not a field of a seat`);
+  // A city is the model's free text, so it is compared without case.
+  if (field === "headquarters") return sql<boolean>`lower(${column}) = any(${value.map((city) => city.toLowerCase())}::text[])`;
+  return sql<boolean>`${column} = any(${value}::text[])`;
 }
 
 // A row held in a window overlaps it; a row with no end year is the current one and runs to today.

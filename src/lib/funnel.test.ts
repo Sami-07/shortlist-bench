@@ -94,21 +94,21 @@ describe("the funnel", () => {
   const ids = (people: { personId: number }[]) => people.map((person) => person.personId);
 
   it("finds someone who held a past seat in the time window and has since moved on", async () => {
-    const result = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, voyage, undefined, parsingAs(pastSeat));
+    const result = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, { voyage, parse: parsingAs(pastSeat) });
 
     expect(result.people[0]?.personId).toBe(3);
     expect(result.criteria).toEqual(pastSeat);
   });
 
   it("drops someone whose seat falls outside the year range from the structured lane", async () => {
-    const result = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, voyage, undefined, parsingAs(pastSeat));
+    const result = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, { voyage, parse: parsingAs(pastSeat) });
 
     expect(result.lanes?.structured).toContain(3);
     expect(result.lanes?.structured).not.toContain(5);
   });
 
   it("keeps a title variant: a Head of Engineering is not excluded from a search for a VP", async () => {
-    const result = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, voyage, undefined, parsingAs(pastSeat));
+    const result = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, { voyage, parse: parsingAs(pastSeat) });
 
     expect(result.lanes?.structured).toEqual([3, 2]);
     expect(ids(result.people)).toContain(2);
@@ -123,7 +123,7 @@ describe("the funnel", () => {
     ];
     const query = "VP Sales at a cybersecurity company now";
 
-    const result = await search(pipeline, { pipeline: "funnel", query, limit: 10 }, voyage, undefined, parsingAs(currentSeat));
+    const result = await search(pipeline, { pipeline: "funnel", query, limit: 10 }, { voyage, parse: parsingAs(currentSeat) });
 
     expect(result.lanes?.structured).toEqual([]);
     expect(result.lanes?.notes).toContain(6);
@@ -144,7 +144,7 @@ describe("the funnel", () => {
   });
 
   it("reports the parse, embedding and rerank calls with their cost, and its latency", async () => {
-    const result = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, voyage, undefined, parsingAs(pastSeat));
+    const result = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, { voyage, parse: parsingAs(pastSeat) });
 
     expect(result.usage.calls.map((call) => call.model).toSorted()).toEqual(["claude-haiku-5-5", "rerank-3", "voyage-4"]);
     expect(result.usage.costUsd).toBeCloseTo(result.usage.calls.reduce((sum, call) => sum + call.costUsd, 0), 12);
@@ -152,6 +152,6 @@ describe("the funnel", () => {
   });
 
   it("needs a query parser", async () => {
-    await expect(search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, voyage)).rejects.toThrow(/needs a query parser/);
+    await expect(search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, { voyage })).rejects.toThrow(/needs a query parser/);
   });
 });
