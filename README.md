@@ -11,7 +11,7 @@ Requires Node 22 and pnpm 11. Every command below works in PowerShell; no Unix s
 pnpm install
 Copy-Item .env.example .env.local   # then fill in the four values
 pnpm db:migrate                     # brings the database schema up to date
-pnpm db:logins                      # creates the pipeline and site logins and writes their URLs to .env.local
+pnpm db:logins                      # creates the pipeline, site and live search logins and writes their URLs to .env.local
 pnpm check                          # tests every provider and reports each as working or failing
 pnpm generate --size 200            # writes a fictional firm of 200 people and its answer keys
 pnpm embed --sample --budget 0.05   # embeds the sample's chunks with Voyage
@@ -37,7 +37,7 @@ copy the Secret Key. Hive has no free endpoint for checking a key, so `pnpm chec
 | `pnpm test` | Runs the tests. They make no network calls: the database is an in-process Postgres (PGlite) |
 | `pnpm check` | Checks Supabase, Voyage AI, Hive (DeepSeek V4.1 Flash) and the Anthropic API with the keys in `.env.local` |
 | `pnpm db:migrate` | Brings the database schema up to date |
-| `pnpm db:logins` | Gives the `bench_pipeline` and `bench_site` roles a login with a random password and writes `PIPELINE_DATABASE_URL` and `SITE_DATABASE_URL` to `.env.local`, without printing them. A login whose variable is already set is only checked |
+| `pnpm db:logins` | Gives the `bench_pipeline`, `bench_site` and `bench_live` roles a login with a random password and writes `PIPELINE_DATABASE_URL`, `SITE_DATABASE_URL` and `LIVE_DATABASE_URL` to `.env.local`, without printing them. A login whose variable is already set is only checked. Each must be refused hidden facts and access keys |
 | `pnpm generate --size N [--seed S]` | Replaces the fictional firm in the database with N people from seed S (default 1), and stores each brief's answer key |
 | `pnpm notes (--sample \| --all \| --people 3,5,8) --budget D [--rewrite] [--failed]` | Writes the planned recruiter notes with DeepSeek V4.1 Flash on Hive, checks each person's notes with a word scan and a blind reading by the same model, writes again any that fail, and stores them as chunks. `D` is the most the notes job may spend in total. `--failed` gives the chosen people who used up their latest round of ten writes one more round (see below). Safe to stop and run again (see below) |
 | `pnpm notes:eval --budget D [--haiku]` | Measures how many known errors the blind reading and the word scan catch, and how many right notes they reject, on a fixed set of notes. `D` is the most this job may spend in total. With `--haiku` it measures the Haiku spot check instead, on the notes with a wrong, lost or added fact and the right ones, and `D` is the most the spot check may spend in total |
@@ -49,6 +49,10 @@ copy the Secret Key. Hive has no free endpoint for checking a key, so `pnpm chec
 | `pnpm bench --resume <run id> [--budget D] [--parse-budget P] [--check-budget C] [--voyage-tier free\|1]` | Carries on a run that stopped part way: it keeps the results the run saved and runs only the searches it has none for. It refuses unless the working tree is clean and at the commit the run started from, the funnel's settings are the code's, and the chunks and embeddings are the ones the run started with, so every result in a run comes from the same code and data. It records in the run's settings when it was carried on |
 | `pnpm tsx scripts/criteria-sample.ts --job NAME --budget D (--briefs D3,D7 --voyage-budget V --parse-budget P \| --from NAME [--people N \| --only 12,40]) [--model haiku\|sonnet] [--effort E] [--thinking adaptive\|between_tools] [--max-tokens N] [--batch]` | Measures the criteria check on dev briefs only, apart from any run: agreement with the hidden facts per criterion field and on passing every must-have, tokens with cache reads and writes, cost and latency split into retrieval, reading records and the check. `--from` checks again the people an earlier sample checked, with other settings, live or by batch. Saves each sample in `.checks/` after every brief |
 | `pnpm bench:publish <run id>` | Makes a finished run the published run, the only one the Results page shows |
+| `pnpm keys create <label> [--site URL]` | Makes an access key for one recipient, under a label that names them in the log, and prints its access link once. Only the key's SHA-256 is stored, so the link cannot be shown again. `--site` defaults to `https://bench.abdulsami.dev` |
+| `pnpm keys list` | Lists every key: active or revoked, its searches today (UTC) against its daily limit, how many may run at once, when it was made and its last search |
+| `pnpm keys revoke <label>` | Turns a key off for good. Its link and the cookie it set stop working on the next search |
+| `pnpm keys log [--label L] [--limit N]` | Prints the latest live searches, newest first (default 50): time, key label, outcome, time taken, cost and the query |
 | `pnpm examples --budget D [--voyage-tier free\|1]` | Runs D1, D3, D5, D7, D8 and D9 through the full funnel on Haiku and stores them as the Search page's examples, replacing the stored set only if every search succeeds. `D` is the most the `examples` ledger job may spend in total, across all its runs |
 | `pnpm bench:misses <run id>` | Works out again who each search of a finished run missed, with one reason each and the evidence from the visible record, and replaces that run's misses only. `pnpm bench` does this at the end of every run; this is for runs saved before, or after the reasons change. It refuses if the chunks or embeddings changed since the run. Free: no model calls |
 
@@ -61,6 +65,11 @@ database:
    provider past its total cap, it stops with an error and the call is never made.
 2. After the call, it replaces the reservation with the actual cost from the provider's reported token usage and
    prints the job's running total.
+
+A job can also have a budget per UTC day, which the live search uses. Reserving and settling are database functions
+(`reserve_spend`, `settle_spend`) that run with their owner's rights, so a login with no right on the `spend` table can
+use the ledger. A reservation is settled once; settling it again at the same cost, as a retry after a lost reply does,
+changes nothing.
 
 The caps are $15 in total for Anthropic and $30 in total for DeepSeek V4.1 Flash on Hive (recorded in the ledger
 under the provider name `deepseek`). Because the ledger lives in the database, the
@@ -215,6 +224,7 @@ visible record in `visible`, and stored runs in `bench`. There are three logins:
 | `postgres` (`DATABASE_URL`) | the generator, the answer-key builder, the harness and the scorer | everything |
 | `bench_pipeline` (`PIPELINE_DATABASE_URL`) | every pipeline | the visible record only |
 | `bench_site` (`SITE_DATABASE_URL`) | the website | stored runs only |
+| `bench_live` (`LIVE_DATABASE_URL`) | the website's live search | no table at all; it can only call live search's and the spend ledger's functions |
 
 A pipeline that tried to read hidden facts or answer keys would get a permission error from Postgres, and a test proves
 it. The cost is one more password per login, which `pnpm db:logins` generates and stores in `.env.local`. Supabase also
@@ -466,10 +476,43 @@ profile, a note and its date, a past search and its year, or the CRM's record of
 not hold is never shown as evidence, and a fail with no quote says only that the check quoted nothing. People the
 check could not read are shown with the reason. Below the verdicts is the whole record, with each found quote marked
 in the part the check found it in (`partId`). The time is shown with what it leaves out, as on the Results page. The
-search box is shown but disabled, with a line saying live search needs an invite link. The components in
+search box is shown but disabled, with a line saying live search needs an invite link, unless the visitor has opened an
+access link (below). The components in
 `src/components/search-result.tsx` draw a result from its data alone and, besides types, import only modules that
 import nothing (`src/lib/quote.ts`, `src/lib/format.ts`), so they can also be drawn in the browser. A row can be drawn
 before the check has answered about its person.
+
+**Live search.** An access link, `/access?key=...` from `pnpm keys create`, unlocks the search box with one click.
+The route (`src/app/access/route.ts`) checks the key in the database, keeps it in a cookie the page's scripts cannot
+read (`__Host-live-key`: Secure, HttpOnly, SameSite=Lax, 90 days) and redirects to `/search`, so the key leaves the
+address bar. A key that is unknown or revoked gets the same line, "This link does not work. Ask the sender for a new
+one.", so the two cannot be told apart. Without the cookie the page is exactly as above.
+
+A search is a `POST` to `/api/search` with the query as JSON. The cookie only decides which box the page draws: every
+search checks the key again on the server. In one database step (`live.start_search`), before anything is spent, it
+locks the key's row, so searches of one key that start at the same moment take turns, refuses a revoked or unknown
+key, a key that has run its daily limit (40, counted from midnight UTC) or one with two searches already running, and
+logs the search: key label, query and time. Refusals for a limit are logged too and count toward neither limit. A
+query must be 1 to 300 characters of plain text on one line. It reaches the model only as quoted text to be read into
+criteria, and code checks every criterion against fixed fields and values.
+
+The search then runs the full funnel on Haiku with the examples' settings (`src/lib/live-search.ts`) and streams its
+stages to the page as lines of JSON: the criteria, the people sent to the criteria check, then the ranking with its
+time and cost. A plain streamed response is the simplest transport a Vercel function offers for this; the route sets
+`maxDuration` to 150 seconds, inside the Hobby plan's 300. When the visitor leaves, or 90 seconds pass, the search
+reserves no new paid call. Its end is logged with its outcome (`done`, `failed`, `budget` or `stopped`), the time
+from start to end and what it counts in the spend ledger. Nothing else about the visitor, such as an IP address, is
+stored. Errors reach the page as plain sentences, never a provider's words. The page says that searches are logged.
+
+Live search spends as its own ledger job, `live-search`, so visitors cannot spend the benchmark's budget: at most
+$1.50 in all and $1 per UTC day, both set in `LIVE_SEARCH_BUDGET`. A search costs about $0.03, but while it runs it
+holds a reservation of the most its calls could cost, about $0.30, most of it the criteria check of 50 people reserved
+at once, so two searches at once need about $0.60 of room under the day's budget.
+
+The website searches through `bench_pipeline`, like every pipeline, and does everything else through `bench_live`,
+which can read no table: it can only check a key (`live.key_works`), start and finish a logged search
+(`live.start_search`, `live.finish_search`) and reserve and settle spend. Even with its password nobody could list
+keys, read the log or change a cost the ledger has settled.
 
 ## Deploying on Vercel
 
@@ -480,4 +523,10 @@ environment variable:
   transaction pooler. The site keeps at most three connections per instance, closes idle ones after five seconds, and
   uses no named prepared statements or session state.
 
-The site does not need `DATABASE_URL`, `PIPELINE_DATABASE_URL` or any provider key.
+Live search needs four more, each from `.env.local`, the two database URLs again with port `6543`:
+
+- `PIPELINE_DATABASE_URL` and `LIVE_DATABASE_URL`, for searching and for keys, the log and the ledger.
+- `ANTHROPIC_API_KEY` and `VOYAGE_API_KEY`. They stay on the server: only the route handler reads them.
+
+Live search assumes the Voyage account has a payment method (Tier 1): without one, Voyage allows 3 requests a minute
+and one search's rerank takes minutes. The site never needs `DATABASE_URL` or `DEEPSEEK_API_KEY`.

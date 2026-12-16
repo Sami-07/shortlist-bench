@@ -784,7 +784,7 @@ const migrations: Record<string, Migration> = {
   // Live search: access keys, a log of searches, and a login, bench_live, for the website to use
   // them with. bench_live can read no table. It can only call the functions below, which run with
   // their owner's rights and do one narrow thing each, so even its password could not list keys,
-  // read the log, or change what the ledger has counted. Searching itself goes through
+  // read the log, or change a cost the ledger has settled. Searching itself goes through
   // bench_pipeline, as for every pipeline.
   "0012_live_search": {
     async up(db) {
