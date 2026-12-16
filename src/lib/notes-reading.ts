@@ -281,7 +281,15 @@ export function compareReading(reading: NoteReading, note: NoteInput): Finding[]
   // A note may call a job a step up only when it tells of both jobs, the lower one first.
   const seats = facts.flatMap((fact) => (fact.kind === "seat" ? [fact] : []));
   const climbs = seats.some((low) => seats.some((high) => high.startYear > low.startYear && LEVELS.indexOf(high.level) > LEVELS.indexOf(low.level)));
-  if (!climbs) for (const words of reading.step_up) add("step up", words);
+  // The writer's own wording for a wanted role, such as "wants to lead finance next as a senior
+  // director", says only what the role is, so a reader taking it as a step up is wrong. Only those
+  // exact words are let through; anything added to them still counts.
+  const bare = (words: string) => words.trim().toLowerCase().replace(/[.!]$/, "").replace(/\b(?:he|she)\b/g, "the person").replace(/^the person /, "");
+  const given = facts.flatMap((fact) => {
+    const said = fact.kind === "next seat" ? fact.how.match(/say (?:in a sentence )?that (.+?)\. Use your own words\.$/)?.[1] : undefined;
+    return said === undefined ? [] : [bare(said)];
+  });
+  if (!climbs) for (const words of reading.step_up) if (!given.includes(bare(words))) add("step up", words);
   for (const words of reading.implied_jobs) add("implied job", words);
   for (const sentence of reading.unclear_sentences) if (sentence.trim() !== "") add("unclear sentence", sentence);
 

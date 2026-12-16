@@ -147,6 +147,21 @@ describe("comparing a blind reading of a note with its plan", () => {
     expect(compare({ jobs: [then, now], step_up: ["a step up from Garnet Works"] }, [before, seat])).toEqual([]);
   });
 
+  it("does not take the writer's own words for a wanted role as a step up, but still takes anything added to them", () => {
+    const wantsSeniorDirector: FactDetail = {
+      kind: "next seat",
+      function: "Finance",
+      level: "Senior Director",
+      say: "indirect",
+      how: "Without writing the title, say that the person wants to lead finance next as a senior director. Use your own words.",
+    };
+    const wants = { next_roles: [{ function: "Finance" as const, level: "Senior Director" as const }] };
+    expect(compare({ ...wants, step_up: ["Wants to lead finance next as a senior director"] }, [wantsSeniorDirector])).toEqual([]);
+    expect(compare({ ...wants, step_up: ["he wants to lead finance next as a senior director."] }, [wantsSeniorDirector])).toEqual([]);
+    expect(compare({ ...wants, step_up: ["Longer term he wants to lead finance next as a senior director"] }, [wantsSeniorDirector])).toEqual(["added step up"]);
+    expect(compare({ ...wants, step_up: ["wants to finally lead finance as a senior director"] }, [wantsSeniorDirector])).toEqual(["added step up"]);
+  });
+
   it("does not count the note's own topics, an empty item, or a moving hint that belongs to a planned move", () => {
     expect(compare({ other: [{ kind: "place", text: "Crosswords came up, does them daily" }] }, [], "crossword puzzles")).toEqual([]);
     expect(compare({ other: [{ kind: "place", text: "sings in a choir" }] }, [], "singing in a choir")).toEqual([]);
