@@ -111,7 +111,9 @@ Each note is stored once, as a `note` chunk: a context line (name, current title
 
 **Every reply is checked before it is kept.** First its shape and length, then a word scan (`src/lib/notes-scan.ts`)
 for what fixed words find reliably: a planned company, year, pay figure or relocation city missing, or an unplanned
-company, year, pay figure or place present. Then a blind reading (`src/lib/notes-reading.ts`): a second call to the
+company, year, pay figure or place present; a wanted role written as one the person is seeking, searching, hunting or
+looking for, which reads as a job search, in a note not planned to say they are actively looking; and revenue put
+another way with an amount other than its band's ends, such as "between ten and fifteen million" for $10-50M. Then a blind reading (`src/lib/notes-reading.ts`): a second call to the
 same model at temperature 0, which sees only the notes, never the plan, and lists every fact they state as structured
 data, including hints about job search, moving, pay or the next role, wording that frames a role as a step up, and jobs
 implied without a company. A place the person would move to is read in the note's own words, with its district, state

@@ -244,6 +244,17 @@ describe("the notes job", () => {
     );
   });
 
+  it("tells a rewrite that revenue put another way came across with another figure than its wording instruction names", async () => {
+    // Person 10's second note plans Marlton Labs' revenue of $10-50M, put another way.
+    const narrower = goodNotes(10);
+    narrower.note_2 = `${narrower.note_2 ?? ""} Marlton Labs does between ten and fifteen million dollars a year in sales.`;
+    const hive = fakeHive({ 10: [hiveReply(JSON.stringify(narrower))] });
+    await run(hive.fetch, { personIds: [10] });
+
+    const correction = (hive.writes(10)[1]?.user ?? "").slice(notesPrompt(inputFor(10)).user.length);
+    expect(correction).toContain(`In note 2, the company's yearly sales came across as "fifteen million": give exactly the amounts its wording instruction names, with no narrower range and no other figure.`);
+  });
+
   it("with --rewrite, tells the first new write what the word scan now finds in the accepted notes", async () => {
     await run(fakeHive().fetch, { personIds: [3] });
     const input = inputFor(3);

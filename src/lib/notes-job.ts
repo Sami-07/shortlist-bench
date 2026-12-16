@@ -581,6 +581,9 @@ function correction(input: NotesInput, problems: string[]): string {
     if ((change === "missing" || change === "lost") && kind === "pay") {
       return [`In note ${seq}, the pay did not come across as its one figure: give exactly the figure its wording instruction names, written the way it says, with no other figure or range.`];
     }
+    if (change === "missing" && kind === "revenue") {
+      return [`In note ${seq}, the company's yearly sales came across as "${detail}": give exactly the amounts its wording instruction names, with no narrower range and no other figure.`];
+    }
     if (change !== "added" || kind === "unclear") {
       const fact = { seat: "job", unclear: "level, function, city or job-search status" }[kind] ?? kind;
       const named = ["company", "year", "relocation"].includes(kind) ? ` (${detail})` : "";

@@ -73,6 +73,44 @@ export function payFigures(text: string): number[] {
   return figures;
 }
 
+const UNITS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+const TEENS = ["ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
+const TENS = ["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+const UNDER_HUNDRED = `(?:(?:${TENS.join("|")})(?:[- ](?:${UNITS.join("|")}))?|${TEENS.join("|")}|${UNITS.join("|")})`;
+// "a hundred and fifty" is one amount, but in "a hundred and five hundred" the "five" starts the next.
+const AMOUNT = new RegExp(
+  `\\b(half a billion|(?:a|${UNITS.join("|")}) hundred(?: (?:and )?${UNDER_HUNDRED}(?![- ]hundred))?|${UNDER_HUNDRED}|\\d+(?:\\.\\d+)?)(?: (million|billion))?\\b`,
+  "gi",
+);
+const underHundred = (words: string) => {
+  const [first = "", unit = ""] = words.split(/[- ]/);
+  if (TENS.includes(first)) return (TENS.indexOf(first) + 2) * 10 + UNITS.indexOf(unit) + 1;
+  return TEENS.includes(first) ? TEENS.indexOf(first) + 10 : UNITS.indexOf(first) + 1;
+};
+// Amounts of money in millions written in words or digits, such as "between ten and fifty million"
+// or "half a billion". A bare number joined to the next amount by "and" or "to" takes its scale.
+function millions(text: string): { millions: number; words: string }[] {
+  const amounts = [...text.matchAll(AMOUNT)].map((match) => {
+    const words = (match[1] ?? "").toLowerCase();
+    const hundred = words.match(/^(\w+) hundred(?: (?:and )?(.+))?$/);
+    const value =
+      words === "half a billion"
+        ? 500
+        : hundred
+          ? (hundred[1] === "a" ? 1 : UNITS.indexOf(hundred[1] ?? "") + 1) * 100 + (hundred[2] ? underHundred(hundred[2]) : 0)
+          : /^\d/.test(words)
+            ? Number(words)
+            : underHundred(words);
+    const scale = words === "half a billion" ? 1 : match[2] === undefined ? null : match[2].toLowerCase() === "billion" ? 1000 : 1;
+    return { value, scale, words: match[0], start: match.index, end: match.index + match[0].length };
+  });
+  for (let i = amounts.length - 2; i >= 0; i--) {
+    const [amount, next] = [amounts[i], amounts[i + 1]];
+    if (amount && next && amount.scale === null && /^\s*(?:and|to|or|-|–)\s*$/i.test(text.slice(amount.end, next.start))) amount.scale = next.scale;
+  }
+  return amounts.flatMap((amount) => (amount.scale === null ? [] : [{ millions: amount.value * amount.scale, words: amount.words }]));
+}
+
 // Checks one note against its plan with fixed word lists, for what words show reliably however a
 // fact is phrased: company names in full, years, a plain pay figure inside its band, places, and
 // words copied from the writer's instructions. What a fact means is left to the blind reading.
@@ -205,6 +243,12 @@ export function scanNote(text: string, note: NoteInput, person: { name: string; 
                     : null;
     const found = plainWords && [...text.matchAll(new RegExp(plainWords.source, `${plainWords.flags}g`))].find((match) => !plainAt.has(match.index));
     if (found) add("plain words", found[0]);
+    // Revenue put another way gives its band's ends in words, never a narrower range or another figure.
+    if (fact.kind === "company" && fact.attribute === "revenue") {
+      const ends = (fact.value.match(/\d+/g) ?? []).map(Number);
+      const wrong = millions(text).filter((amount) => !ends.includes(amount.millions));
+      if (wrong.length > 0) miss("revenue", wrong.map((amount) => amount.words).join(", "));
+    }
     // Pay put another way has no "$", "k" or "thousand".
     if (fact.kind === "pay" && figures.length > 0) add("plain words", figures.map((k) => `${k}k`).join(", "));
   }

@@ -221,6 +221,29 @@ describe("the word scan's wording rules", () => {
     expect(kinds(scan(`Too happy in her job to think of leaving, so settled. ${filler}`, [settled]))).toEqual(["added plain words"]);
   });
 
+  it("finds revenue put another way with an amount that is not one of its band's ends", () => {
+    const revenue = (value: string): FactDetail => ({ kind: "company", company: "Kestrelmead Labs", attribute: "revenue", value, worksThere: true, ...indirect });
+    const cases: [string, string, string[]][] = [
+      ["$10-50M", "Kestrelmead Labs does between ten and fifty million dollars a year in sales.", []],
+      ["$10-50M", "Kestrelmead Labs brings in between ten and fifteen million dollars a year in sales.", ["missing revenue"]],
+      ["$10-50M", "Kestrelmead Labs does between ten million and fifty million dollars a year in sales.", []],
+      ["$10-50M", "Kestrelmead Labs does somewhere between twenty and thirty million dollars a year.", ["missing revenue"]],
+      ["$10-50M", "Kestrelmead Labs does between ten and twenty-five million dollars a year in sales.", ["missing revenue"]],
+      ["$50-100M", "Kestrelmead Labs does between fifty and a hundred million dollars a year in sales.", []],
+      ["$50-100M", "Kestrelmead Labs does between fifty and eighty million dollars a year in sales.", ["missing revenue"]],
+      ["$100-500M", "Kestrelmead Labs does between a hundred and five hundred million dollars a year in sales.", []],
+      ["$100-500M", "Kestrelmead Labs does between one hundred and five hundred million dollars a year in sales.", []],
+      ["$100-500M", "Kestrelmead Labs does between a hundred and fifty and five hundred million dollars a year.", ["missing revenue"]],
+      ["$100-500M", "Kestrelmead Labs does between a hundred and a hundred and fifty million dollars a year.", ["missing revenue"]],
+      ["under $10M", "Kestrelmead Labs' sales are not yet ten million dollars a year.", []],
+      ["over $500M", "Kestrelmead Labs does more than half a billion dollars a year in sales.", []],
+      ["over $500M", "Kestrelmead Labs does more than five hundred million dollars a year in sales.", []],
+      ["over $500M", "Kestrelmead Labs does more than five hundred and fifty million dollars a year.", ["missing revenue"]],
+    ];
+    for (const [value, text, expected] of cases) expect(kinds(scan(`${text} ${filler}`, [revenue(value)])), text).toEqual(expected);
+    expect(kinds(scan(`Kestrelmead Labs does between ten and fifteen million dollars a year in sales. ${filler}`, [{ ...revenue("$10-50M"), say: "plain" }]))).not.toContain("missing revenue");
+  });
+
   it("lets a company detail said plainly use its own words beside one said another way, once", () => {
     const company = (name: string, attribute: "stage" | "ownership", value: string, say: "plain" | "indirect"): FactDetail => ({ kind: "company", company: name, attribute, value, worksThere: true, say, how: "" });
     const listed = company("Kestrelmead Labs", "stage", "Public", "plain");
