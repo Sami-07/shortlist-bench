@@ -2,7 +2,7 @@ import { z } from "zod";
 import { CITIES, FUNCTIONS, LEVELS, OWNERSHIPS, REASONS, REVENUE_BANDS, SEARCH_STAGES, STAGES, type City, type JobFunction, type Level } from "./facts";
 import { titleVariants } from "./firm-visible";
 import { CITY_POINTERS, cityNames, nextSeatWordings, RELATIONS, type FactDetail, type NoteInput } from "./notes";
-import { escape, mentions } from "./notes-scan";
+import { escape, LEVEL_WORDS, mentions } from "./notes-scan";
 
 // A blind reading of one note: the tested facts it states, read without its plan, in the same
 // closed vocabulary as the hidden facts, so code can compare it with the plan exactly. The notes
@@ -200,7 +200,8 @@ export type ReadAlongside = { text: string; heldThen: { company: string; functio
 // current job", states no fact; a company name that should not be there is the word scan's to
 // find. A reader of all of a person's notes at once fills such a job in from another note, so the
 // job the person held on the note's date counts as no fact either when the note names neither its
-// company nor any of its titles: whatever the note says of it is then true on its date.
+// company nor any level outside the wanted role: whatever the note says of it is then true on its
+// date.
 export function compareReading(reading: NoteReading, note: NoteInput, name: string, alongside?: ReadAlongside): Finding[] {
   const findings: Finding[] = [];
   const add = (kind: string, detail: string) => findings.push({ problem: "added", kind, detail });
@@ -209,7 +210,13 @@ export function compareReading(reading: NoteReading, note: NoteInput, name: stri
   const planned = (kind: FactDetail["kind"]) => facts.some((fact) => fact.kind === kind);
 
   const held = alongside?.heldThen;
-  const unnamed = held && alongside && !mentions(alongside.text, held.company) && !titleVariants(held.function, held.level).some((title) => mentions(alongside.text, title));
+  // The wanted role's titles and the writer's own words for it may name a level; any other level
+  // word is the note's own.
+  const wantedWords = facts.flatMap((fact) =>
+    fact.kind === "next seat" ? [...titleVariants(fact.function, fact.level), ...nextSeatWordings(fact).map((wording) => wording.said.replace(/^the person /, ""))] : [],
+  );
+  const rest = alongside && wantedWords.reduce((text, words) => text.replace(new RegExp(escape(words), "gi"), " "), alongside.text);
+  const unnamed = held && alongside && rest !== undefined && !mentions(alongside.text, held.company) && !LEVEL_WORDS.test(rest);
   const filledIn = (job: NoteReading["jobs"][number]) =>
     unnamed &&
     job.current &&

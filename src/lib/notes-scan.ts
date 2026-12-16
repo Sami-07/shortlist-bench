@@ -14,7 +14,7 @@ const OTHER_PLACES = [
   "Australia", "Mexico", "Brazil", "Florida", "New Jersey", "Santa Monica", "Silver Lake", "Marina Bay", "Tiong Bahru", "Bay Area",
 ];
 
-const LEVEL_WORDS = /\b(director|vice president|vp|svp|chief|c-level|c-suite|head of|cxo|cto|cpo|cro|cmo|cfo|cco)\b/i;
+export const LEVEL_WORDS = /\b(director|vice president|vp|svp|chief|c-level|c-suite|head of|cxo|cto|cpo|cro|cmo|cfo|cco)\b/i;
 const LEVEL_NAME = "(?:the |a |an )?(?:director|senior|vp|vice|svp|chief|c-level|c-suite|head)";
 const PROMOTION_WORDS = new RegExp(
   `\\b(?:promot(?:ed|ion)|step(?:ping)? up|next step (?:is |would be |being )?(?:to|into|up)|mov(?:e|ing) up|one day|some ?day|eventually|first ${LEVEL_NAME}|(?:make|making|reach|reaching|get to|getting to|finally) ${LEVEL_NAME})\\b`,

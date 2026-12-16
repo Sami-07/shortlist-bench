@@ -134,6 +134,14 @@ describe("comparing a blind reading of a note with its plan", () => {
     expect(read(staying, [{ ...borrowed, level: "SVP" }])).toEqual(["added job"]);
     expect(read(staying, [{ ...borrowed, current: false, end_year: 2024 }])).toEqual(["added job"]);
     expect(read(staying, [{ ...borrowed, company: "Garnet Works" }])).toEqual(["added job"]);
+    // A level named anywhere but in the wanted role's own words is the note's, not the reader's.
+    const wantsSvp: FactDetail = { kind: "next seat", function: "Engineering", level: "SVP", say: "indirect", how: "Without writing the title, say that the person wants to lead engineering next as a senior vice president. Use your own words." };
+    const readWith = (text: string) =>
+      compareReading({ ...nothing, job_search: "settled", next_roles: [{ function: "Engineering", level: "SVP" }], jobs: [borrowed] }, note([settled, wantsSvp], null), "Mina Okafor", { text, heldThen }).map(
+        (finding) => `${finding.problem} ${finding.kind}`,
+      );
+    expect(readWith(`${staying} She wants to lead engineering next as a senior vice president.`)).toEqual([]);
+    expect(readWith(`${staying} She is at vice president level now and wants to lead engineering next as a senior vice president.`)).toEqual(["added job"]);
   });
 
   it("loses a current job read as ended", () => {
