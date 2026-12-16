@@ -154,6 +154,13 @@ describe("the benchmark harness", () => {
     await runBenchmark({ owner, pipeline, voyage }, { ...plan, pipelines: ["vector"], people: [3] });
   });
 
+  it("saves the people of a limited run in id order, so the order they were given in cannot hint at the answer key", async () => {
+    const runId = await runBenchmark({ owner, pipeline }, { ...plan, people: [3, 1, 2] });
+    await publishRun(owner, runId);
+
+    expect((await readPublishedRun(site))?.settings.people).toEqual([1, 2, 3]);
+  });
+
   it("refuses, before saving anything, a limited run with a brief that has nobody among the people given", async () => {
     const t2 = BRIEFS.filter((brief) => brief.id === "T2");
 

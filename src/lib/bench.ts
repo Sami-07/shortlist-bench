@@ -61,16 +61,19 @@ export async function runBenchmark(
 ): Promise<number> {
   const firm = await owner.selectFrom("hidden.firm").select(["seed", "people"]).executeTakeFirst();
   if (!firm) throw new Error("There is no firm in the database: run pnpm generate first");
-  const inPlay = plan.people === null ? null : new Set(plan.people);
+  // In id order: the notes sample, for one, lists answer-key people first, and the pipelines and
+  // the saved settings must not see that.
+  const people = plan.people?.toSorted((a, b) => a - b) ?? null;
+  const inPlay = people === null ? null : new Set(people);
   const keyOf = async (briefId: string) => {
     const rows = await owner.selectFrom("hidden.answer_key").select("person_id").where("brief_id", "=", briefId).execute();
     return rows.map((row) => row.person_id).filter((id) => inPlay === null || inPlay.has(id));
   };
-  if (plan.people !== null) {
+  if (people !== null) {
     const empty: string[] = [];
     for (const brief of plan.briefs) if ((await keyOf(brief.id)).length === 0) empty.push(brief.id);
     if (empty.length > 0) {
-      throw new Error(`${empty.join(", ")} ${empty.length === 1 ? "has" : "have"} no answer-key person among the ${plan.people.length} people in play: leave them out of the run`);
+      throw new Error(`${empty.join(", ")} ${empty.length === 1 ? "has" : "have"} no answer-key person among the ${people.length} people in play: leave them out of the run`);
     }
   }
   // vector_people joins each chunk to its embedding, so a chunk with none would drop out of Vector
@@ -79,7 +82,7 @@ export async function runBenchmark(
     const { missing } = await owner
       .selectFrom("visible.chunk as chunk")
       .select(sql<number>`count(distinct chunk.body)::int`.as("missing"))
-      .where(sql<boolean>`(${plan.people}::integer[] is null or chunk.person_id = any(${plan.people}::integer[]))`)
+      .where(sql<boolean>`(${people}::integer[] is null or chunk.person_id = any(${people}::integer[]))`)
       .where(sql<boolean>`not exists (
         select from visible.chunk_embedding as embedding where embedding.body_hash = sha256(convert_to(chunk.body, 'UTF8'))
       )`)
@@ -92,7 +95,7 @@ export async function runBenchmark(
     commit: plan.commit,
     firm,
     depth: DEPTH,
-    people: plan.people,
+    people,
     pipelines: plan.pipelines,
     briefs: plan.briefs.map(({ id, set, family, sentence }) => ({ id, set, family, sentence })),
   };
@@ -111,7 +114,7 @@ export async function runBenchmark(
       const key = await keyOf(brief.id);
       if (key.length === 0) throw new Error(`Brief ${brief.id} has no answer key: run pnpm generate with this brief`);
       for (const name of plan.pipelines) {
-        const request = { pipeline: name, query: brief.sentence, limit: DEPTH, ...(plan.people === null ? {} : { people: plan.people }) };
+        const request = { pipeline: name, query: brief.sentence, limit: DEPTH, ...(people === null ? {} : { people }) };
         const result = await search(pipeline, request, voyage);
         const ranking = result.people.map((person) => person.personId);
         const scores = {
