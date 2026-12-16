@@ -18,6 +18,7 @@ export const VOYAGE_TIERS = {
   "1": { requests: 2_000, tokens: 2_000_000 },
 } as const;
 export type VoyageTier = keyof typeof VOYAGE_TIERS;
+export const isVoyageTier = (tier: string): tier is VoyageTier => Object.keys(VOYAGE_TIERS).includes(tier);
 
 // Per-request limits from the API reference.
 const MAX_EMBED_INPUTS = 1_000;

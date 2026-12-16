@@ -9,7 +9,7 @@ import { generateFirm } from "../src/lib/firm";
 import { notesSample } from "../src/lib/notes-job";
 import { PIPELINE_NAMES, type PipelineName } from "../src/lib/pipelines";
 import { jobSpentUsd, usd } from "../src/lib/spend";
-import { VOYAGE_TIERS, voyageClient, type VoyageTier } from "../src/lib/voyage";
+import { isVoyageTier, voyageClient } from "../src/lib/voyage";
 
 nextEnv.loadEnvConfig(process.cwd(), true);
 
@@ -30,7 +30,6 @@ const { values } = parseArgs({
   },
 });
 const isPipeline = (name: string): name is PipelineName => PIPELINE_NAMES.some((known) => known === name);
-const isTier = (tier: string): tier is VoyageTier => Object.keys(VOYAGE_TIERS).includes(tier);
 const requested = values.pipeline?.split(",") ?? [...PIPELINE_NAMES];
 const pipelines = requested.filter(isPipeline);
 const family = values.family === undefined ? null : Number(values.family);
@@ -42,7 +41,7 @@ if (
   pipelines.length !== requested.length ||
   (values.set !== undefined && values.set !== "dev" && values.set !== "test") ||
   (family !== null && !BRIEFS.some((brief) => brief.family === family)) ||
-  !isTier(tier) ||
+  !isVoyageTier(tier) ||
   !(budget >= 0) ||
   (paid && !(budget > 0)) ||
   briefs.length === 0

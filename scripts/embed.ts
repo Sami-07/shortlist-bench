@@ -7,7 +7,7 @@ import { readDatabaseUrl, readProviderEnv } from "../src/lib/env";
 import { generateFirm } from "../src/lib/firm";
 import { notesSample } from "../src/lib/notes-job";
 import { jobSpentUsd, usd } from "../src/lib/spend";
-import { VOYAGE_TIERS, voyageClient, type VoyageTier } from "../src/lib/voyage";
+import { isVoyageTier, voyageClient } from "../src/lib/voyage";
 
 nextEnv.loadEnvConfig(process.cwd(), true);
 
@@ -28,10 +28,9 @@ const { values } = parseArgs({
 });
 const budget = Number(values.budget);
 const tier = values["voyage-tier"];
-const isTier = (value: string): value is VoyageTier => Object.keys(VOYAGE_TIERS).includes(value);
 const chosen = [values.sample, values.all, values.people !== undefined].filter(Boolean).length;
 const listed = values.people?.split(",").map(Number) ?? [];
-if (chosen !== 1 || !(budget > 0) || !isTier(tier) || listed.some((id) => !Number.isInteger(id) || id < 1)) {
+if (chosen !== 1 || !(budget > 0) || !isVoyageTier(tier) || listed.some((id) => !Number.isInteger(id) || id < 1)) {
   console.error(usage);
   process.exit(1);
 }
