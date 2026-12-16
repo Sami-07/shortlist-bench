@@ -40,9 +40,13 @@ const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const SCHEMA_PROMPT_ALLOWANCE = 2_000;
 const CALL_TIMEOUT_MS = 120_000;
 const MAX_RETRIES = 6;
-// Live checks of one search run this many at a time, far inside the account's per-minute limits;
-// a 429 is waited out with backoff.
-const CONCURRENCY = 16;
+// Live checks of one search run this many at a time. The account also limits requests in flight
+// across the whole organisation, a limit its rate-limit headers do not show: on 2026-12-17, 50
+// Haiku checks at 16 or 24 at a time drew no 429, at 32 or 50 they drew 41 to 52 ("Number of
+// concurrent requests ... exceeded your organization's limit"). 20 takes the same three rounds
+// for 50 people as 24, with more room for other jobs on the account. A 429 is waited out with
+// backoff.
+const CONCURRENCY = 20;
 
 const INSTRUCTIONS = `You check one person in an executive search firm's own candidate database against a recruiter's search. The search has been split into numbered criteria. You read the person's visible record and decide, for each criterion, whether the record shows that the person meets it. The current year is ${FIRM_YEAR}.
 
