@@ -77,11 +77,11 @@ describe("grouping misses by reason", () => {
   const miss = (personId: number, reason: Miss["reason"]): Miss => ({ personId, name: `P${personId}`, headline: "", reason, detail: "", evidence: [] });
 
   it("groups misses in the order reasons are tried, and keeps the check's mistakes apart", () => {
-    const grouped = groupMisses([miss(1, "no_clear_reason"), miss(2, "check_wrong"), miss(3, "stale_title"), miss(4, "no_clear_reason"), miss(5, "hard_filter")]);
+    const grouped = groupMisses([miss(1, "stated_plainly"), miss(2, "check_wrong"), miss(3, "stale_title"), miss(4, "stated_plainly"), miss(5, "hard_filter")]);
     expect(grouped.missed.map((group) => [group.reason, group.misses.map((m) => m.personId)])).toEqual([
       ["hard_filter", [5]],
       ["stale_title", [3]],
-      ["no_clear_reason", [1, 4]],
+      ["stated_plainly", [1, 4]],
     ]);
     expect(grouped.checkWrong.map((m) => m.personId)).toEqual([2]);
   });

@@ -4,7 +4,7 @@ import { answerKey, BRIEFS } from "./briefs";
 import { runBenchmark } from "./bench";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
 import { writeFirm, type Firm } from "./firm";
-import { passHardFilters } from "./funnel";
+import { FUNNEL_SETTINGS, passHardFilters } from "./funnel";
 import type { Criterion } from "./funnel-criteria";
 import { readMisses, saveMisses, saveMissesAfterRun, workOutMisses } from "./misses";
 import { saveNotes, type WrittenNote } from "./notes-job";
@@ -17,8 +17,9 @@ const t1 = BRIEFS.find((brief) => brief.id === "T1");
 if (!t1) throw new Error("T1 is not a brief");
 const rule = t1.rule;
 const MEI = 3;
-const NO_CLEAR_REASON =
-  "No note, stale profile or title variant hides what the brief asks: their record states it plainly. This pipeline saves only its top 100, so how far down it ranked them is not known.";
+const STATED_PLAINLY =
+  "Their record states plainly what the brief asks, yet this search missed them. It saves only its top 100, so how far down it ranked them is not known.";
+const STALE = "The job the brief asks about is their newest, which is missing from their work history and headline: only a note tells of it.";
 const KESTREL_RECORD = "Kestrel Labs (fintech, Series B, venture-backed, $10-50M revenue, 50 to 199 people, HQ New York)";
 const KESTREL_LINE = "VP Engineering, Kestrel Labs (fintech, Series B, venture-backed, $10-50M revenue, 50 to 199 people, HQ New York), 2019 to 2022";
 
@@ -63,7 +64,8 @@ describe("working out a pipeline's misses", () => {
     expect(key).toEqual([MEI]);
     const records = await readRecords(pipeline, key);
     const passing = search ? await passHardFilters(pipeline, search.detail.criteria, key) : new Set<number>();
-    return workOutMisses({ rule, firm, ranking, answerKey: key, detail: search?.detail ?? null, truth: search?.truth ?? null, records, passHardFilters: passing });
+    const funnel = search ? FUNNEL_SETTINGS : null;
+    return workOutMisses({ rule, firm, ranking, answerKey: key, detail: search?.detail ?? null, truth: search?.truth ?? null, funnel, records, passHardFilters: passing });
   }
   const rankingMisses = (firm: Firm, ranking: number[]) => searchMisses(firm, ranking);
 
@@ -71,14 +73,14 @@ describe("working out a pipeline's misses", () => {
     expect(await rankingMisses(fixture, [2, MEI, 1])).toEqual([]);
   });
 
-  it("says there is no clear reason when the profile states the job plainly and the ranking is all the run saved", async () => {
+  it("says the record states it plainly when the profile states the job plainly and the ranking is all the run saved", async () => {
     expect(await rankingMisses(fixture, [2, 1])).toEqual([
       {
         personId: MEI,
         name: "Mei Tanaka",
         headline: "CTO at Ochre Works",
-        reason: "no_clear_reason",
-        detail: NO_CLEAR_REASON,
+        reason: "stated_plainly",
+        detail: STATED_PLAINLY,
         evidence: [{ source: { kind: "profile" }, text: KESTREL_LINE }],
       },
     ]);
@@ -101,7 +103,7 @@ describe("working out a pipeline's misses", () => {
       const key = answerKey(d5.rule, firm);
       expect(key).toEqual([4]);
       const records = await readRecords(pipeline, key);
-      return workOutMisses({ rule: d5.rule, firm, ranking: [1, 2], answerKey: key, detail: null, truth: null, records, passHardFilters: new Set() });
+      return workOutMisses({ rule: d5.rule, firm, ranking: [1, 2], answerKey: key, detail: null, truth: null, funnel: null, records, passHardFilters: new Set() });
     };
 
     const [variant] = await misses("Head of Product");
@@ -112,7 +114,7 @@ describe("working out a pipeline's misses", () => {
     await close();
     ({ owner, pipeline, close } = await openTestDatabases());
     const [plain] = await misses("VP Product");
-    expect(plain?.reason).toBe("no_clear_reason");
+    expect(plain?.reason).toBe("stated_plainly");
   });
 
   it("counts a variant title only when it drops the function's name, for a brief that tests the function alone", async () => {
@@ -131,10 +133,10 @@ describe("working out a pipeline's misses", () => {
       const key = answerKey(d6.rule, firm);
       expect(key).toEqual([4]);
       const records = await readRecords(pipeline, key);
-      return workOutMisses({ rule: d6.rule, firm, ranking: [1, 2], answerKey: key, detail: null, truth: null, records, passHardFilters: new Set() });
+      return workOutMisses({ rule: d6.rule, firm, ranking: [1, 2], answerKey: key, detail: null, truth: null, funnel: null, records, passHardFilters: new Set() });
     };
 
-    expect((await misses("VP of Customer Success"))[0]?.reason).toBe("no_clear_reason");
+    expect((await misses("VP of Customer Success"))[0]?.reason).toBe("stated_plainly");
     await close();
     ({ owner, pipeline, close } = await openTestDatabases());
     expect((await misses("VP, CS"))[0]?.detail).toBe('The past search the brief asks about is written "VP, CS" in their past-search entry, not "VP Customer Success".');
@@ -169,6 +171,17 @@ describe("working out a pipeline's misses", () => {
     ]);
   });
 
+  it("quotes only the sentence of a note that tells of the job, with the whole note beside it", async () => {
+    const note = "Mei talked about hiring. She joined Kestrel Labs as VP of Engineering in 2019 and holds that title now. Kestrel Labs is growing fast.";
+    const [miss] = await searchMisses(stale, [2, 1], null, [{ seq: 1, text: note }]);
+    expect(miss?.reason).toBe("stale_title");
+    expect(miss?.evidence[0]).toEqual({
+      source: { kind: "note", date: "2020-02-03" },
+      text: "She joined Kestrel Labs as VP of Engineering in 2019 and holds that title now.",
+      wholeNote: note,
+    });
+  });
+
   it("names a stale title before evidence only in a note, and quotes the note and the company's record", async () => {
     const [miss] = await searchMisses(stale, [2, 1], null, [{ seq: 1, text: MOVE_NOTE }]);
     expect(miss?.reason).toBe("stale_title");
@@ -179,7 +192,7 @@ describe("working out a pipeline's misses", () => {
     ]);
   });
 
-  it("says a funnel's hard filters kept someone out when no row of theirs passes them and no lane found them", async () => {
+  it("says a funnel's hard filters kept someone out, and that their newest job, only in a note, is missing from their profile", async () => {
     await writeFirm(owner, stale, BRIEFS);
     expect(await passHardFilters(pipeline, criteria, [2, MEI])).toEqual(new Set([2]));
 
@@ -187,15 +200,27 @@ describe("working out a pipeline's misses", () => {
     const [miss] = await searchMisses(stale, [2, 1], { detail }, [{ seq: 1, text: MOVE_NOTE }]);
     expect(miss?.reason).toBe("hard_filter");
     expect(miss?.detail).toBe(
-      'None of their work-history rows passes the funnel\'s hard filters ("years: 2019-2022" and "industry: fintech"), so its structured lane could not return them, and its notes lane did not find them.',
+      'None of their work-history rows passes the funnel\'s hard filters ("years: 2019-2022" and "industry: fintech"), so the search by profile fields ' +
+        `could not return them, and the search of notes and text did not rank them in its first 200. ${STALE}`,
     );
   });
 
-  it("says a funnel ranked someone below the cutoff when a lane found them, with the place", async () => {
+  it("says a funnel ranked someone below the cutoff when one of its searches found them, with how it ranked them", async () => {
     const detail: SearchDetail = { criteria, lanes: { structured: [2], notes: [1, MEI] }, checked: [] };
     const [miss] = await searchMisses(stale, [2, 1], { detail }, [{ seq: 1, text: MOVE_NOTE }]);
     expect(miss?.reason).toBe("below_cutoff");
-    expect(miss?.detail).toBe("The funnel found them, in the notes lane at place 2, but ranked them outside its top 100.");
+    expect(miss?.detail).toBe("Found by the search of notes and text, which ranked them 2nd, but they fell below the first 100 of the final ranking.");
+  });
+
+  it("says a funnel ranked someone below the cutoff when neither of its searches ranked them as deep as the run's settings keep", async () => {
+    await writeFirm(owner, fixture, BRIEFS);
+    const detail: SearchDetail = { criteria, lanes: { structured: [2], notes: [1] }, checked: [] };
+    const records = await readRecords(pipeline, [MEI]);
+    const passing = await passHardFilters(pipeline, criteria, [MEI]);
+    const funnel = { structuredDepth: 150, notesDepth: 120 };
+    const [miss] = workOutMisses({ rule, firm: fixture, ranking: [2, 1], answerKey: [MEI], detail, truth: null, funnel, records, passHardFilters: passing });
+    expect(miss?.reason).toBe("below_cutoff");
+    expect(miss?.detail).toBe("The search by profile fields did not rank them in its first 150, nor the search of notes and text in its first 120, so they were not in the final ranking.");
   });
 
   it("lists someone in the top 100 whose check failed them on a must-have they meet, and no one the check judged rightly", async () => {
@@ -218,7 +243,7 @@ describe("working out a pipeline's misses", () => {
         name: "Mei Tanaka",
         headline: "CTO at Ochre Works",
         reason: "check_wrong",
-        detail: 'The criteria check failed them on "industry: fintech", which they meet, so they ranked at place 3, below everyone who passed.',
+        detail: 'The criteria check failed them on "industry: fintech", which they meet, so it ranked them 3rd, below everyone who passed.',
         evidence: [{ source: { kind: "profile" }, text: KESTREL_LINE }],
       },
     ]);
@@ -258,8 +283,8 @@ describe("saving a run's misses", () => {
         personId: MEI,
         name: "Mei Tanaka",
         headline: "CTO at Ochre Works",
-        reason: "no_clear_reason",
-        detail: NO_CLEAR_REASON,
+        reason: "stated_plainly",
+        detail: STATED_PLAINLY,
         evidence: [{ source: { kind: "profile" }, text: KESTREL_LINE }],
       },
     ]);

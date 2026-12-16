@@ -21,7 +21,7 @@ export default function MissesPage({ searchParams }: PageProps<"/misses">) {
         </h1>
         <p className="mt-6 max-w-2xl text-lg leading-8 text-muted-foreground">
           A miss is someone who truly matches a brief but is not in the pipeline&apos;s first 100 results, where recall
-          is measured. Each one has a reason, worked out from the facts behind the firm, and the piece of their record
+          is measured. Each one has a reason, worked out from hidden facts, and the piece of their record
           that held the evidence.
         </p>
       </header>

@@ -8,16 +8,23 @@ import type { EvidenceSource } from "@/lib/search-detail";
 const REASONS: Record<MissReason, { label: string; meaning: string }> = {
   hard_filter: {
     label: "Excluded by a hard filter",
-    meaning: "The funnel's structured lane drops anyone whose work history fails its filters on years or industry, and its notes lane did not find them either.",
+    meaning:
+      "The funnel's search by profile fields drops anyone whose work history fails its filters on years or industry, and its search of notes and text did not rank them high enough to keep them.",
   },
-  below_cutoff: { label: "Ranked below the cutoff", meaning: "A lane of the funnel found them, but they ended below the first 100." },
+  below_cutoff: {
+    label: "Ranked below the cutoff",
+    meaning: "One of the funnel's two searches found them but the final ranking put them below the first 100, or neither search ranked them high enough to keep them.",
+  },
   stale_title: {
     label: "Stale visible title",
     meaning: "The job the brief asks about is their newest, missing from their work history and headline. Only a note tells of it.",
   },
   note_only: { label: "Evidence only in a note", meaning: "A fact the brief asks about is written only in a recruiter's note." },
   title_variant: { label: "Title variant", meaning: "The title the brief asks about is written another way, such as Head of Engineering for VP Engineering." },
-  no_clear_reason: { label: "No clear reason", meaning: "Nothing the run saved explains the miss: the record states what the brief asks plainly." },
+  stated_plainly: {
+    label: "Stated plainly, still missed",
+    meaning: "Their record states plainly what the brief asks, with no note, stale profile or title variant hiding it, and the search still missed them.",
+  },
   check_wrong: {
     label: "Criteria check got it wrong",
     meaning: "These people are in the top 100, so they are not misses. The LLM check failed them on a must-have they meet, so they ranked below everyone who passed.",
@@ -223,6 +230,12 @@ function Person({ miss }: { miss: Miss }) {
           <figure key={`${piece.source.kind} ${piece.text}`}>
             <blockquote className="border-l-2 border-primary/40 pl-3">“{piece.text}”</blockquote>
             <figcaption className="mt-1 pl-3 text-xs text-muted-foreground">{sourceWords(piece.source)}</figcaption>
+            {piece.wholeNote && (
+              <details className="mt-1 pl-3">
+                <summary className="cursor-pointer text-xs text-muted-foreground">Read the whole note</summary>
+                <p className="mt-1 text-muted-foreground">{piece.wholeNote}</p>
+              </details>
+            )}
           </figure>
         ))}
       </div>
