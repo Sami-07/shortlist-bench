@@ -2,7 +2,7 @@ import { z } from "zod";
 import { candidacyMatches, indexFacts, seatMatches, type Rule } from "./briefs";
 import type { Firm } from "./firm";
 import { factCode, type NoteFact } from "./note-plan";
-import { replyObject } from "./notes-hive";
+import { replyObject } from "./notes-job";
 import { EMPTY_READING, NoteReading } from "./notes-reading";
 
 // A saved blind reading of each note, or what is wrong with it. Readings made before the reading
@@ -19,62 +19,91 @@ export function readSavedReading(
   const readings = new Map<number, NoteReading>();
   for (const seq of seqs) {
     const saved = z.record(z.string(), z.unknown()).safeParse(notes.data[`note_${seq}`]);
-    if (!saved.success) {
-      return { ok: false, problems: [`the reading of note ${seq} is not a reading: ${saved.error.issues[0]?.message ?? ""}`] };
-    }
+    if (!saved.success) return { ok: false, problems: [`the reading of note ${seq} is not a reading: ${saved.error.issues[0]?.message ?? ""}`] };
     const { relocation_cities: cities, ...note } = saved.data;
     const reading = NoteReading.safeParse({ ...EMPTY_READING, relocation_places: cities ?? [], ...note });
-    if (!reading.success) {
-      return { ok: false, problems: [`the reading of note ${seq} is not a reading: ${reading.error.issues[0]?.message ?? ""}`] };
-    }
+    if (!reading.success) return { ok: false, problems: [`the reading of note ${seq} is not a reading: ${reading.error.issues[0]?.message ?? ""}`] };
     readings.set(seq, reading.data);
   }
   return { ok: true, readings };
 }
 
-// The facts a brief's rule tests for one person in its answer key that their finished visible
-// record does not support: neither the CRM's own fields nor a planned note that `holds` says the
-// finished record carries. Each tested fact needs one supporting source; a seat condition needs
-// one matching seat whose row or note, and whose company details, are all supported.
-export function unsupportedFacts(rule: Rule, firm: Firm, personId: number, holds: (seq: number, fact: NoteFact) => boolean): string[] {
+// A place in a person's finished visible record that states a tested fact: a work-history row (by
+// the index of its seat, which is the row's index too), a planned note and the fact it carries, the
+// CRM's record of a company, or a past-search entry.
+export type Support =
+  | { kind: "row"; seat: number }
+  | { kind: "note"; seq: number; fact: NoteFact }
+  | { kind: "company"; companyId: number }
+  | { kind: "past_search"; searchId: number };
+
+// One fact a brief's rule tests, and each way the person's finished record supports it. A way is
+// every place needed together, such as a job's row and the note that gives its company's missing
+// funding stage. A fact with no ways is not supported.
+export type TestedFact = { fact: string; ways: Support[][] };
+
+// The facts a brief's rule tests for one person in its answer key, each with the ways their finished
+// record supports it: the CRM's own fields, or a planned note that `holds` says the finished record
+// carries. A seat condition is supported by a matching seat whose row or note, and whose company
+// details, are all supported.
+export function testedFacts(rule: Rule, firm: Firm, personId: number, holds: (seq: number, fact: NoteFact) => boolean): TestedFact[] {
   const person = firm.people[personId - 1];
   const visible = firm.visible.people[personId - 1];
   if (!person || !visible) throw new Error(`Person ${personId} is not in the firm`);
   const index = indexFacts(firm);
-  const noted = (fact: NoteFact) =>
-    (firm.notePlans[personId - 1] ?? []).some(
-      (note) => note.facts.some((planned) => factCode(planned) === factCode(fact)) && holds(note.seq, fact),
-    );
-  const missing: string[] = [];
+  const notesOf = (fact: NoteFact): Support[] =>
+    (firm.notePlans[personId - 1] ?? [])
+      .filter((note) => note.facts.some((planned) => factCode(planned) === factCode(fact)) && holds(note.seq, fact))
+      .map((note) => ({ kind: "note", seq: note.seq, fact }));
+  const inNotes = (fact: NoteFact) => notesOf(fact).map((note) => [note]);
+  const facts: TestedFact[] = [];
 
   if (rule.seat) {
     const condition = rule.seat;
-    const supported = person.seats.some((seat, i) => {
-      if (!seatMatches(condition, seat, index)) return false;
-      // A stale profile lacks the newest seat; every other seat has its row.
-      const shown = i < visible.workHistory.length || noted({ kind: "seat", seat: i + 1 });
+    const ways = person.seats.flatMap((seat, i) => {
+      if (!seatMatches(condition, seat, index)) return [];
+      // A stale profile lacks the newest seat, which only a note tells; every other seat has its row.
+      const job = i < visible.workHistory.length ? { kind: "row" as const, seat: i } : notesOf({ kind: "seat", seat: i + 1 })[0];
+      if (!job) return [];
+      const way: Support[] = [job];
+      // A job only a note tells is at a company whose details are in the CRM's record of it.
+      if (job.kind === "note" && condition.company) way.push({ kind: "company", companyId: seat.companyId });
       const company = firm.visible.companies[seat.companyId - 1];
-      const details = Object.keys(condition.company ?? {}).every((attribute) => {
-        if (attribute !== "stage" && attribute !== "ownership" && attribute !== "revenue") return true;
-        return (company?.[attribute] ?? null) !== null || noted({ kind: "company", companyId: seat.companyId, attribute });
-      });
-      return shown && details;
+      for (const attribute of Object.keys(condition.company ?? {})) {
+        if (attribute !== "stage" && attribute !== "ownership" && attribute !== "revenue") continue;
+        if ((company?.[attribute] ?? null) !== null) continue;
+        const note = notesOf({ kind: "company", companyId: seat.companyId, attribute })[0];
+        if (!note) return [];
+        way.push(note);
+      }
+      return [way];
     });
-    if (!supported) missing.push(`seat ${JSON.stringify(condition)}`);
+    facts.push({ fact: `seat ${JSON.stringify(condition)}`, ways });
   }
-  if (rule.relocatesTo && !noted({ kind: "relocation" })) missing.push(`relocates to ${rule.relocatesTo}`);
-  if (rule.availability && !noted({ kind: "availability" })) missing.push(`job search ${rule.availability}`);
-  if (rule.payUnderK !== undefined && !noted({ kind: "pay" })) missing.push(`pay under ${rule.payUnderK}k`);
-  if (rule.wantsNext && !noted({ kind: "next seat" })) missing.push(`wants ${rule.wantsNext.level} ${rule.wantsNext.function} next`);
+  if (rule.relocatesTo) facts.push({ fact: `relocates to ${rule.relocatesTo}`, ways: inNotes({ kind: "relocation" }) });
+  if (rule.availability) facts.push({ fact: `job search ${rule.availability}`, ways: inNotes({ kind: "availability" }) });
+  if (rule.payUnderK !== undefined) facts.push({ fact: `pay under ${rule.payUnderK}k`, ways: inNotes({ kind: "pay" }) });
+  if (rule.wantsNext) facts.push({ fact: `wants ${rule.wantsNext.level} ${rule.wantsNext.function} next`, ways: inNotes({ kind: "next seat" }) });
   if (rule.candidacy) {
     const condition = rule.candidacy;
-    const supported = person.candidacies.filter(
-      (candidacy) =>
-        candidacyMatches(condition, candidacy, index) &&
-        (visible.pastSearches.some((entry) => entry.searchId === candidacy.searchId) ||
-          noted({ kind: "candidacy", searchId: candidacy.searchId })),
-    );
-    if (supported.length < (condition.searches ?? 1)) missing.push(`past search ${JSON.stringify(condition)}`);
+    const supported = person.candidacies
+      .filter((candidacy) => candidacyMatches(condition, candidacy, index))
+      .flatMap((candidacy): Support[] => {
+        if (visible.pastSearches.some((entry) => entry.searchId === candidacy.searchId)) {
+          return [{ kind: "past_search", searchId: candidacy.searchId }];
+        }
+        return notesOf({ kind: "candidacy", searchId: candidacy.searchId }).slice(0, 1);
+      });
+    const needed = condition.searches ?? 1;
+    facts.push({ fact: `past search ${JSON.stringify(condition)}`, ways: supported.length >= needed ? [supported.slice(0, needed)] : [] });
   }
-  return missing;
+  return facts;
+}
+
+// The facts a brief's rule tests for one person in its answer key that their finished visible
+// record does not support (see testedFacts).
+export function unsupportedFacts(rule: Rule, firm: Firm, personId: number, holds: (seq: number, fact: NoteFact) => boolean): string[] {
+  return testedFacts(rule, firm, personId, holds)
+    .filter((fact) => fact.ways.length === 0)
+    .map((fact) => fact.fact);
 }
