@@ -207,8 +207,12 @@ Sources: [pricing](https://docs.voyageai.com/docs/pricing),
 - **The full index needs a payment method.** The firm's chunk text is about 41 MB (20,000 profile chunks of 412 bytes
   on average, 3,713 past-search lines of 152 and 60,555 notes of 533), about 10.5 million tokens at the measured mix:
   about $0.63 at list price, billed $0 inside the 200 million free tokens. At 10,000 tokens a minute that takes about
-  17.5 hours; at Tier 1, about 6 minutes of pacing plus request time. Hybrid + rerank sends Voyage about 70,000 tokens
-  a search (100 people's whole records), so on the free tier a single search waits about 7 minutes for the limit.
+  17.5 hours; at Tier 1, about 6 minutes of pacing plus request time.
+- **Hybrid + rerank on the free tier (measured, 10 dev briefs on the sample):** a search sends `rerank-3` 100 people's
+  whole records, a mean of 58,740 tokens ($0.0029 at list price). Under 10,000 tokens a minute that is split into 10
+  requests, one a minute, so a search takes about 13 minutes, of which about 20 seconds is request time; the saved
+  latency leaves out the waiting but still adds up the 10 requests, so it overstates what one Tier 1 request would
+  take. The whole run took 2 hours 20 minutes. With a payment method a search is one request.
 
 ## Vectors in the database
 
