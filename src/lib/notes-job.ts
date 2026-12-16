@@ -29,9 +29,9 @@ const REQUEST_TIMEOUT_MS = 120_000;
 // often, and one that was in flight when the laptop slept times out soon after it wakes.
 const WATCH_EVERY_MS = 1_000;
 // Writes that got an answer, per person and prompt, whatever was wrong with them, before the
-// person is reported and not tried again. A rewrite is told what was wrong, and even at the lowest
-// acceptance measured for a third or fourth write, about a third, ten writes leave about 3 in
-// 1,000 people never accepted, for about $0.0005 per extra write and reading.
+// person is reported and not tried again. A rewrite is told what was wrong, so late writes are
+// still often accepted, and one more costs far less than a person left without notes (see
+// docs/providers.md).
 const MAX_ATTEMPTS = 10;
 // Readings that got an answer, per write, when a reading's reply cannot be used.
 const MAX_READINGS = 2;

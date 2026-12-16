@@ -137,14 +137,15 @@ somewhere other than its city; the word scan flagged "her" for a man's sister or
 "wants to lead finance next as a senior director", the wording the writer was given, as a step up.
 
 **Those three checks fixed, and ten writes (2026-12-16).** The reading now reports a place in the note's own words
-and code maps it to its city; "her" or "him" after a sister, daughter or brother in a note with a move is the
+and code maps it to its city; "near her" or "near him" after a sister, daughter or brother in a note with a move is the
 relative's; the writer's own words for a wanted role are not a step up; and a person may be written up to ten times,
-since at worst about a third of third and fourth writes were accepted. The six people never accepted before were
-written again for $0.0029: five on the first write and one (6500) on the third, so all 200 sample people are now
-accepted under the newest prompt. On 100 new people outside the sample, ids spread through the firm (raw replies kept,
-note chunks removed again), 58 were accepted on the first write, 25 on the second, 9 on the third, 5 on the fourth,
-2 on the fifth, 1 on the sixth and none never: **$0.000539 and 2.84 answered calls per person**, with 72% of prompt
-tokens cached. Projected to 20,000 people: **about $10.8 and 56,800 calls, 3.9 hours** at 4 requests a second.
+since at worst about a third of third and fourth writes were accepted. The six people never accepted before, the 2
+sample people and the 4 of the 100 outside it, were written again for $0.0029: five on the first write and one (6500) on
+the third, so all 200 sample people, and those 100, are now accepted under the newest prompt. On 100 new people outside
+the sample, ids spread through the firm (raw replies kept, note chunks removed again), 58 were accepted on the first
+write, 25 on the second, 9 on the third, 5 on the fourth, 2 on the fifth, 1 on the sixth and none never: **$0.000539 and
+2.84 answered calls per person**, with 72% of prompt tokens cached. Projected to 20,000 people: **about $10.8 and 56,800
+calls, 3.9 hours** at 4 requests a second.
 
 The Haiku spot check that reads stored notes back ran with thinking off at low effort, and was a noisy second opinion:
 it flagged 89 of a fixed random 200 of the 609 sample notes, 33 of them for a figure the note calls pay (such as "The
