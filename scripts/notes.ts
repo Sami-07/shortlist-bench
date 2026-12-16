@@ -11,11 +11,13 @@ import { jobSpentUsd, usd } from "../src/lib/spend";
 nextEnv.loadEnvConfig(process.cwd(), true);
 
 const usage =
-  "Usage: pnpm notes (--sample | --all | --people 3,5,8) --budget <dollars> [--rewrite]\n" +
+  "Usage: pnpm notes (--sample | --all | --people 3,5,8) --budget <dollars> [--rewrite] [--failed]\n" +
   "  --sample   the 200 people the owner reads first\n" +
   "  --all      everyone in the firm\n" +
   "  --budget   the most the notes job may spend in total, across all its runs\n" +
-  "  --rewrite  also write again the chosen people whose notes came from an older prompt, or no longer pass the word scan";
+  "  --rewrite  also write again the chosen people whose notes came from an older prompt, or no longer pass the word scan\n" +
+  "  --failed   give the chosen people who used up their ten writes without being accepted ten more, once, after\n" +
+  "             checking their saved writes again with the current checks";
 const { values } = parseArgs({
   options: {
     sample: { type: "boolean", default: false },
@@ -23,6 +25,7 @@ const { values } = parseArgs({
     people: { type: "string" },
     budget: { type: "string" },
     rewrite: { type: "boolean", default: false },
+    failed: { type: "boolean", default: false },
   },
 });
 const budget = Number(values.budget);
@@ -57,7 +60,7 @@ try {
   console.log(`Writing notes for ${personIds.length} people; raw responses go to ${rawDir}`);
   const report = await runNotesJob(
     { db, firm, fetch, apiKey: hive.value, rawDir, job: { name: "notes", budgetUsd: budget, log: console.log } },
-    { personIds, rewrite: values.rewrite },
+    { personIds, rewrite: values.rewrite, retryFailed: values.failed },
   );
   console.log(
     `Wrote ${report.written.length} people, rebuilt ${report.rebuilt.length} from raw responses, ` +
@@ -67,6 +70,7 @@ try {
     console.log(`${report.unansweredCalls} calls got no reply, or a 408, 429 or 5xx; each may have been billed and is counted at its maximum.`);
   }
   for (const failure of report.failed) console.log(`FAILED person ${failure.personId}: ${failure.problems.join("; ")}`);
+  if (report.failed.length > 0 && !values.failed) console.log("Run the same command with --failed to give the people who used up their writes ten more, once.");
   if (report.stale.length > 0) {
     console.log(`${report.stale.length} people have notes written from facts that have since changed: ${report.stale.join(", ")}. Run with --rewrite to write them again.`);
   }

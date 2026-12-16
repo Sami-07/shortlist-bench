@@ -220,7 +220,7 @@ describe("the notes job", () => {
     expect(scanned.startsWith(notesPrompt(inputFor(3)).user)).toBe(true);
     expect(read.startsWith(notesPrompt(inputFor(5)).user)).toBe(true);
     const correction = (user: string, personId: number) => user.slice(notesPrompt(inputFor(personId)).user.length);
-    expect(correction(scanned, 3)).toContain(`Note 1 wrote "${first.toLowerCase()}" without its capital letters`);
+    expect(correction(scanned, 3)).toContain(`Note 1 wrote "${first.toLowerCase()}" for "${first}": write "${first}" with its capital letter every time, and do not begin the note with ${first}'s name.`);
     expect(correction(read, 5)).toContain(`Note 1 reads as giving next role "SVP Sales", which is not what its facts give`);
     expect(correction(read, 5)).not.toMatch(/added|next role:/);
   });
@@ -275,6 +275,42 @@ describe("the notes job", () => {
     const again = fakeHive();
     await run(again.fetch);
     expect(again.calls).toHaveLength(0);
+  });
+
+  it("with retryFailed, gives a person who used up their writes ten more, once, and leaves everyone else alone", async () => {
+    const wrong = () => hiveReply(readings(5, addsAFact));
+    expect((await run(fakeHive({}, { 5: Array.from({ length: 10 }, wrong) }).fetch)).failed.map((failure) => failure.personId)).toEqual([5]);
+
+    const second = fakeHive({}, { 5: Array.from({ length: 10 }, wrong) });
+    const report = await runNotesJob(deps(second.fetch), { personIds: people, rewrite: false, retryFailed: true, requestsPerSecond: 1000 });
+    expect(second.writes(5)).toHaveLength(10);
+    expect(second.reads(5)).toHaveLength(10);
+    expect(second.calls.every((call) => call.personId === 5)).toBe(true);
+    expect(report.failed.map((failure) => failure.personId)).toEqual([5]);
+    expect(report.failed[0]?.problems).toHaveLength(20);
+
+    const third = fakeHive();
+    await runNotesJob(deps(third.fetch), { personIds: people, rewrite: false, retryFailed: true, requestsPerSecond: 1000 });
+    expect(third.calls).toHaveLength(0);
+  });
+
+  it("with retryFailed, accepts at no cost a saved write that the current checks pass, and writes again only if none does", async () => {
+    const wrong = () => hiveReply(readings(5, addsAFact));
+    await run(fakeHive({}, { 5: Array.from({ length: 10 }, wrong) }).fetch);
+    // An older check rejected the sixth write for a reason the current checks no longer find.
+    const record = await readRecord(rawDir, 5);
+    const sixth = record?.attempts[5];
+    if (!record || !sixth?.readings?.[0]?.reply) throw new Error("person 5 has no sixth write");
+    sixth.readings[0].reply.body = await hiveReply(readings(5)).text();
+    sixth.problems = ["note 1: added company: Ashbury Solutions"];
+    await writeFile(join(rawDir, "00005.json"), JSON.stringify(record));
+
+    const again = fakeHive();
+    const report = await runNotesJob(deps(again.fetch), { personIds: people, rewrite: false, retryFailed: true, requestsPerSecond: 1000 });
+    expect(again.calls).toHaveLength(0);
+    expect(report.written).toEqual([5]);
+    expect(report.failed).toEqual([]);
+    expect((await storedNotes()).filter((note) => note.person_id === 5)).toHaveLength(planFor(5).length);
   });
 
   it("gives a person who used four writes, all read back wrong, more writes on the next run", async () => {
@@ -345,6 +381,7 @@ describe("the notes job", () => {
 
     expect(hive.writes(3)).toHaveLength(3);
     expect(hive.writes(5)).toHaveLength(2);
+    expect(hive.writes(5)[1]?.user).toContain("Note 1 had 12 words, and every note needs at least 50 whatever the voice");
     expect(hive.writes(8)).toHaveLength(3);
     expect(report.failed).toEqual([]);
     expect((await storedNotes()).every((note) => note.body.endsWith(`p${note.person_id}`))).toBe(true);

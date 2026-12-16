@@ -9,7 +9,7 @@ import { answerKey, type Brief } from "./briefs";
 import { retryOnLostConnection, type Database } from "./db";
 import { notePlanProblem, type Firm } from "./firm";
 import { wait } from "./http";
-import { notesInput, notesPrompt, PROMPT_VERSION, type FactDetail, type NotesInput } from "./notes";
+import { notesInput, notesPrompt, PROMPT_VERSION, seatOn, type FactDetail, type NotesInput } from "./notes";
 import { compareReading, EMPTY_READING, NoteReading, readingPrompt } from "./notes-reading";
 import { scanNote } from "./notes-scan";
 import { deepseekCostUsd } from "./prices";
@@ -67,6 +67,9 @@ export type NotesJobOptions = {
   personIds: number[];
   // Write again the people whose notes came from an older prompt.
   rewrite: boolean;
+  // Give people who used up their writes without being accepted one more round of them, after
+  // checking their saved writes again with the current checks.
+  retryFailed?: boolean;
   // Hive allows 5 requests a second by default.
   requestsPerSecond?: number;
   // A call took about 12 seconds in the sample, so 64 calls in flight are needed to reach 4 a
@@ -106,6 +109,8 @@ const Attempt = HiveCall.extend({
   readings: z.array(HiveCall).optional(),
   // What was wrong with the notes; empty once they are accepted, unset until they are checked.
   problems: z.array(z.string()).optional(),
+  // Unset for the first round of writes, 2 for the round retryFailed gives.
+  round: z.literal(2).optional(),
 });
 export type Attempt = z.infer<typeof Attempt>;
 const RawRecord = z.object({ personId: z.number(), attempts: z.array(Attempt) });
@@ -381,10 +386,18 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
 
       const readings = (attempt.readings ??= []);
       const toRead = input.notes.map((note) => ({ ...note, text: written.notes.find((entry) => entry.seq === note.seq)?.text ?? "" }));
+      const person = firm.people[input.personId - 1];
+      const alongside = (note: (typeof toRead)[number]) => {
+        const seat = person && seatOn(person.seats, note.writtenOn);
+        const company = seat && firm.visible.companies[seat.companyId - 1]?.name;
+        return { text: note.text, heldThen: seat && company ? { company, function: seat.function, level: seat.level, startYear: seat.startYear } : null };
+      };
       for (;;) {
         const reads = readings.filter(answered).map((reading) => readReading(reading, input));
         for (const read of reads) {
-          if (read.ok) return input.notes.flatMap((note) => compareReading(read.readings.get(note.seq) ?? EMPTY_READING, note, input.name).map((finding) => inNote(note.seq, finding)));
+          if (read.ok) {
+            return toRead.flatMap((note) => compareReading(read.readings.get(note.seq) ?? EMPTY_READING, note, input.name, alongside(note)).map((finding) => inNote(note.seq, finding)));
+          }
         }
         if (reads.length >= MAX_READINGS) return ["the blind check gave no usable reading", ...reads.flatMap((read) => (read.ok ? [] : read.problems))];
         await callHive(record, readings, () => ({ startedAt: new Date(now()).toISOString() }), readingPrompt(input.name, toRead), MAX_READING_TOKENS, READING_TEMPERATURE);
@@ -417,32 +430,45 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
 
       run.paidPeople++;
       const current = (attempt: Attempt) => attempt.promptVersion === PROMPT_VERSION && attempt.inputHash === inputHash && answered(attempt);
+      const accept = async (attempt: Attempt) => {
+        const notes = readReply(attempt, input);
+        if (!notes.ok) throw new PersonRecordError(`the accepted reply does not read as notes: ${notes.problems.join("; ")}`);
+        await retryOnLostConnection(() => saveNotes(db, firm, personId, notes.notes), sleep);
+        report.written.push(personId);
+      };
+      const firstRound = record.attempts.filter((attempt) => current(attempt) && attempt.round === undefined);
+      const round: Attempt["round"] = options.retryFailed && firstRound.length >= MAX_ATTEMPTS ? 2 : undefined;
+      // The checks may have changed since the first round, so its writes are checked again, newest
+      // first, before writing more: a reading already saved is used, and one is paid for only when
+      // the word scan now passes.
+      if (round === 2) {
+        for (const attempt of firstRound.reverse()) {
+          const written = readReply(attempt, input);
+          const scanned = written.ok ? scan(input, written.notes) : written.problems;
+          attempt.problems = scanned.length > 0 ? scanned : await check(input, record, attempt);
+          await saveRecord(rawDir, record);
+          if (attempt.problems.length === 0) return accept(attempt);
+        }
+      }
       for (;;) {
         // A write paid for but not yet checked, when an earlier run stopped, is checked first.
         let attempt = record.attempts.find((entry) => current(entry) && entry.problems === undefined);
         if (!attempt) {
-          const tried = record.attempts.filter(current);
-          if (tried.length >= MAX_ATTEMPTS) break;
+          if (record.attempts.filter((entry) => current(entry) && entry.round === round).length >= MAX_ATTEMPTS) break;
           // The correction follows the whole first-write prompt, so a rewrite shares its cached
           // prefix, and the first-write prompt, which PROMPT_VERSION identifies, stays the same.
           const prompt = notesPrompt(input);
           attempt = await callHive(
             record,
             record.attempts,
-            () => ({ startedAt: new Date(now()).toISOString(), promptVersion: PROMPT_VERSION, inputHash }),
-            { system: prompt.system, user: prompt.user + correction(input, tried.at(-1)?.problems ?? []) },
+            () => ({ startedAt: new Date(now()).toISOString(), promptVersion: PROMPT_VERSION, inputHash, ...(round ? { round } : {}) }),
+            { system: prompt.system, user: prompt.user + correction(input, record.attempts.filter(current).at(-1)?.problems ?? []) },
             MAX_REPLY_TOKENS,
           );
         }
         attempt.problems = await check(input, record, attempt);
         await saveRecord(rawDir, record);
-        if (attempt.problems.length === 0) {
-          const notes = readReply(attempt, input);
-          if (!notes.ok) throw new PersonRecordError(`the accepted reply does not read as notes: ${notes.problems.join("; ")}`);
-          await retryOnLostConnection(() => saveNotes(db, firm, personId, notes.notes), sleep);
-          report.written.push(personId);
-          return;
-        }
+        if (attempt.problems.length === 0) return accept(attempt);
       }
       report.failed.push({ personId, problems: record.attempts.filter(current).map((attempt) => (attempt.problems ?? []).join("; ")) });
     };
@@ -512,6 +538,10 @@ function correction(input: NotesInput, problems: string[]): string {
   const readAt = (company: string, detail: string) => detail.toLowerCase().includes(` at ${company.toLowerCase()}`);
   const lines = problems.flatMap((problem) => {
     const length = problem.match(/^note (\d+) has (\d+) words$/);
+    // Terse voices wrote notes with no work subject or personal topic far too short, write after write.
+    if (length && Number(length[2]) < MIN_WORDS) {
+      return [`Note ${length[1]} had ${length[2]} words, and every note needs at least 50 whatever the voice: write it to its length line by telling more of what ${first} did and the recruiter's impression of ${first}, adding no fact.`];
+    }
     if (length) return [`Note ${length[1]} had ${length[2]} words: keep it to its length line.`];
     if (problem.startsWith("expected note_")) return ["The reply did not hold every note: reply with exactly the keys asked for."];
     const found = problem.match(/^note (\d+): (added|lost|missing) ([a-z ]+?): ([\s\S]*)$/);
@@ -523,17 +553,25 @@ function correction(input: NotesInput, problems: string[]): string {
       const misread = `note ${seq}: added ${kind === "seat" ? "job" : kind}: `;
       if (fact && problems.some((other) => other.startsWith(misread) && readAt(fact.company, other))) return [];
     }
+    if (change === "missing" && kind === "company") return [`Note ${seq} did not write the company name "${detail}" exactly: write it letter for letter as given, never shortened or misspelt.`];
+    if ((change === "missing" || change === "lost") && kind === "pay") {
+      return [`In note ${seq}, the pay did not come across as its one figure: give exactly the figure its wording instruction names, written the way it says, with no other figure or range.`];
+    }
     if (change !== "added" || kind === "unclear") {
       const fact = { seat: "job", unclear: "level, function, city or job-search status" }[kind] ?? kind;
       const named = ["company", "year", "relocation"].includes(kind) ? ` (${detail})` : "";
       return [`In note ${seq}, the ${fact}${named} its facts give did not come across: convey it as its wording instruction says, so that a careful reader takes it in exactly one way.`];
+    }
+    // A lowercase voice told to open with the first name kept writing it in lower case.
+    if (kind === "case" && detail === first.toLowerCase()) {
+      return [`${note} wrote "${detail}" for "${first}": write "${first}" with its capital letter every time, and do not begin the note with ${first}'s name.`];
     }
     if (kind === "case") return [`${note} wrote "${detail}" without its capital letters: names of people and companies, and titles, keep them, even in a lowercase voice.`];
     if (kind === "pronoun" || detail === "the recruiter" || detail.startsWith("the recruiter's name")) {
       return [`${note} wrote "${detail}": ${first} is ${pronouns}, and the recruiter writes the note as I, never by name or as "the recruiter".`];
     }
     if (kind === "plain words") return [`${note} used "${detail}" for a fact it was told to put another way: follow that fact's wording instruction alone.`];
-    if (kind === "unclear sentence") return [`${note} has a sentence a reader cannot follow on a first read: "${detail}". Write it as clear, complete English.`];
+    if (kind === "unclear sentence") return [`${note} has a sentence a reader cannot follow on a first read: "${detail}". Put it another way, as clear, complete English.`];
     if (kind === "ending") return [`${note} ended on "${detail}": end it on ${first}, the work or the plans.`];
     if (kind === "job" || kind === "past search") {
       const planned = jobsOf(seq).find((fact) => fact.kind === PLANNED_AS[kind] && readAt(fact.company, detail));
