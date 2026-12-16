@@ -109,11 +109,26 @@ describe("the ranked people", () => {
     expect(shown).toContain("Lars Jensen VP Sales at Company 9 Could not be checked The reply reached its token limit.");
   });
 
-  it("count the people checked and those who meet every must-have, and say when only some are shown", () => {
+  it("count the people sent to the check, those it could not check and those who meet every must-have", () => {
     expect(render([checked(7, 1, { passesMustHaves: true }), checked(9, 2, {}), checked(11, 3, {})])).toContain(
-      "3 people checked, 1 meets every must-have. The first 2 are shown.",
+      "3 people were sent to the criteria check. 1 meets every must-have. The first 2 are shown.",
     );
-    expect(render([checked(7, 1, {}), checked(9, 2, {})])).toContain("2 people checked, 0 meet every must-have. 1 ");
+    expect(render([checked(7, 1, {}), checked(9, 2, { outcome: "failed", problem: "no answer" })])).toContain(
+      "2 people were sent to the criteria check, and 1 of them could not be checked. 0 meet every must-have.",
+    );
+  });
+
+  it("say plainly when the search has no must-haves, and never that someone meets them all", () => {
+    const preferences = criteria.map((criterion) => ({ ...criterion, mustHave: false }));
+    const shown = text(
+      renderToStaticMarkup(
+        <RankedPeople criteria={preferences} checked={[checked(7, 1, { passesMustHaves: true })]} people={[person(7, "Amara Okafor")]} />,
+      ),
+    );
+
+    expect(shown).toContain("1 person was sent to the criteria check. The search has no must-haves.");
+    expect(shown).not.toContain("must-have.");
+    expect(shown).not.toMatch(/Meets every|Misses a/);
   });
 
   it("let each person be opened to read their full record", () => {

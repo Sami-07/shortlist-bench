@@ -71,15 +71,20 @@ export function CriteriaChips({ criteria }: { criteria: Criterion[] }) {
 }
 
 // The people shown, in ranking order, each with their result per criterion. checked is everyone
-// the criteria check read; people are those shown, with their records.
+// sent to the criteria check; people are those shown, with their records.
 export function RankedPeople({ criteria, checked, people }: { criteria: Criterion[]; checked: CheckedPerson[]; people: ShownPerson[] }) {
-  const passing = checked.filter((person) => person.passesMustHaves).length;
   if (checked.length === 0) return <p className="text-muted-foreground">The search found nobody to check.</p>;
+  const unchecked = checked.filter((person) => person.outcome !== "checked").length;
+  const passing = checked.filter((person) => person.passesMustHaves).length;
   return (
     <>
       <p className="text-muted-foreground">
-        {checked.length} {checked.length === 1 ? "person" : "people"} checked, {passing} {passing === 1 ? "meets" : "meet"}{" "}
-        every must-have.{people.length < checked.length && ` The first ${people.length} are shown.`}
+        {checked.length === 1 ? "1 person was" : `${checked.length} people were`} sent to the criteria check
+        {unchecked > 0 && `, and ${unchecked} of them could not be checked`}.{" "}
+        {criteria.some((criterion) => criterion.mustHave)
+          ? `${passing} ${passing === 1 ? "meets" : "meet"} every must-have.`
+          : "The search has no must-haves."}
+        {people.length < checked.length && ` The first ${people.length} are shown.`}
       </p>
       <ol className="mt-6 space-y-6">
         {people.map((person) => {
@@ -95,7 +100,13 @@ export function RankedPeople({ criteria, checked, people }: { criteria: Criterio
 function PersonCard({ criteria, result, person }: { criteria: Criterion[]; result: CheckedPerson; person: ShownPerson }) {
   const headingId = `person-${person.personId}`;
   const status =
-    result.outcome !== "checked" ? "Could not be checked" : result.passesMustHaves ? "Meets every must-have" : "Misses a must-have";
+    result.outcome !== "checked"
+      ? "Could not be checked"
+      : !criteria.some((criterion) => criterion.mustHave)
+        ? null
+        : result.passesMustHaves
+          ? "Meets every must-have"
+          : "Misses a must-have";
   return (
     <li aria-labelledby={headingId} className="rounded-lg border p-4 sm:p-6">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -105,7 +116,7 @@ function PersonCard({ criteria, result, person }: { criteria: Criterion[]; resul
         </h4>
         <span className="text-sm text-muted-foreground">{person.headline}</span>
       </div>
-      <p className={`mt-2 text-sm font-medium ${result.passesMustHaves ? "text-primary" : "text-muted-foreground"}`}>{status}</p>
+      {status && <p className={`mt-2 text-sm font-medium ${result.passesMustHaves ? "text-primary" : "text-muted-foreground"}`}>{status}</p>}
 
       {result.outcome === "checked" ? (
         <ul className="mt-4 space-y-3 border-t pt-4">
