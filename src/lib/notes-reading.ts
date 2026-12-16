@@ -2,7 +2,7 @@ import { z } from "zod";
 import { CITIES, FUNCTIONS, LEVELS, OWNERSHIPS, REASONS, REVENUE_BANDS, SEARCH_STAGES, STAGES, type City, type JobFunction, type Level } from "./facts";
 import { titleVariants } from "./firm-visible";
 import { CITY_POINTERS, cityNames, nextSeatWordings, RELATIONS, type FactDetail, type NoteInput } from "./notes";
-import { escape, LEVEL_WORDS, mentions } from "./notes-scan";
+import { escape, mentions } from "./notes-scan";
 
 // A blind reading of one note: the tested facts it states, read without its plan, in the same
 // closed vocabulary as the hidden facts, so code can compare it with the plan exactly. The notes
@@ -191,6 +191,20 @@ function relocationCity(place: string): City | typeof UNCLEAR | null {
   return named.filter((entry) => entry.any).length > 1 ? UNCLEAR : null;
 }
 
+// Words that give a job's level, scope or function. A note with any of them may itself say what
+// the job held on its date is, which code cannot tell apart from talk about the work, so such a
+// note never has that job taken as filled in from another note.
+const HELD_LEVEL_WORDS = /\b(?:director|vice[- ]president|vp|svp|chief|c-level|c-suite|head of|heads? (?:up|the)|cxo|cto|cpo|cro|cmo|cfo|cco|senior|executive)\b/i;
+const HELD_SCOPE_WORDS = /\b(?:org|orgs|organi[sz]ations?|departments?|divisions?|functions?|teams?|units?|reports?|reporting|runs?|running|leads?|leading|oversees?|overseeing|manag(?:e|es|er|ers|ing)|in charge)\b/i;
+const FUNCTION_WORDS: Record<JobFunction, RegExp> = {
+  Engineering: /\bengineer/i,
+  Product: /\bproduct/i,
+  Sales: /\bsales\b|\bsell/i,
+  Marketing: /\bmarket/i,
+  Finance: /\bfinanc/i,
+  "Customer Success": /\bcustomer success\b/i,
+};
+
 // The note's text and the job the person held on its date, when the reading was made of all of a
 // person's notes at once.
 export type ReadAlongside = { text: string; heldThen: { company: string; function: JobFunction; level: Level; startYear: number } | null };
@@ -213,7 +227,12 @@ export function compareReading(reading: NoteReading, note: NoteInput, name: stri
     fact.kind === "next seat" ? [...titleVariants(fact.function, fact.level), ...nextSeatWordings(fact).map((wording) => wording.said.replace(/^the person /, ""))] : [],
   );
   const rest = alongside && wantedWords.reduce((text, words) => text.replace(new RegExp(escape(words), "gi"), " "), alongside.text);
-  const unnamed = held && alongside && rest !== undefined && !mentions(alongside.text, held.company) && !LEVEL_WORDS.test(rest);
+  const unnamed =
+    held &&
+    alongside &&
+    rest !== undefined &&
+    !mentions(alongside.text, held.company) &&
+    ![HELD_LEVEL_WORDS, HELD_SCOPE_WORDS, FUNCTION_WORDS[held.function]].some((words) => words.test(rest));
   // Readers describe a company the note does not name in lower case, as in "her current employer".
   const namesNoCompany = (job: NoteReading["jobs"][number]) => same(job.company, NOT_STATED) || !/^[A-Z0-9]/.test(job.company.trim());
   const heldThen = (job: NoteReading["jobs"][number]) =>

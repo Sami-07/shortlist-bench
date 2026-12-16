@@ -172,6 +172,18 @@ describe("comparing a blind reading of a note with its plan", () => {
     expect(readWith(`${staying} She is at vice president level now and wants to lead engineering next as a senior vice president.`)).toEqual(["added job"]);
   });
 
+  it("counts the job held on the note's date when the note gives its function or scope in any words", () => {
+    const heldThen = { company: "Kestrelmead Labs", function: "Engineering" as const, level: "VP" as const, startYear: 2021 };
+    const held = { company: "not stated", function: "Engineering" as const, level: "VP" as const, start_year: null, end_year: null, current: true };
+    const read = (text: string) => compareReading({ ...nothing, jobs: [held] }, note([], null), "Mina Okafor", { text, heldThen }).map((finding) => `${finding.problem} ${finding.kind}`);
+    expect(read("Mina is happy in her current job and in no hurry over anything.")).toEqual([]);
+    expect(read("Mina is vice-president of engineering now.")).toEqual(["added job"]);
+    expect(read("Mina runs the whole engineering org these days and is happy there.")).toEqual(["added job"]);
+    expect(read("Mina runs the whole org these days and is happy there.")).toEqual(["added job"]);
+    expect(read("Mina heads up the engineers where she is.")).toEqual(["added job"]);
+    expect(read("Mina is in charge of everything technical where she is.")).toEqual(["added job"]);
+  });
+
   it("loses a current job read as ended", () => {
     const ended = { company: "Kestrelmead Labs", function: "Engineering" as const, level: "VP" as const, start_year: 2021, end_year: 2024, current: false };
     expect(compare({ jobs: [ended] }, [seat])).toEqual(["lost seat", "added job"]);
