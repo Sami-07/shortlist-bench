@@ -156,7 +156,7 @@ export function PersonRow({
                 })}
             </span>
           </span>
-          <span aria-hidden="true" className="text-muted-foreground transition-transform group-open:rotate-90">
+          <span aria-hidden="true" className="size-5 shrink-0 text-center leading-5 text-muted-foreground transition-transform group-open:rotate-90">
             ›
           </span>
         </summary>
