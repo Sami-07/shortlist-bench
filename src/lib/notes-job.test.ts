@@ -228,6 +228,22 @@ describe("the notes job", () => {
     expect(correction(read, 5)).not.toMatch(/added|next role:/);
   });
 
+  it("tells a rewrite that a wanted role written as sought reads as a job search, and what to write instead", async () => {
+    const input = inputFor(3);
+    const first = input.name.split(" ")[0] ?? "";
+    const wanting = input.notes.find((note) => note.facts.some((fact) => fact.kind === "next seat") && !note.facts.some((fact) => fact.kind === "availability" && fact.availability === "actively looking"));
+    if (!wanting) throw new Error("person 3 has no note with a wanted role and no active search");
+    const seeking = goodNotes(3);
+    seeking[`note_${wanting.seq}`] = `${seeking[`note_${wanting.seq}`] ?? ""} ${first} is seeking a VP Sales role.`;
+    const hive = fakeHive({ 3: [hiveReply(JSON.stringify(seeking))] });
+    await run(hive.fetch, { personIds: [3] });
+
+    const correction = (hive.writes(3)[1]?.user ?? "").slice(notesPrompt(input).user.length);
+    expect(correction).toContain(
+      `Note ${wanting.seq} wrote "seeking a VP Sales role", which reads as ${first} hunting for a job, and nothing in its facts says so: give the role ${first} wants next only as the role ${input.pronoun} wants, with no hint of a search.`,
+    );
+  });
+
   it("tells a rewrite which part of a fact read back wrong, without the plain words of a fact meant to be put another way", async () => {
     const readingsWith = (personId: number, change: (reading: NoteReading, seq: number) => NoteReading) =>
       hiveReply(JSON.stringify(Object.fromEntries(inputFor(personId).notes.map((note) => [`note_${note.seq}`, change(faithfulReading(note), note.seq)]))));

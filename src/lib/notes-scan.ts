@@ -44,6 +44,12 @@ const WORDING = [
   /\b(?:not going|(?:want|plans?|intention) to go) anywhere\b/i, /\bstay(?:ing)? put\b/i, /\bover (?:engineering|product|sales|marketing|finance|customer success)\b/i,
   /\bsettled (?:view|opinion|position)\b/i,
 ];
+// A wanted role put as one the person is seeking or hunting for reads as an active job search,
+// which only a note planned to say so may give. Hiring talk, such as "looks for people who" or
+// "what she looks for in a role", is not about the person's own next job.
+const SEEKING =
+  /\b(?:seek|seeks|seeking|search(?:es|ing) for|hunt(?:s|ing)? for|on the hunt for|look(?:s|ing)? for)\s+(?:to (?:lead|run|head)\b|(?:(?!(?:in|who|when|that|people|someone)\b)[\w'’-]+\s+){0,6}?(?:roles?|positions?|jobs?|posts?|seats?|openings?|opportunit(?:y|ies))\b)/gi;
+const NEGATION = /\b(?:not|never|no|nor|without|(?:is|are|was|does|do|wo|would|has|have)n['’]?t)\b/i;
 // The last sentence is about the person: never the note or the recruiter's next step, and never
 // the call unless the sentence is about the person too.
 const ENDING = /\bone to (?:remember|watch|keep)\b|\bf\/u\b|\bfollow(?:ing)?[- ]?ups?\b|\bon the radar\b|\bkeep (?:him|her|them) (?:warm|in mind)\b|\breconnect\w*|\blogging\b|\brecord of\b|\bnotes?\b/i;
@@ -130,6 +136,13 @@ export function scanNote(text: string, note: NoteInput, person: { name: string; 
   for (const pattern of WORDING) {
     const found = text.match(pattern);
     if (found) add("wording", found[0]);
+  }
+  if (!note.facts.some((fact) => fact.kind === "availability" && fact.availability === "actively looking")) {
+    for (const match of text.matchAll(SEEKING)) {
+      const before = text.slice(0, match.index).split(/[,.;:!?\n—–]|\b(?:though|but)\b/).at(-1) ?? "";
+      const after = text.slice(match.index + match[0].length).split(/[,.;:!?\n—–]/)[0] ?? "";
+      if (!NEGATION.test(`${before} ${after}`)) add("seeking", match[0]);
+    }
   }
   const first = person.name.split(" ")[0] ?? person.name;
   // A run-on note is one long sentence, so only the end of the last one is looked at.

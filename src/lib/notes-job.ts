@@ -593,6 +593,12 @@ function correction(input: NotesInput, problems: string[]): string {
     if (kind === "plain words") return [`${note} used "${detail}" for a fact it was told to put another way: follow that fact's wording instruction alone.`];
     if (kind === "unclear sentence") return [`${note} has a sentence a reader cannot follow on a first read: "${detail}". Put it another way, as clear, complete English.`];
     if (kind === "ending") return [`${note} ended on "${detail}": end it on ${first}, the work or the plans.`];
+    if (kind === "seeking") {
+      const instead = factsOf(seq).some((fact) => fact.kind === "next seat")
+        ? `give the role ${first} wants next only as the role ${input.pronoun} wants, with no hint of a search`
+        : `leave it out, as this note gives no role ${first} wants next`;
+      return [`${note} wrote "${detail}", which reads as ${first} hunting for a job, and nothing in its facts says so: ${instead}.`];
+    }
     if (kind === "job" || kind === "past search") {
       const planned = jobsOf(seq).find((fact) => fact.kind === PLANNED_AS[kind] && readAt(fact.company, detail));
       if (planned) {

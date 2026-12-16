@@ -169,6 +169,40 @@ describe("the word scan's wording rules", () => {
     expect(kinds(scan(`She asked whether the search was going anywhere useful. ${filler}`, []))).toEqual([]);
   });
 
+  it("finds a wanted role put as a job search, unless the note's own plan says the person is actively looking", () => {
+    for (const text of [
+      "She is seeking a senior director level role in engineering.",
+      "For her next role, she is seeking a VP of Finance position.",
+      "It seems she is seeking to lead sales at senior director level.",
+      "She is looking for a VP Finance role next.",
+      "She is hunting for a new job in sales.",
+      "She is searching for a CFO position.",
+      "The next role she seeks is a senior vice president's position in charge of engineering.",
+      "What she is seeking next is a director-level role within engineering.",
+    ]) {
+      expect(kinds(scan(`${text} ${filler}`, [])), text).toEqual(["added seeking"]);
+    }
+    for (const text of [
+      "She is seeking clarity on every point.",
+      "Her people are not forever seeking sign-offs.",
+      "Treats a miss as a shared problem instead of hunting for someone to blame.",
+      "Its shares trade on the market.",
+      "She looks for judgement over polish when hiring.",
+      "Settled and not looking.",
+      "She is not hunting for a role, though she would take a call.",
+      "She has no intention of seeking other roles at present.",
+      "Hunting for a post is not something she is doing.",
+      "What she looks for in a role is room to build.",
+      "She looks for people who can argue a position.",
+      "She was a candidate in our search for the VP Sales role.",
+    ]) {
+      expect(kinds(scan(`${text} ${filler}`, [])), text).toEqual([]);
+    }
+    const active: FactDetail = { kind: "availability", availability: "actively looking", ...plain };
+    expect(kinds(scan(`She is actively looking, seeking a senior director role in engineering. ${filler}`, [active]))).toEqual([]);
+    expect(kinds(scan(`She is seeking a senior director role in engineering. ${filler}`, [{ ...active, availability: "open" }]))).toEqual(["added seeking"]);
+  });
+
   it("finds a person's name, a company or a title written in lower case", () => {
     expect(kinds(scan(`mina expects $275k as her pay. ${filler}`, [pay]))).toEqual(["added case"]);
     expect(kinds(scan(`Mina brennan expects $275k as her pay. ${filler}`, [pay]))).toEqual(["added case"]);
