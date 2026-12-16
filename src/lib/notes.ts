@@ -508,7 +508,7 @@ function cityWays(city: City): string[] {
     ...districts.flatMap((district) =>
       RELATIONS.map((relation) =>
         region
-          ? `${avoid} Point to it through ${district}, in ${region}: the person's ${relation} in ${district}, and the person would move to ${region} to be near them. Write "${district}" and "${region}" exactly. ${clearly} Use your own words.`
+          ? `${avoid} Point to it through ${district}, in ${region}: the person's ${relation} in ${district}, and the person would move there to be near them. Write "${district}" and "${region}" exactly, naming ${region} only to say where ${district} is. ${clearly} Use your own words.`
           : `${avoid} Point to it through ${district}: the person's ${relation} in ${district}, and the person would move there to be near them. Write "${district}" exactly. ${clearly} Use your own words.`,
       ),
     ),

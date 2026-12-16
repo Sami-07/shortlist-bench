@@ -173,4 +173,18 @@ describe("how notes word their facts", () => {
       for (const city of CITIES) if (!fact.cities.includes(city)) expect(fact.how).not.toContain(city);
     }
   });
+
+  it("has the person move to the city a district points at, naming its state or country only to place the district", () => {
+    const throughRegion = facts.filter((fact) => fact.kind === "relocation" && fact.how.includes('Write "Rathmines" and "Ireland" exactly'));
+    expect(throughRegion.length).toBeGreaterThan(0);
+    for (const fact of throughRegion) {
+      expect(fact.how).toContain("the person would move there to be near them");
+      expect(fact.how).toContain("naming Ireland only to say where Rathmines is");
+    }
+    for (const fact of facts.filter((fact) => fact.kind === "relocation")) {
+      for (const region of ["Massachusetts", "Texas", "Washington State", "Illinois", "Colorado", "Georgia", "Canada", "the UK", "Germany", "the Netherlands", "France", "Ireland", "Israel"]) {
+        expect(fact.how, fact.how).not.toContain(`move to ${region}`);
+      }
+    }
+  });
 });
