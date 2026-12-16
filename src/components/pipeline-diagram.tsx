@@ -6,6 +6,18 @@ const KEYWORD: Stage = { name: "Keyword search", detail: "Postgres full-text sea
 const VECTOR: Stage = { name: "Vector search", detail: "Embedding similarity between the search and every chunk" };
 const FUSE: Stage = { name: "Fuse rankings", detail: "Reciprocal rank fusion of the keyword and vector rankings" };
 const RERANK: Stage = { name: "Rerank", detail: "A reranker reads each of the top 100 people's whole record" };
+const CRITERIA: Stage = {
+  name: "Criteria search",
+  detail: "A language model turns the search into criteria such as level, years and industry, matched against work history and company records",
+};
+const HYBRID: Stage = {
+  name: "Hybrid search",
+  detail: "Hybrid's fused keyword and vector rankings over every chunk, for the whole search with no criteria",
+};
+const MERGE: Stage = {
+  name: "Merge rankings",
+  detail: "Reciprocal rank fusion of the criteria and hybrid rankings, so people found by both rank higher",
+};
 
 // The stages of each pipeline, in order. Stages in one inner list run side by side.
 const PIPELINE_STAGES: Record<PipelineName, Stage[][]> = {
@@ -13,6 +25,7 @@ const PIPELINE_STAGES: Record<PipelineName, Stage[][]> = {
   vector: [[VECTOR]],
   hybrid: [[KEYWORD, VECTOR], [FUSE]],
   hybrid_rerank: [[KEYWORD, VECTOR], [FUSE], [RERANK]],
+  funnel: [[CRITERIA, HYBRID], [MERGE], [RERANK]],
 };
 
 // How the run's pipelines build on one another: each row is one pipeline and its stages. A stored
