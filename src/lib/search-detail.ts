@@ -16,9 +16,9 @@ export const EvidenceSource = z.discriminatedUnion("kind", [
 export type EvidenceSource = z.infer<typeof EvidenceSource>;
 
 // The check of one criterion for one person. quote is what the model quoted, and source is where
-// code found it in the record, or null when it is not there: a quote with no source must never be
-// shown as evidence. A pass needs a quote that was found, so a pass the model gave with a quote
-// that is not in the record is saved as a fail with unproven set.
+// code found it in the record. A pass needs a quote that was found, so a pass the model gave with a
+// quote that is not in the record is saved as a fail with unproven set, keeping the quote with no
+// source; it must never be shown as evidence. A fail keeps its quote only when it was found.
 export const CriterionResult = z.object({
   pass: z.boolean(),
   quote: z.string().nullable(),

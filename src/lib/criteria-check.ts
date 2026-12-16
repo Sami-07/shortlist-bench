@@ -15,14 +15,19 @@ import { renderRecord, type VisibleRecord } from "./visible-record";
 // (checkRequest) and read the reply the same way (readCheckReply).
 
 // The model, effort and thinking a check runs with. A run saves them with its settings.
-export const CheckSettings = z.object({
-  model: z.enum(["claude-haiku-5-5", "claude-sonnet-5-5"]),
-  effort: z.enum(["low", "medium", "high"]),
-  // adaptive lets the model think first; between_tools, on Sonnet 5.5 only, turns thinking off.
-  thinking: z.enum(["adaptive", "between_tools"]),
-  // Thinking counts toward this.
-  maxTokens: z.number(),
-});
+export const CheckSettings = z
+  .object({
+    model: z.enum(["claude-haiku-5-5", "claude-sonnet-5-5"]),
+    effort: z.enum(["low", "medium", "high"]),
+    // adaptive lets the model think first; between_tools turns thinking off.
+    thinking: z.enum(["adaptive", "between_tools"]),
+    // Thinking counts toward this.
+    maxTokens: z.number().int().positive(),
+  })
+  // The thinking docs: "Only Claude Sonnet 5.5 accepts between_tools"; any other model answers 400.
+  .refine((settings) => settings.thinking !== "between_tools" || settings.model === "claude-sonnet-5-5", {
+    message: "between_tools thinking runs only on Claude Sonnet 5.5",
+  });
 export type CheckSettings = z.infer<typeof CheckSettings>;
 
 export const CHECK_SETTINGS = {
@@ -156,7 +161,8 @@ export type PersonCheck = { personId: number; outcome: CheckOutcome; problem: st
 
 // Reads the model's reply about one person. A refusal, a reply cut off at its token limit, or one
 // that does not judge every criterion exactly once is reported and passes nothing. A pass whose
-// quote is not in the record becomes a fail marked unproven.
+// quote is not in the record becomes a fail marked unproven, keeping the quote to show what the
+// model claimed. A fail keeps its quote only when the quote is in the record.
 export function readCheckReply(message: MessageReply, criteria: Criterion[], record: VisibleRecord): PersonCheck {
   const failed = (outcome: CheckOutcome, problem: string): PersonCheck => ({ personId: record.personId, outcome, problem, results: [] });
   if (message.stop_reason === "refusal") {
@@ -176,7 +182,9 @@ export function readCheckReply(message: MessageReply, criteria: Criterion[], rec
     const quote = answer.quote.trim() === "" ? null : answer.quote.trim();
     const match = quote === null ? null : matchQuote(quote, record.parts, answer.source.trim());
     const part = record.parts.find((candidate) => candidate.id === match?.partId) ?? null;
-    results.push({ pass: answer.pass && part !== null, quote, source: part?.evidence ?? null, unproven: answer.pass && part === null });
+    if (part) results.push({ pass: answer.pass, quote, source: part.evidence, unproven: false });
+    else if (answer.pass) results.push({ pass: false, quote, source: null, unproven: true });
+    else results.push({ pass: false, quote: null, source: null, unproven: false });
   }
   if (reply.data.checks.length !== criteria.length) return failed("failed", `the reply has ${reply.data.checks.length} checks for ${criteria.length} criteria`);
   return { personId: record.personId, outcome: "checked", problem: null, results };

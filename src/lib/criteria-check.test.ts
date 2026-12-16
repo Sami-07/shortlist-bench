@@ -55,7 +55,7 @@ describe("reading the model's checks of one person", () => {
     });
   });
 
-  it("keeps a fail as it is, with or without a quote", () => {
+  it("keeps a fail, and its quote only when the quote is in the record", () => {
     const check = readCheckReply(
       message([
         { criterion: 1, source: "profile", quote: "SVP Sales", pass: false },
@@ -69,7 +69,7 @@ describe("reading the model's checks of one person", () => {
     expect(check.results).toEqual([
       { pass: false, quote: "SVP Sales", source: { kind: "profile" }, unproven: false },
       { pass: false, quote: null, source: null, unproven: false },
-      { pass: false, quote: "a quote the record lacks", source: null, unproven: false },
+      { pass: false, quote: null, source: null, unproven: false },
     ]);
   });
 
