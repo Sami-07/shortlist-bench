@@ -424,7 +424,8 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
       }
       const accepted = good?.inputHash === inputHash ? readReply(good, input) : null;
       // A rewrite also writes again notes that an earlier, looser word scan accepted.
-      const upToDate = good?.promptVersion === PROMPT_VERSION && (accepted?.ok !== true || scan(input, accepted.notes).length === 0);
+      const rescanned = accepted?.ok ? scan(input, accepted.notes) : [];
+      const upToDate = good?.promptVersion === PROMPT_VERSION && rescanned.length === 0;
       if (accepted && (!options.rewrite || upToDate)) {
         if (!accepted.ok) throw new PersonRecordError(`the accepted reply no longer reads as notes: ${accepted.problems.join("; ")}`);
         const bodies = noteChunks(firm, personId, accepted.notes).map((row) => row.body);
@@ -468,6 +469,8 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
         let attempt = record.attempts.find((entry) => current(entry) && entry.problems === undefined);
         if (!attempt) {
           if (record.attempts.filter((entry) => current(entry) && entry.round === round).length >= MAX_ATTEMPTS) break;
+          // A rewrite of accepted notes is told what the current word scan finds in them.
+          const last = record.attempts.filter(current).at(-1);
           // The correction follows the whole first-write prompt, so a rewrite shares its cached
           // prefix, and the first-write prompt, which PROMPT_VERSION identifies, stays the same.
           const prompt = notesPrompt(input);
@@ -475,7 +478,7 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
             record,
             record.attempts,
             () => ({ startedAt: new Date(now()).toISOString(), promptVersion: PROMPT_VERSION, inputHash, ...(round ? { round } : {}) }),
-            { system: prompt.system, user: prompt.user + correction(input, record.attempts.filter(current).at(-1)?.problems ?? []) },
+            { system: prompt.system, user: prompt.user + correction(input, last === good ? rescanned : (last?.problems ?? [])) },
             MAX_REPLY_TOKENS,
           );
         }

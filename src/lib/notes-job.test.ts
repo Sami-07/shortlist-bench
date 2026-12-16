@@ -244,6 +244,23 @@ describe("the notes job", () => {
     );
   });
 
+  it("with --rewrite, tells the first new write what the word scan now finds in the accepted notes", async () => {
+    await run(fakeHive().fetch, { personIds: [3] });
+    const input = inputFor(3);
+    const first = input.name.split(" ")[0] ?? "";
+    const record = await readRecord(rawDir, 3);
+    const accepted = record?.attempts.find((attempt) => attempt.problems?.length === 0);
+    if (!record || !accepted?.reply) throw new Error("person 3 has no accepted reply");
+    const flawed = goodNotes(3);
+    flawed.note_1 = `${flawed.note_1 ?? ""} ${first} said it plainly.`;
+    accepted.reply.body = await hiveReply(JSON.stringify(flawed)).text();
+    await writeFile(join(rawDir, "00003.json"), JSON.stringify(record));
+
+    const rewritten = fakeHive();
+    await run(rewritten.fetch, { personIds: [3], rewrite: true });
+    expect((rewritten.writes(3)[0]?.user ?? "").slice(notesPrompt(input).user.length)).toContain(`Note 1 wrote "said it plainly"`);
+  });
+
   it("tells a rewrite which part of a fact read back wrong, without the plain words of a fact meant to be put another way", async () => {
     const readingsWith = (personId: number, change: (reading: NoteReading, seq: number) => NoteReading) =>
       hiveReply(JSON.stringify(Object.fromEntries(inputFor(personId).notes.map((note) => [`note_${note.seq}`, change(faithfulReading(note), note.seq)]))));
