@@ -91,6 +91,8 @@ interface BenchTables {
     status: Generated<"running" | "finished" | "failed">;
     settings: ColumnType<unknown, string, string>;
     published: Generated<boolean>;
+    // 1 to 4 findings the Results page shows with the run, each { title, body }.
+    findings: ColumnType<unknown, string | null | undefined, string | null>;
   };
   "bench.result": {
     run_id: number;
@@ -108,6 +110,8 @@ interface BenchTables {
     // A funnel search's SearchDetail and the scorer's CriteriaTruth (src/lib/search-detail.ts).
     detail: ColumnType<unknown, string | null | undefined, never>;
     criteria_truth: ColumnType<unknown, string | null | undefined, never>;
+    // Recall in the top 100 by how many people the check reviewed (recallByDepth in src/lib/bench.ts).
+    recall_by_depth: ColumnType<unknown, string | null | undefined, never>;
   };
   // One stored example search for the Search page, in the shape of StoredExample (src/lib/examples.ts).
   "bench.example": { brief_id: string; position: number; example: ColumnType<unknown, string, never> };
@@ -1070,6 +1074,14 @@ const migrations: Record<string, Migration> = {
         grant execute on function live.finish_search(integer, text, double precision, double precision) to bench_live`.execute(db);
       await sql`grant execute on function live.reserve_spend(text, text, double precision) to bench_live`.execute(db);
       await sql`grant execute on function live.settle_spend(integer, double precision) to bench_live`.execute(db);
+    },
+  },
+  // What the Results page reads beside the scores: a run's findings, and on each Haiku full funnel
+  // result, its recall in the top 100 by how many people its check reviewed. Null where there are none.
+  "0013_review_depth": {
+    async up(db) {
+      await sql`alter table bench.run add column findings jsonb`.execute(db);
+      await sql`alter table bench.result add column recall_by_depth jsonb`.execute(db);
     },
   },
   // The judge check: each model's accuracy when it judges people against criteria whose truth is

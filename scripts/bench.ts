@@ -7,6 +7,7 @@ import { CHECK_SETTINGS, liveChecker } from "../src/lib/criteria-check";
 import { connectDatabase, type PipelineDatabase } from "../src/lib/db";
 import { readDatabaseUrl, readProviderEnv } from "../src/lib/env";
 import { readStoredFirm } from "../src/lib/firm";
+import { REVIEWS } from "../src/lib/full-funnel";
 import { queryParser } from "../src/lib/funnel-criteria";
 import { saveMissesAfterRun } from "../src/lib/misses";
 import { notesSample } from "../src/lib/notes-job";
@@ -17,10 +18,11 @@ import { isVoyageTier, voyageClient } from "../src/lib/voyage";
 nextEnv.loadEnvConfig(process.cwd(), true);
 
 const usage =
-  "Usage: pnpm bench [--set dev|test] [--family N] [--pipeline keyword,vector,...] [--sample] [--budget D] [--parse-budget D] [--check-budget D] [--voyage-tier free|1]\n" +
+  "Usage: pnpm bench [--set dev|test] [--family N] [--pipeline keyword,vector,...] [--sample] [--review fixed|adaptive] [--budget D] [--parse-budget D] [--check-budget D] [--voyage-tier free|1]\n" +
   "       pnpm bench --resume <run id> [--budget D] [--parse-budget D] [--check-budget D] [--voyage-tier free|1]\n" +
   `  --pipeline     one or more of ${PIPELINE_NAMES.join(", ")} (default: all)\n` +
   "  --sample       search only the 200 people of the notes sample, and score against their part of each answer key\n" +
+  "  --review       how the full funnels' criteria check reads each ranking: fixed (the top 50, the default) or adaptive (pages of 10 until 30 people in a row fail, up to 500)\n" +
   "  --resume       carry on a run that stopped part way, running only the searches it has no result for, with the same code\n" +
   "  --budget       the most the bench may spend in total, across all its runs; needed when a pipeline calls Voyage\n" +
   "  --parse-budget the most the funnels' query parsing may spend on Anthropic in total, across all runs; needed for a funnel\n" +
@@ -32,6 +34,7 @@ const { values } = parseArgs({
     family: { type: "string" },
     pipeline: { type: "string" },
     sample: { type: "boolean", default: false },
+    review: { type: "string", default: "fixed" },
     resume: { type: "string" },
     budget: { type: "string" },
     "parse-budget": { type: "string" },
@@ -46,13 +49,15 @@ const resume = values.resume === undefined ? null : Number(values.resume);
 const tier = values["voyage-tier"];
 const budget = Number(values.budget ?? 0);
 const briefs = BRIEFS.filter((brief) => (values.set === undefined || brief.set === values.set) && (family === null || brief.family === family));
-const choosesSearches = values.set !== undefined || family !== null || values.pipeline !== undefined || values.sample;
+const review = values.review === "fixed" || values.review === "adaptive" ? REVIEWS[values.review] : null;
+const choosesSearches = values.set !== undefined || family !== null || values.pipeline !== undefined || values.sample || values.review !== "fixed";
 if (
   pipelines.length !== requested.length ||
   (values.set !== undefined && values.set !== "dev" && values.set !== "test") ||
   (family !== null && !BRIEFS.some((brief) => brief.family === family)) ||
   (resume !== null && (!Number.isInteger(resume) || resume < 1 || choosesSearches)) ||
   !isVoyageTier(tier) ||
+  review === null ||
   !(budget >= 0) ||
   briefs.length === 0
 ) {
@@ -120,7 +125,7 @@ try {
         people = notesSample(firm, BRIEFS);
         console.log(`Searching only the ${people.length} people of the notes sample.`);
       }
-      runId = await runBenchmark(connections, { briefs, pipelines, commit, people }, console.log);
+      runId = await runBenchmark(connections, { briefs, pipelines, commit, people, review }, console.log);
     }
     const missesSaved = await saveMissesAfterRun({ owner, pipeline }, runId, firm, console.log);
     console.log(`Saved run ${runId}. The bench job has spent ${usd(await jobSpentUsd(owner, job.name))} in all. Publish it with: pnpm bench:publish ${runId}`);

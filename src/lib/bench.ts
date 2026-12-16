@@ -6,11 +6,11 @@ import { CheckSettings, type CriteriaChecker } from "./criteria-check";
 import { factAgreement, searchTruth, truthFacts } from "./criteria-truth";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
 import type { HiddenFacts } from "./facts";
-import { CHECK_DEPTH } from "./full-funnel";
+import { REVIEWS, type Review } from "./full-funnel";
 import { FUNNEL_SETTINGS, FunnelSettings } from "./funnel";
 import { PARSE_EFFORT, PARSE_MODEL, type QueryParser } from "./funnel-criteria";
 import { isFullFunnel, isPipelineName, pipelineLabel, search, type FullFunnelName, type PipelineName } from "./pipelines";
-import { CriteriaTruth, SearchDetail } from "./search-detail";
+import { CriteriaTruth, SearchDetail, type CheckedPerson } from "./search-detail";
 import { ProviderCall, usd } from "./spend";
 import type { Voyage } from "./voyage";
 
@@ -47,9 +47,15 @@ const RunSettings = z.object({
   briefs: z.array(z.object({ id: z.string(), set: z.enum(["dev", "test"]), family: z.number(), sentence: z.string() })),
   // The funnel's depths and weights, and the model and effort that parsed its queries, when the run includes it.
   funnel: FunnelSettings.extend({ parseModel: z.string(), parseEffort: z.string() }).optional(),
-  // How many reranked people the criteria check reads, and the model, effort, thinking and token
-  // limit of each full funnel in the run.
-  criteriaCheck: z.object({ depth: z.number(), pipelines: z.record(z.string(), CheckSettings) }).optional(),
+  // How the criteria check reads each ranking (see Review), and the model, effort, thinking and
+  // token limit of each full funnel in the run. Runs saved before pages checked the top depth people at once.
+  criteriaCheck: z
+    .object({ pageSize: z.number().optional(), emptyPages: z.number().optional(), depth: z.number(), pipelines: z.record(z.string(), CheckSettings) })
+    .optional(),
+  // What the Results page reads: the two full funnels that differ only in the model running the
+  // check, and the pipelines whose model calls went through the batch API.
+  modelComparison: z.tuple([z.string(), z.string()]).optional(),
+  batchPipelines: z.array(z.string()).optional(),
   // The chunks and embeddings the run searched, as dataHash gives them. Older runs have none.
   data: z.string().nullable().default(null),
   // When the run was carried on after it stopped, once for each time.
@@ -60,8 +66,34 @@ const RunSettings = z.object({
 });
 export type RunSettings = z.infer<typeof RunSettings>;
 
+// Recall in the top 100 had the full funnel's check stopped after each 10 people, from those it
+// checked in order and its final ranking: the people it passed come first, then everyone else in
+// the funnel's order, which is the checked people in order and then the unchecked as ranked. The
+// sweep goes only as deep as every search of the run is sure to review, so each brief has the same
+// depths; adaptiveReviewed is how many this search reviewed, when its review can stop early. Null
+// when every search may stop before 20 people, too few for a sweep.
+export function recallByDepth(
+  checked: CheckedPerson[],
+  ranking: number[],
+  answerKey: number[],
+  review: Review,
+): { points: { reviewed: number; recall: number }[]; adaptiveReviewed: number | null } | null {
+  const sure = Math.min(review.depth, review.pageSize * review.emptyPages);
+  if (sure < 20) return null;
+  const checkedIds = new Set(checked.map((person) => person.personId));
+  const funnelOrder = [...checked.map((person) => person.personId), ...ranking.filter((id) => !checkedIds.has(id))];
+  const points = [];
+  for (let reviewed = 10; reviewed <= sure; reviewed += 10) {
+    const passed = new Set(checked.slice(0, reviewed).filter((person) => person.passesMustHaves).map((person) => person.personId));
+    const ranked = [...funnelOrder.filter((id) => passed.has(id)), ...funnelOrder.filter((id) => !passed.has(id))];
+    points.push({ reviewed, recall: recallAt(100, ranked, answerKey) });
+  }
+  return { points, adaptiveReviewed: review.pageSize < review.depth ? checked.length : null };
+}
+
 // people limits the run to those people, such as the 200-person sample; null runs the whole firm.
-export type BenchmarkPlan = { briefs: Brief[]; pipelines: PipelineName[]; commit: string | null; people: number[] | null };
+// review is how the full funnels' check reads each ranking, the fixed review when left out.
+export type BenchmarkPlan = { briefs: Brief[]; pipelines: PipelineName[]; commit: string | null; people: number[] | null; review?: Review };
 
 // A full funnel needs its criteria checker, and the firm's hidden facts to score the check against.
 type Connections = {
@@ -98,7 +130,11 @@ export async function runBenchmark(connections: Connections, plan: BenchmarkPlan
       pipelines: plan.pipelines,
       briefs: plan.briefs.map(({ id, set, family, sentence }) => ({ id, set, family, sentence })),
       ...(usesFunnel(plan.pipelines) ? { funnel: funnelSettings() } : {}),
-      ...criteriaCheckSettings(plan.pipelines, connections),
+      ...criteriaCheckSettings(plan.pipelines, connections, plan.review ?? REVIEWS.fixed),
+      ...(plan.pipelines.includes("full_funnel_haiku") && plan.pipelines.includes("full_funnel_sonnet")
+        ? { modelComparison: ["full_funnel_haiku", "full_funnel_sonnet"] as [string, string] }
+        : {}),
+      batchPipelines: [],
       data: await dataHash(owner),
       resumedAt: [],
       lostRequests: 0,
@@ -133,7 +169,8 @@ export async function resumeBenchmark(connections: Connections, runId: number, c
     if (!isDeepStrictEqual(settings.funnel, usesFunnel(pipelines) ? funnelSettings() : undefined)) {
       throw new Error(`Run ${runId} ran the funnel with other settings than this code's: start a new run`);
     }
-    if (!isDeepStrictEqual(settings.criteriaCheck, criteriaCheckSettings(pipelines, connections).criteriaCheck)) {
+    const review = settings.criteriaCheck && savedReview(settings.criteriaCheck);
+    if (!isDeepStrictEqual(settings.criteriaCheck, review && criteriaCheckSettings(pipelines, connections, review).criteriaCheck)) {
       throw new Error(`Run ${runId} ran the criteria check with other settings than these: start a new run`);
     }
     if (settings.data !== (await dataHash(owner))) {
@@ -154,9 +191,9 @@ export async function resumeBenchmark(connections: Connections, runId: number, c
 const funnelSettings = () => ({ ...FUNNEL_SETTINGS, parseModel: PARSE_MODEL, parseEffort: PARSE_EFFORT });
 const usesFunnel = (pipelines: PipelineName[]) => pipelines.some((name) => name === "funnel" || isFullFunnel(name));
 
-// The criteria check's settings for the run's full funnels, from their checkers. It refuses a full
-// funnel with no checker, or with no hidden facts to score its check against.
-function criteriaCheckSettings(pipelines: PipelineName[], { checkers, hidden }: Connections): Pick<RunSettings, "criteriaCheck"> {
+// The criteria check's settings for the run's full funnels: the review, and each one's model from
+// its checker. It refuses a full funnel with no checker, or with no hidden facts to score its check against.
+function criteriaCheckSettings(pipelines: PipelineName[], { checkers, hidden }: Connections, review: Review): Pick<RunSettings, "criteriaCheck"> {
   const fullFunnels = pipelines.filter(isFullFunnel);
   if (fullFunnels.length === 0) return {};
   if (!hidden) throw new Error("Scoring the criteria check needs the firm's hidden facts");
@@ -166,8 +203,15 @@ function criteriaCheckSettings(pipelines: PipelineName[], { checkers, hidden }: 
     if (!checker) throw new Error(`The ${pipelineLabel(name)} pipeline needs a criteria checker`);
     models[name] = checker.settings;
   }
-  return { criteriaCheck: { depth: CHECK_DEPTH, pipelines: models } };
+  return { criteriaCheck: { ...review, pipelines: models } };
 }
+
+// Runs saved before the review had pages checked the top depth people at once.
+const savedReview = (check: NonNullable<RunSettings["criteriaCheck"]>): Review => ({
+  pageSize: check.pageSize ?? check.depth,
+  emptyPages: check.emptyPages ?? 1,
+  depth: check.depth,
+});
 
 export async function readRun(owner: Kysely<Database>, runId: number): Promise<{ status: string; settings: RunSettings } | null> {
   const run = await owner.selectFrom("bench.run").select(["status", "settings"]).where("id", "=", runId).executeTakeFirst();
@@ -244,8 +288,8 @@ export async function answerKey(owner: Kysely<Database>, briefId: string, people
 // it saved. Either way the run records how many Voyage requests got no answer.
 async function runSearches({ owner, pipeline, voyage, parse, checkers, hidden }: Connections, id: number, settings: RunSettings, log: (line: string) => void): Promise<void> {
   const { people } = settings;
-  const checkDepth = settings.criteriaCheck?.depth;
-  const facts = hidden && checkDepth !== undefined ? truthFacts(hidden) : null;
+  const review = settings.criteriaCheck && savedReview(settings.criteriaCheck);
+  const facts = hidden && review ? truthFacts(hidden) : null;
   const pipelines = settings.pipelines.map((saved) => {
     if (!isPipelineName(saved)) throw new Error(`Run ${id} names a pipeline this code does not have: ${saved}`);
     return saved;
@@ -266,7 +310,7 @@ async function runSearches({ owner, pipeline, voyage, parse, checkers, hidden }:
     // instructions, as a running service would have them, for a fraction of a cent.
     let warmUpCost = 0;
     for (const name of pipelines) {
-      const warmUp = { pipeline: name, query: WARM_UP_QUERY, limit: DEPTH, checkDepth: 1, ...(people === null ? {} : { people }) };
+      const warmUp = { pipeline: name, query: WARM_UP_QUERY, limit: DEPTH, review: { pageSize: 1, emptyPages: 1, depth: 1 }, ...(people === null ? {} : { people }) };
       const result = await search(pipeline, warmUp, { voyage, parse, checkers });
       warmUpCost += result.usage.costUsd;
     }
@@ -280,7 +324,7 @@ async function runSearches({ owner, pipeline, voyage, parse, checkers, hidden }:
       const first = place % pipelines.length;
       for (const name of [...pipelines.slice(first), ...pipelines.slice(0, first)]) {
         if (done.has(`${brief.id} ${name}`)) continue;
-        const request = { pipeline: name, query: brief.sentence, limit: DEPTH, checkDepth, ...(people === null ? {} : { people }) };
+        const request = { pipeline: name, query: brief.sentence, limit: DEPTH, review, ...(people === null ? {} : { people }) };
         const result = await search(pipeline, request, { voyage, parse, checkers });
         const ranking = result.people.map((person) => person.personId);
         const scores = {
@@ -311,6 +355,8 @@ async function runSearches({ owner, pipeline, voyage, parse, checkers, hidden }:
             // Parsed on the way in, so only the shape the site reads is ever stored.
             detail: result.detail ? JSON.stringify(SearchDetail.parse(result.detail)) : null,
             criteria_truth: truth ? JSON.stringify(CriteriaTruth.parse(truth)) : null,
+            // Swept on the Haiku full funnel only, the one the Results page charts.
+            recall_by_depth: JSON.stringify(name === "full_funnel_haiku" && result.detail && review ? recallByDepth(result.detail.checked, ranking, key, review) : null),
           })
           .execute();
         const tokens = result.usage.calls.reduce((sum, call) => sum + call.inputTokens + call.outputTokens, 0);

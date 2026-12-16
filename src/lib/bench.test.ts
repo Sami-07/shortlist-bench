@@ -1,15 +1,17 @@
 import { sql, type Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { foundIn, precisionAt, publishRun, readPublishedRun, recallAt, resumeBenchmark, runBenchmark } from "./bench";
+import { foundIn, precisionAt, publishRun, readPublishedRun, recallAt, recallByDepth, resumeBenchmark, runBenchmark } from "./bench";
 import { BRIEFS, type Brief } from "./briefs";
 import { CHECK_SETTINGS, type CriteriaChecker } from "./criteria-check";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
 import { embedChunks } from "./embed";
 import { writeFirm } from "./firm";
+import { REVIEWS } from "./full-funnel";
 import { FUNNEL_SETTINGS } from "./funnel";
 import type { QueryParser } from "./funnel-criteria";
 import { PIPELINE_NAMES } from "./pipelines";
-import { CriteriaTruth, SearchDetail } from "./search-detail";
+import { readRunExtras } from "./results";
+import { CriteriaTruth, SearchDetail, type CheckedPerson } from "./search-detail";
 import { openTestDatabases } from "./test-database";
 import { fixture } from "./test-firm";
 import { fakeVoyage } from "./test-voyage";
@@ -50,6 +52,31 @@ describe("precisionAt", () => {
   });
 });
 
+describe("recallByDepth", () => {
+  const checkedInOrder = (count: number, passing: number[]): CheckedPerson[] =>
+    range(1, count).map((personId) => ({ personId, rank: 0, outcome: "checked", problem: null, results: [], passesMustHaves: passing.includes(personId) }));
+
+  it("is the recall in the top 100 had the check stopped after each 10 people, up to the depth every search reviews", () => {
+    // The funnel ranked people 1 to 130 in order. The check read 120 of them and passed only 115,
+    // the one right person, who comes first. Stopping before reaching 115 would leave them 115th.
+    const ranking = [115, ...range(1, 114), ...range(116, 130)].slice(0, 100);
+
+    const sweep = recallByDepth(checkedInOrder(120, [115]), ranking, [115], { pageSize: 120, emptyPages: 1, depth: 120 });
+
+    expect(sweep).toEqual({ points: [...range(1, 11).map((tens) => ({ reviewed: tens * 10, recall: 0 })), { reviewed: 120, recall: 1 }], adaptiveReviewed: null });
+  });
+
+  it("stops at the pages an adaptive review always reads, and says how many it read", () => {
+    const sweep = recallByDepth(checkedInOrder(30, [1]), [1, ...range(2, 100)], [1], { pageSize: 10, emptyPages: 2, depth: 500 });
+
+    expect(sweep).toEqual({ points: [{ reviewed: 10, recall: 1 }, { reviewed: 20, recall: 1 }], adaptiveReviewed: 30 });
+  });
+
+  it("has no sweep when every search may stop before 20 people", () => {
+    expect(recallByDepth(checkedInOrder(10, []), range(1, 100), [1], { pageSize: 10, emptyPages: 1, depth: 500 })).toBeNull();
+  });
+});
+
 describe("the benchmark harness", () => {
   let owner: Kysely<Database>;
   let pipeline: Kysely<PipelineDatabase>;
@@ -79,6 +106,7 @@ describe("the benchmark harness", () => {
       people: null,
       pipelines: ["keyword"],
       briefs: [{ id: "T1", set: "test", family: 1, sentence: "Was VP Engineering at a Series B fintech between 2019 and 2022" }],
+      batchPipelines: [],
       data: expect.stringMatching(/^[0-9a-f]{32}$/),
       resumedAt: [],
       lostRequests: 0,
@@ -308,18 +336,26 @@ describe("the benchmark harness", () => {
       .executeTakeFirstOrThrow();
     // Both work at fintechs: the checker was right to pass Lars Jensen (2), wrong to fail Mei Tanaka (3).
     expect(SearchDetail.parse(saved.detail).checked.map((person) => [person.personId, person.passesMustHaves])).toEqual([
-      [3, false],
       [2, true],
+      [3, false],
     ]);
     expect(CriteriaTruth.parse(saved.criteria_truth)).toEqual([
-      { personId: 3, truth: [true] },
       { personId: 2, truth: [true] },
+      { personId: 3, truth: [true] },
     ]);
 
     const run = await readPublishedRun(site);
     expect(run?.settings.people).toEqual([2, 3]);
     expect(run?.settings.funnel).toEqual({ ...FUNNEL_SETTINGS, parseModel: "claude-haiku-5-5", parseEffort: "low" });
-    expect(run?.settings.criteriaCheck).toEqual({ depth: 50, pipelines: { full_funnel_haiku: CHECK_SETTINGS.haiku, full_funnel_sonnet: CHECK_SETTINGS.sonnet } });
+    expect(run?.settings.criteriaCheck).toEqual({ ...REVIEWS.fixed, pipelines: { full_funnel_haiku: CHECK_SETTINGS.haiku, full_funnel_sonnet: CHECK_SETTINGS.sonnet } });
+    // What the Results page reads beside the scores: the two models to compare, no batched
+    // pipeline, and the Haiku funnel's recall by review depth, on its rows only.
+    const extras = await readRunExtras(site, runId);
+    expect(extras.modelComparison).toEqual(["full_funnel_haiku", "full_funnel_sonnet"]);
+    expect(extras.batchPipelines).toEqual([]);
+    expect(extras.recallByDepth).toEqual([
+      { briefId: "T1", pipeline: "full_funnel_haiku", recallByDepth: { points: range(1, 5).map((tens) => ({ reviewed: tens * 10, recall: 1 })), adaptiveReviewed: null } },
+    ]);
     expect(run?.results.map((result) => [result.briefId, result.pipeline, result.answerKeySize])).toEqual(
       PIPELINE_NAMES.toSorted().map((name) => ["T1", name, 1]),
     );
