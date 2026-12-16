@@ -5,19 +5,37 @@ import { answerKey, BRIEFS } from "../src/lib/briefs";
 import { connectDatabase } from "../src/lib/db";
 import { readDatabaseUrl } from "../src/lib/env";
 import { generateFirm } from "../src/lib/firm";
-import { notesInput, PROMPT_VERSION } from "../src/lib/notes";
-import { answered, noteChunks, readReading, readRecord, readReply } from "../src/lib/notes-job";
-import { compareReading, EMPTY_READING } from "../src/lib/notes-reading";
+import { z } from "zod";
+import { notesInput } from "../src/lib/notes";
+import { answered, noteChunks, readRecord, readReply } from "../src/lib/notes-job";
+import { compareReading, EMPTY_READING, NoteReading } from "../src/lib/notes-reading";
 import { unsupportedFacts } from "../src/lib/notes-evidence";
 
 nextEnv.loadEnvConfig(process.cwd(), true);
 
 // Checks, at no cost, that every fact a brief tests, dev and test, is supported by the finished
 // visible record of everyone in its answer key: the CRM's own fields, or a note the notes job
-// accepted for the person's current facts. Acceptance under the current prompt already means the
-// blind reading read every planned fact back from the note, so that is not checked again; notes
-// accepted under an older prompt have their saved reading compared again, since older checks
-// were looser. Each note must also be stored as the accepted reply wrote it.
+// accepted for the person's current facts, stored as accepted, whose saved blind reading holds
+// each planned fact. The checks that accepted a note changed during the sample runs under the same
+// prompt, so the saved reading is compared with the plan again, for lost facts only.
+const Completion = z.object({ choices: z.array(z.object({ message: z.object({ content: z.string().nullable() }) })).min(1) });
+// Readings made before the reading gained its newer fields lack them. Those fields only ever add
+// findings, so a lost fact reads the same with them left empty. Before places were read in the
+// note's own words, the reader named each city in relocation_cities.
+function savedReading(body: string, seqs: number[]): Map<number, NoteReading> | null {
+  try {
+    const content = Completion.parse(JSON.parse(body)).choices[0]?.message.content ?? "";
+    const notes = z.record(z.string(), z.record(z.string(), z.unknown())).parse(JSON.parse(content));
+    return new Map(
+      seqs.map((seq) => {
+        const { relocation_cities: cities, ...note } = notes[`note_${seq}`] ?? {};
+        return [seq, NoteReading.parse({ ...EMPTY_READING, relocation_places: cities ?? [], ...note })];
+      }),
+    );
+  } catch {
+    return null;
+  }
+}
 const databaseUrl = readDatabaseUrl("DATABASE_URL", process.env);
 if (!databaseUrl.ok) {
   console.error(databaseUrl.problem);
@@ -45,8 +63,9 @@ try {
       continue;
     }
     const written = readReply(good, input);
-    const reading = good.readings?.filter(answered).map((call) => readReading(call, input)).find((read) => read.ok);
-    if (!written.ok || !reading?.ok) {
+    const seqs = input.notes.map((note) => note.seq);
+    const reading = good.readings?.filter(answered).map((call) => savedReading(call.reply?.body ?? "", seqs)).find((read) => read !== null);
+    if (!written.ok || !reading) {
       records.set(personId, { holds: new Set(), why: [written.ok ? "the accepted notes were never read back" : "the accepted reply no longer reads as notes"] });
       continue;
     }
@@ -59,9 +78,9 @@ try {
         why.push(`note ${row.note_seq} is not stored as accepted`);
         continue;
       }
-      const lost = good.promptVersion === PROMPT_VERSION ? [] : compareReading(reading.readings.get(note.seq) ?? EMPTY_READING, note, input.name).filter((finding) => finding.problem === "lost");
+      const lost = compareReading(reading.get(note.seq) ?? EMPTY_READING, note, input.name).filter((finding) => finding.problem === "lost");
       if (lost.length > 0) {
-        why.push(`note ${row.note_seq}, accepted under an older prompt, reads back without its ${lost.map((finding) => finding.kind).join(", ")}`);
+        why.push(`note ${row.note_seq} reads back without its ${lost.map((finding) => finding.detail).join(", ")}`);
         continue;
       }
       holds.add(row.note_seq);

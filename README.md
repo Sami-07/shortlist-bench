@@ -174,13 +174,13 @@ measures the spot check: it caught 67 of the 68 notes with a wrong, lost or adde
 labelled fields, a lowercased name, or a sentence a reader cannot follow.
 
 **Every tested fact has evidence.** The firm's own tests show that the visible record and the note plan together
-carry every hidden fact a brief can test. A note the job accepts has been read back by the blind reading with every
-planned fact found, so for those notes that is not checked again. What acceptance does not cover is whether a person
-has accepted notes at all, whether they are stored as accepted, and notes accepted under an older prompt, whose
-looser checks may have let a fact slip. `pnpm notes:evidence` checks those for everyone in a dev or test answer key:
-each tested fact must come from the CRM's own fields or from such a note (an older prompt's note has its saved
-reading compared with its plan again). It does not check that the blind reading itself was right; the spot check
-measures that.
+carry every hidden fact a brief can test, and a note the job accepts was read back by the blind reading with every
+planned fact found. Acceptance does not cover whether a person has accepted notes at all, whether they are stored as
+accepted, or which version of the checks accepted them: the reading and its comparison changed during the sample runs
+under the same prompt. `pnpm notes:evidence` checks those for everyone in a dev or test answer key: each tested fact
+must come from the CRM's own fields or from an accepted note for the person's current facts, stored as accepted,
+whose saved reading, compared with its plan again for lost facts only, holds every planned fact. It does not check
+that the blind reading itself was right; the spot check measures that.
 
 **A second opinion on a sample.** `pnpm notes:check` reads every stored note of the people asked for again with the
 same word scan, and a fixed random `--spot N` of them with a spot check (`src/lib/notes-spot-check.ts`) in which
