@@ -1,6 +1,7 @@
 import type { Kysely } from "kysely";
 import type { CriteriaChecker, PersonCheck } from "./criteria-check";
 import type { PipelineDatabase } from "./db";
+import type { Criterion } from "./funnel-criteria";
 import { FUNNEL_SETTINGS, funnel, type FunnelDeps, type FunnelRequest, type FunnelSettings } from "./funnel";
 import type { RankedPerson } from "./hybrid";
 import type { CheckedPerson, SearchDetail } from "./search-detail";
@@ -13,6 +14,12 @@ export const CHECK_DEPTH = 50;
 // onCheck receives each checked person's result as soon as it is done.
 export type FullFunnelDeps = FunnelDeps & { checker: CriteriaChecker; onCheck?: (check: PersonCheck) => void };
 export type FullFunnelResult = { people: RankedPerson[]; detail: SearchDetail; latencyMs: number; calls: ProviderCall[] };
+
+// Whether the check found every must-have criterion met. A check that was refused, cut off or
+// failed never passes.
+export function passesMustHaves(criteria: Criterion[], check: PersonCheck): boolean {
+  return check.outcome === "checked" && check.results.every((result, i) => result.pass || !criteria[i]?.mustHave);
+}
 
 // The full funnel: the funnel's retrieval, then a model checks the top people against the
 // criteria, and those who pass every must-have criterion come first.
@@ -46,13 +53,8 @@ export async function fullFunnel(
   );
 
   // 6. Order: those who pass every must-have criterion first, by rerank score, then the rest as
-  // the funnel ranked them. A check that was refused, cut off or failed never passes.
-  const mustHave = found.criteria.map((criterion) => criterion.mustHave);
-  const passes = new Set(
-    run.checks
-      .filter((check) => check.outcome === "checked" && check.results.every((result, i) => result.pass || !mustHave[i]))
-      .map((check) => check.personId),
-  );
+  // the funnel ranked them.
+  const passes = new Set(run.checks.filter((check) => passesMustHaves(found.criteria, check)).map((check) => check.personId));
   const people = [...found.people.filter((person) => passes.has(person.personId)), ...found.people.filter((person) => !passes.has(person.personId))];
 
   const rankOf = new Map(people.map((person, i) => [person.personId, i + 1]));
