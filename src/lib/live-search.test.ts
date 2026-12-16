@@ -235,18 +235,18 @@ describe("opening a live search", () => {
 
 describe("a link's searches for the day", () => {
   it("count a search the visitor ran or left, but not one that failed on the site's side, the parsing call's included", async () => {
-    let failing: "parse" | "rerank" | null = "parse";
+    let failing: "parse" | "embed" | null = "parse";
     const anthropic = fakeAnthropic((body) =>
       failing === "parse" && typeof z.object({ system: z.unknown() }).parse(JSON.parse(body)).system === "string"
         ? new Response("overloaded", { status: 400 })
         : null,
     );
-    const voyageAnswer = (url: string) => (failing === "rerank" && url.endsWith("/rerank") ? new Response("upstream down", { status: 400 }) : null);
+    const voyageAnswer = (url: string) => (failing === "embed" && url.endsWith("/embeddings") ? new Response("upstream down", { status: 400 }) : null);
     const { owner, live, key, deps, close } = await setUp({ anthropic, voyageAnswer });
     await owner.updateTable("live.access_key").set({ daily_limit: 1 }).execute();
 
     expect((await search(deps, key)).at(-1)?.stage).toBe("failed");
-    failing = "rerank";
+    failing = "embed";
     expect((await search(deps, key)).at(-1)?.stage).toBe("failed");
     failing = null;
     const visitor = new AbortController();
@@ -367,7 +367,7 @@ describe("running a live search", () => {
   });
 
   it("tells the visitor in a plain sentence when a provider fails part way, and logs what the search cost so far", async () => {
-    const voyageAnswer = (url: string) => (url.endsWith("/rerank") ? new Response("upstream says: secret detail", { status: 400 }) : null);
+    const voyageAnswer = (url: string) => (url.endsWith("/embeddings") ? new Response("upstream says: secret detail", { status: 400 }) : null);
     const { owner, key, deps, close } = await setUp({ voyageAnswer });
 
     const events = await search(deps, key);
@@ -393,17 +393,17 @@ describe("running a live search", () => {
     const anthropic = fakeAnthropic((body) =>
       typeof z.object({ system: z.unknown() }).parse(JSON.parse(body)).system === "string" ? new Response(`upstream says: ${body}`, { status: 400 }) : null,
     );
-    const voyageAnswer = (url: string) => (url.endsWith("/rerank") ? new Response("upstream says: secret detail", { status: 400 }) : null);
+    const voyageAnswer = (url: string) => (url.endsWith("/embeddings") ? new Response("upstream says: secret detail", { status: 400 }) : null);
     const parseFails = await setUp({ anthropic });
-    const rerankFails = await setUp({ voyageAnswer });
+    const embedFails = await setUp({ voyageAnswer });
 
     try {
       await search(parseFails.deps, parseFails.key);
-      await search(rerankFails.deps, rerankFails.key);
+      await search(embedFails.deps, embedFails.key);
     } finally {
       vi.restoreAllMocks();
       await parseFails.close();
-      await rerankFails.close();
+      await embedFails.close();
     }
 
     expect(lines).toEqual([expect.stringMatching(/^Live search \d+ ended failed: Error$/), expect.stringMatching(/^Live search \d+ ended failed: Error$/)]);

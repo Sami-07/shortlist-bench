@@ -26,7 +26,7 @@ export const LIVE_SEARCH_JOB = "live-search";
 export const SEARCH_TIME_LIMIT_MS = 90_000;
 
 // Voyage's rate limits depend on the account. Without a payment method it allows 3 requests a
-// minute, and one search's rerank alone takes several minutes, so live search assumes Tier 1.
+// minute, too few for visitors searching at the same time, so live search assumes Tier 1.
 const VOYAGE_TIER = "1";
 
 export const MAX_QUERY_LENGTH = 300;

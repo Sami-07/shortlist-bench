@@ -202,7 +202,7 @@ describe("working out a pipeline's misses", () => {
     expect(miss?.reason).toBe("hard_filter");
     expect(miss?.detail).toBe(
       'None of their work-history rows passes the funnel\'s hard filters ("Years 2019 to 2022" and "Industry fintech"), so the search by profile fields ' +
-        `could not return them, and the search of notes and text did not rank them in its first 200. ${STALE}`,
+        `could not return them, and the search of notes and text did not rank them in its first 500. ${STALE}`,
     );
   });
 

@@ -235,8 +235,6 @@ describe("readRunExtras", () => {
     const { owner, site, close } = await openTestDatabases();
     try {
       const id = await insertRun(owner, { modelComparison: ["funnel_a", "funnel_b"], batchPipelines: ["funnel_b"] });
-      await sql`alter table bench.run add column findings jsonb`.execute(owner);
-      await sql`alter table bench.result add column recall_by_depth jsonb`.execute(owner);
       const findings = [{ title: "A finding", body: "What it means." }];
       const sweep = { points: [{ reviewed: 10, recall: 0.5 }, { reviewed: 20, recall: 1 }], adaptiveReviewed: 20 };
       await sql`update bench.run set findings = ${JSON.stringify(findings)}::jsonb where id = ${id}`.execute(owner);

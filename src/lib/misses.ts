@@ -19,7 +19,7 @@ const CUTOFF = 100;
 // Why a pipeline missed someone. A missed person gets the first reason that holds, in this order:
 // what a funnel's saved searches prove comes first, as it shows where the person was lost; then
 // what in their record hides what the brief asks, the most specific first. A funnel that ranked
-// them in neither of its searches' first 200 is told so only after those, as that says least.
+// them in neither of its searches' first places is told so only after those, as that says least.
 // check_wrong is someone in a full funnel's top 100 whose check failed them on a must-have they meet.
 export const MISS_REASONS = ["hard_filter", "below_cutoff", "stale_title", "note_only", "title_variant", "stated_plainly", "check_wrong"] as const;
 const MissReason = z.enum(MISS_REASONS);
