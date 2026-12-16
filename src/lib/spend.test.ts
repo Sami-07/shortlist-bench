@@ -5,7 +5,7 @@ import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "./db";
 import { BudgetExceededError, paidCall, spentUsd, type Job } from "./spend";
-import { openTestDatabase } from "./test-database";
+import { openCuttableTestDatabase, openTestDatabase } from "./test-database";
 
 function job(name: string, budgetUsd: number, lines: string[] = []): Job {
   return { name, budgetUsd, log: (line) => lines.push(line) };
@@ -122,5 +122,55 @@ describe("spend ledger", () => {
 
     expect(lines).toEqual(["[notes] spent $0.500000 of $5.00 job budget; deepseek total $0.500000 of $30.00"]);
     await second.destroy();
+  });
+});
+
+describe("paidCall over a connection that drops", () => {
+  const call = { provider: "deepseek", model: "deepseek-flash", maxCostUsd: 0.5 } as const;
+  const quiet = (lines: string[] = []): Job => ({ name: "notes", budgetUsd: 5, log: (line) => lines.push(line), quiet: true, sleep: async () => {} });
+
+  it("tries a reservation again when the connection drops before it reaches the database", async () => {
+    const { db, cut } = await openCuttableTestDatabase();
+    cut("before", 2);
+    expect(await paidCall(db, quiet(), call, costs(0.2))).toBe("done");
+    expect(await spentUsd(db, "deepseek")).toBeCloseTo(0.2, 10);
+    await db.destroy();
+  });
+
+  it("counts a reservation whose reply was lost at its maximum, so the ledger can only count too much", async () => {
+    const { db, cut } = await openCuttableTestDatabase();
+    cut("after");
+    expect(await paidCall(db, quiet(), call, costs(0.2))).toBe("done");
+    expect(await spentUsd(db, "deepseek")).toBeCloseTo(0.5 + 0.2, 10);
+    await db.destroy();
+  });
+
+  it("settles a call again when the reply to its settlement was lost, and counts it once", async () => {
+    const { db, cut } = await openCuttableTestDatabase();
+    const settledAfterCut = async () => {
+      cut("after");
+      return { value: "done", costUsd: 0.2 };
+    };
+    expect(await paidCall(db, quiet(), call, settledAfterCut)).toBe("done");
+    expect(await spentUsd(db, "deepseek")).toBeCloseTo(0.2, 10);
+    await db.destroy();
+  });
+
+  it("gives up on a connection that stays down, keeping the call counted at its maximum", async () => {
+    const { db, cut } = await openCuttableTestDatabase();
+    const settleNever = async () => {
+      cut("before", 100);
+      return { value: "done", costUsd: 0.2 };
+    };
+    await expect(paidCall(db, quiet(), call, settleNever)).rejects.toThrow("stays counted at its maximum");
+    await db.destroy();
+  });
+
+  it("prints no spend line, and reads no totals, for a quiet job", async () => {
+    const lines: string[] = [];
+    const db = await openTestDatabase();
+    await paidCall(db, quiet(lines), call, costs(0.2));
+    expect(lines).toEqual([]);
+    await db.destroy();
   });
 });

@@ -9,7 +9,7 @@ import { readDatabaseUrl, readProviderEnv } from "../src/lib/env";
 import { generateFirm } from "../src/lib/firm";
 import { ANTHROPIC_VERSION, postWithRetry } from "../src/lib/http";
 import { describeFact, notesInput, type NoteInput } from "../src/lib/notes";
-import { notesSample, readRecord } from "../src/lib/notes-job";
+import { answered, notesSample, readRecord } from "../src/lib/notes-job";
 import { compareReading, type Finding } from "../src/lib/notes-reading";
 import { scanNote, type ScanFinding } from "../src/lib/notes-scan";
 import { runSpotCheck, type SpotNote } from "../src/lib/notes-spot-check";
@@ -114,9 +114,12 @@ try {
     const own = chunks.filter((chunk) => chunk.person_id === id);
     const record = await readRecord(rawDir, id);
     const latest = record?.attempts.at(-1);
-    const paid = record?.attempts.filter((attempt) => attempt.promptVersion === latest?.promptVersion && attempt.inputHash === latest.inputHash) ?? [];
+    // Calls Hive never answered used no one's tries, but they count in what was spent.
+    const tried = record?.attempts.filter((attempt) => attempt.promptVersion === latest?.promptVersion && attempt.inputHash === latest.inputHash) ?? [];
+    const paid = tried.filter(answered);
     const good = paid.findLast((attempt) => attempt.problems?.length === 0);
-    const readings = paid.flatMap((attempt) => attempt.readings ?? []);
+    const allReadings = tried.flatMap((attempt) => attempt.readings ?? []);
+    const readings = allReadings.filter(answered);
     people.push({
       id,
       name: input.name,
@@ -128,14 +131,14 @@ try {
       notes: input.notes.map((note) => {
         const body = own.find((chunk) => chunk.kind === "note" && chunk.note_seq === note.seq)?.body ?? null;
         const text = body === null ? null : body.slice(body.indexOf("\n") + 1);
-        return { input: note, text, scan: text === null ? [] : scanNote(text, note, input.pronoun, companies), spot: null, chosen: false };
+        return { input: note, text, scan: text === null ? [] : scanNote(text, note, input, companies), spot: null, chosen: false };
       }),
       hive: latest
         ? {
             accepted: good !== undefined,
             writes: paid.length,
             reads: readings.length,
-            costUsd: [...paid, ...readings].reduce((sum, call) => sum + (call.reply?.costUsd ?? 0), 0),
+            costUsd: [...tried, ...allReadings].reduce((sum, call) => sum + (call.reply?.costUsd ?? 0), 0),
             write: usageOf(good?.reply?.body),
             read: usageOf(good?.readings?.findLast((reading) => reading.reply)?.reply?.body),
             sentBack: paid.filter((attempt) => attempt !== good).map((attempt) => attempt.problems ?? [attempt.error ?? "no reply was saved"]),

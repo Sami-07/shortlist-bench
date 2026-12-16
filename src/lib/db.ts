@@ -1,7 +1,8 @@
 import { Kysely, PostgresDialect, sql, type ColumnType, type Generated } from "kysely";
 import { Migrator, type Migration } from "kysely/migration";
-import { Pool } from "pg";
+import { Pool, type PoolConfig } from "pg";
 import { readDatabaseUrl } from "./env";
+import { wait } from "./http";
 
 // Hidden facts: the truth about the firm. Only the generator, the answer-key builder and the
 // scorer read these, through the owner login (DATABASE_URL).
@@ -122,11 +123,43 @@ export interface Database extends HiddenTables, VisibleTables, BenchTables {
 // Supabase recommends. A connection string that sets sslmode itself overrides this.
 export function connectDatabase<DB = Database>(
   databaseUrl: string,
-  pool: { max?: number; idleTimeoutMillis?: number } = {},
+  options: Pick<PoolConfig, "max" | "idleTimeoutMillis" | "connectionTimeoutMillis" | "keepAlive" | "statement_timeout"> = {},
 ): Kysely<DB> {
-  return new Kysely<DB>({
-    dialect: new PostgresDialect({ pool: new Pool({ connectionString: databaseUrl, ssl: { rejectUnauthorized: false }, ...pool }) }),
-  });
+  const pool = new Pool({ connectionString: databaseUrl, ssl: { rejectUnauthorized: false }, ...options });
+  // A connection that drops emits an error, on the pool while it is idle and on the connection
+  // itself while a query holds it, which unheard would end the process. The query in flight fails
+  // with the error, and the pool replaces the connection.
+  pool.on("connect", (client) => client.on("error", (error) => console.error(`A database connection dropped and will be replaced: ${error.message}`)));
+  // The pool passes on an idle connection's error, which the listener above has already reported.
+  pool.on("error", () => {});
+  return new Kysely<DB>({ dialect: new PostgresDialect({ pool }) });
+}
+
+// What pg reports when a connection drops, times out or is refused, and the server's codes for a
+// connection it closed or a statement it cancelled. A step that failed this way can be tried again.
+const LOST_MESSAGE = /Connection terminated|timeout exceeded when trying to connect|Query read timeout|not queryable/;
+const LOST_CODES = new Set(["ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EPIPE", "EAI_AGAIN", "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH", "57P01", "57P02", "57P03", "53300", "57014"]);
+export function isLostConnection(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const code = "code" in error ? String(error.code) : "";
+  return LOST_MESSAGE.test(error.message) || LOST_CODES.has(code) || code.startsWith("08");
+}
+
+// About two minutes in all: a dropped connection is replaced at once, and a database restart is over in less.
+const RETRY_WAITS_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 30_000, 30_000];
+
+// Runs a step that is safe to run twice, trying it again while the connection to the database is
+// lost. Any other error, or a connection still lost after the last wait, is thrown.
+export async function retryOnLostConnection<T>(step: () => Promise<T>, sleep: (ms: number) => Promise<void> = wait): Promise<T> {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await step();
+    } catch (error) {
+      const waitMs = RETRY_WAITS_MS[tries];
+      if (waitMs === undefined || !isLostConnection(error)) throw error;
+      await sleep(waitMs);
+    }
+  }
 }
 
 let site: Kysely<SiteDatabase> | undefined;

@@ -1,6 +1,6 @@
 import { PGlite, type Transaction } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite-pgvector";
-import { Kysely, PGliteDialect } from "kysely";
+import { Kysely, PGliteDialect, type CompiledQuery, type Dialect, type Driver } from "kysely";
 import { migrateToLatest, type Database, type PipelineDatabase, type SiteDatabase } from "./db";
 
 // In-process Postgres with pgvector for tests, so they make no network calls.
@@ -10,6 +10,62 @@ export async function openTestDatabase(dataDir?: string): Promise<Kysely<Databas
   const db = new Kysely<Database>({ dialect: new PGliteDialect({ pglite }) });
   await migrateToLatest(db);
   return db;
+}
+
+// When the connection drops: before the statement reaches the server, so nothing happens, or
+// after the server ran it, so its reply is lost.
+export type Cut = "before" | "after";
+
+// A test database whose connection can be cut, failing the way pg fails when its connection
+// drops. A transaction cut part way is rolled back, as the server does when its client goes.
+export async function openCuttableTestDatabase(): Promise<{ db: Kysely<Database>; cut: (when: Cut, count?: number) => void; cutsLeft: () => number }> {
+  const pglite = await PGlite.create({ extensions: { vector } });
+  const inner = new PGliteDialect({ pglite });
+  const cuts: Cut[] = [];
+  const lost = () => new Error("Connection terminated unexpectedly");
+  const driverOf = (driver: Driver): Driver => ({
+    init: (options) => driver.init(options),
+    acquireConnection: async (options) => {
+      const connection = await driver.acquireConnection(options);
+      return new Proxy(connection, {
+        get(target, property) {
+          if (property === "executeQuery") {
+            return async (query: CompiledQuery) => {
+              const when = cuts.shift();
+              if (when === "before") throw lost();
+              const result = await target.executeQuery(query);
+              if (when === "after") throw lost();
+              return result;
+            };
+          }
+          const value: unknown = Reflect.get(target, property, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    },
+    beginTransaction: (connection, settings) => driver.beginTransaction(connection, settings),
+    commitTransaction: async (connection) => {
+      const when = cuts.shift();
+      if (when === "before") {
+        await driver.rollbackTransaction(connection);
+        throw lost();
+      }
+      await driver.commitTransaction(connection);
+      if (when === "after") throw lost();
+    },
+    rollbackTransaction: (connection) => driver.rollbackTransaction(connection),
+    releaseConnection: (connection, options) => driver.releaseConnection(connection, options),
+    destroy: (options) => driver.destroy(options),
+  });
+  const dialect: Dialect = {
+    createAdapter: () => inner.createAdapter(),
+    createDriver: () => driverOf(inner.createDriver()),
+    createIntrospector: (db) => inner.createIntrospector(db),
+    createQueryCompiler: () => inner.createQueryCompiler(),
+  };
+  const db = new Kysely<Database>({ dialect });
+  await migrateToLatest(db);
+  return { db, cut: (when, count = 1) => cuts.push(...Array.from({ length: count }, () => when)), cutsLeft: () => cuts.length };
 }
 
 // The owner connection plus the pipeline and site connections. PGlite has a single session, so

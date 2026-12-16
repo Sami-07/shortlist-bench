@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createServer } from "node:http";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +13,7 @@ import { notesInput, type NoteInput } from "./notes";
 import { notesSample, readRecord, runNotesJob, saveNotes, type NotesJobDeps } from "./notes-job";
 import type { NoteReading } from "./notes-reading";
 import { spentUsd } from "./spend";
-import { openTestDatabase } from "./test-database";
+import { openCuttableTestDatabase, openTestDatabase } from "./test-database";
 
 const firm = generateFirm({ seed: 1, size: 12, briefs: BRIEFS });
 const people = [3, 5, 8];
@@ -21,7 +22,7 @@ const words = (count: number) => Array.from({ length: count }, (_, i) => `word${
 const planFor = (personId: number) => firm.notePlans[personId - 1] ?? [];
 const inputFor = (personId: number) => notesInput(firm, personId);
 
-// A note that shows the word scan every planned company, year, plain pay figure and city.
+// A note that shows the word scan every planned company, year, pay figure and city.
 const faithfulText = (note: NoteInput, personId: number) =>
   [
     words(50),
@@ -34,7 +35,7 @@ const faithfulText = (note: NoteInput, personId: number) =>
         case "company":
           return [fact.company];
         case "pay":
-          return [`$${fact.fromK}k`];
+          return [fact.say === "plain" ? `$${fact.fromK}k` : `pay ${fact.fromK}`];
         case "relocation":
           return fact.cities;
         default:
@@ -47,7 +48,7 @@ const goodNotes = (personId: number): Record<string, string> =>
   Object.fromEntries(inputFor(personId).notes.map((note) => [`note_${note.seq}`, faithfulText(note, personId)]));
 
 // What a careful reader takes from a faithful note: exactly its planned facts.
-const nothing: NoteReading = { jobs: [], relocation_cities: [], job_search: "not stated", pay_k: [], next_roles: [], company_details: [], past_searches: [], step_up: [], implied_jobs: [], other: [] };
+const nothing: NoteReading = { jobs: [], relocation_cities: [], job_search: "not stated", pay_k: [], next_roles: [], company_details: [], past_searches: [], step_up: [], implied_jobs: [], other: [], unclear_sentences: [] };
 const DETAIL = { stage: "funding stage", ownership: "ownership", revenue: "revenue" } as const;
 function faithfulReading(note: NoteInput): NoteReading {
   const reading = structuredClone(nothing);
@@ -97,11 +98,15 @@ const callOf = (init: RequestInit | undefined): Call => {
 
 // A fake Hive endpoint: each person's writes and readings are served in order from the scripts,
 // then faithful notes and faithful readings.
-function fakeHive(writes: Record<number, Reply[]> = {}, reads: Record<number, Reply[]> = {}) {
+// `down` stands in for an outage: whatever it returns is served instead, without using the scripts.
+function fakeHive(writes: Record<number, Reply[]> = {}, reads: Record<number, Reply[]> = {}, down: (call: Call, init: RequestInit | undefined) => Reply | Promise<Response> | null = () => null) {
   const calls: Call[] = [];
   const fetch: typeof globalThis.fetch = async (_url, init) => {
     const call = callOf(init);
     calls.push(call);
+    const outage = down(call, init);
+    if (outage instanceof Error) throw outage;
+    if (outage) return outage;
     const next = (call.role === "write" ? writes : reads)[call.personId]?.shift();
     if (next instanceof Error) throw next;
     if (next) return next;
@@ -109,6 +114,19 @@ function fakeHive(writes: Record<number, Reply[]> = {}, reads: Record<number, Re
   };
   const of = (role: Call["role"], personId?: number) => calls.filter((call) => call.role === role && (personId === undefined || call.personId === personId));
   return { fetch, calls, writes: (personId?: number) => of("write", personId), reads: (personId?: number) => of("read", personId) };
+}
+
+// A wall clock that moves only when the job sleeps, or when a test moves it.
+function fakeClock() {
+  let time = Date.parse("2026-12-16T00:00:00Z");
+  return {
+    now: () => time,
+    sleep: async (ms: number) => {
+      time += ms;
+      await new Promise((resolve) => setImmediate(resolve));
+    },
+    advance: (ms: number) => void (time += ms),
+  };
 }
 
 describe("the notes job", () => {
@@ -218,7 +236,7 @@ describe("the notes job", () => {
 
   it("a job stopped after paying for notes but before reading them resumes with the reading alone", async () => {
     const hive = fakeHive({}, { 5: [new Response("no credit", { status: 405 })] });
-    await expect(run(hive.fetch)).rejects.toThrow("out of credit");
+    expect((await run(hive.fetch)).stopped?.message).toContain("out of credit");
 
     const again = fakeHive();
     const report = await run(again.fetch);
@@ -292,7 +310,8 @@ describe("the notes job", () => {
     const hive = fakeHive({ 5: [new Error("socket hang up")] });
     const report = await run(hive.fetch);
 
-    expect(report.lostReplies).toBe(1);
+    expect(report.unansweredCalls).toBe(1);
+    expect(report.failed).toEqual([]);
     expect(hive.writes(5)).toHaveLength(2);
     expect(await spentUsd(db, "deepseek")).toBeGreaterThan(6 * 0.00024 + 0.0001);
   });
@@ -308,9 +327,8 @@ describe("the notes job", () => {
 
   it("stops the whole job when the Hive account is out of credit", async () => {
     const hive = fakeHive({ 3: [new Response("no credit", { status: 405 })] });
-    await expect(runNotesJob(deps(hive.fetch), { personIds: people, rewrite: false, requestsPerSecond: 1000, concurrency: 1 })).rejects.toThrow(
-      "out of credit",
-    );
+    const report = await runNotesJob(deps(hive.fetch), { personIds: people, rewrite: false, requestsPerSecond: 1000, concurrency: 1 });
+    expect(report.stopped?.message).toContain("out of credit");
     expect(hive.calls).toHaveLength(1);
   });
 
@@ -336,6 +354,27 @@ describe("the notes job", () => {
     expect(report.unchanged).toBe(2);
   });
 
+  it("with --rewrite, writes again a person whose accepted notes no longer pass the word scan", async () => {
+    await run(fakeHive().fetch);
+    const record = await readRecord(rawDir, 5);
+    const accepted = record?.attempts.find((attempt) => attempt.problems?.length === 0);
+    if (!record || !accepted?.reply) throw new Error("person 5 has no accepted reply");
+    const flawed = goodNotes(5);
+    flawed.note_1 = `${flawed.note_1 ?? ""} She said it plainly.`;
+    accepted.reply.body = await hiveReply(JSON.stringify(flawed)).text();
+    await writeFile(join(rawDir, "00005.json"), JSON.stringify(record));
+
+    const kept = fakeHive();
+    expect((await run(kept.fetch)).written).toEqual([]);
+    expect(kept.calls).toHaveLength(0);
+
+    const rewritten = fakeHive();
+    const report = await run(rewritten.fetch, { rewrite: true });
+    expect(report.written).toEqual([5]);
+    expect(rewritten.writes().map((call) => call.personId)).toEqual([5]);
+    expect(report.unchanged).toBe(2);
+  });
+
   it("pays once for a person listed twice", async () => {
     const hive = fakeHive();
     await run(hive.fetch, { personIds: [5, 5] });
@@ -345,7 +384,7 @@ describe("the notes job", () => {
 
   it("stops when a call costs more than was reserved, and keeps the paid reply so a rerun does not pay for it again", async () => {
     const hive = fakeHive({ 5: [hiveReply(JSON.stringify(goodNotes(5)), "stop", 100_000)] });
-    await expect(run(hive.fetch, { personIds: [5] })).rejects.toThrow("was reserved");
+    expect((await run(hive.fetch, { personIds: [5] })).stopped?.message).toContain("was reserved");
 
     const again = fakeHive();
     const report = await run(again.fetch, { personIds: [5] });
@@ -356,7 +395,7 @@ describe("the notes job", () => {
   it("stops without making the call, and counts nothing spent, when the raw responses cannot be saved first", async () => {
     await mkdir(join(rawDir, "00005.json.tmp"));
     const hive = fakeHive();
-    await expect(run(hive.fetch, { personIds: [5] })).rejects.toThrow("Cannot save the raw responses of person 5");
+    expect((await run(hive.fetch, { personIds: [5] })).stopped?.message).toContain("Cannot save the raw responses of person 5");
 
     expect(hive.calls).toHaveLength(0);
     expect(await spentUsd(db, "deepseek")).toBe(0);
@@ -388,17 +427,19 @@ describe("the notes job", () => {
     expect(hive.calls).toHaveLength(0);
   });
 
-  it("caps a long retry-after, and keeps response bodies out of what it reports", async () => {
+  it("uses no one's tries on a 408, 429 or 5xx, caps a long retry-after, and keeps response bodies out of what it reports", async () => {
     const waits: number[] = [];
-    const failing = () => new Response("secret body text", { status: 500 });
-    const hive = fakeHive({ 5: [new Response("slow down", { status: 429, headers: { "retry-after": "86400" } }), failing(), failing(), failing(), failing()] });
+    const failing = (status: number) => new Response("secret body text", { status });
+    const hive = fakeHive({ 5: [new Response("slow down", { status: 429, headers: { "retry-after": "86400" } }), failing(500), failing(408), failing(502), failing(503)] });
     const report = await runNotesJob(
       { ...deps(hive.fetch), sleep: async (ms) => void waits.push(ms) },
       { personIds: [5], rewrite: false, requestsPerSecond: 1000 },
     );
 
     expect(Math.max(...waits)).toBeLessThanOrEqual(60_000);
-    expect(report.failed).toEqual([{ personId: 5, problems: ["HTTP 500", "HTTP 500", "HTTP 500", "HTTP 500"] }]);
+    expect(report.failed).toEqual([]);
+    expect(report.written).toEqual([5]);
+    expect(hive.writes(5)).toHaveLength(6);
     expect(JSON.stringify(report)).not.toContain("secret");
   });
 
@@ -441,10 +482,213 @@ describe("the notes job", () => {
     const first = run(slow, { personIds: [3] });
     await firstCall;
 
-    await expect(run(fakeHive().fetch)).rejects.toThrow("another notes job");
+    await expect(run(fakeHive().fetch)).rejects.toThrow("Another notes job");
     release();
     await first;
     await expect(run(fakeHive().fetch)).resolves.toMatchObject({ failed: [] });
+  });
+
+  it("pauses the whole job while Hive is down and carries on when it is back, using no one's tries", async () => {
+    const clock = fakeClock();
+    const backAt = clock.now() + 10 * 60_000;
+    const hive = fakeHive({}, {}, () => (clock.now() < backAt ? new TypeError("fetch failed") : null));
+    const report = await runNotesJob({ ...deps(hive.fetch), ...clock }, { personIds: people, rewrite: false, requestsPerSecond: 1000 });
+
+    expect(report.stopped).toBeNull();
+    expect(report.failed).toEqual([]);
+    expect(report.written.sort((a, b) => a - b)).toEqual(people);
+    // The calls in flight when it went down, then one trial call at a time, further apart each time.
+    expect(report.unansweredCalls).toBeLessThanOrEqual(people.length + 15);
+    expect(hive.calls).toHaveLength(report.unansweredCalls + 2 * people.length);
+    expect(lines.some((line) => line.includes("calls are paused"))).toBe(true);
+  });
+
+  it("stops with a clear message after 30 minutes of an outage, having made few calls, and loses nothing for the next run", async () => {
+    const clock = fakeClock();
+    const down = fakeHive({}, {}, () => new Response("<html>bad gateway</html>", { status: 503 }));
+    const report = await runNotesJob({ ...deps(down.fetch), ...clock }, { personIds: people, rewrite: false, requestsPerSecond: 1000 });
+
+    expect(report.stopped?.message).toContain("Hive has not answered through 30 minutes of waiting (last: HTTP 503)");
+    expect(report.failed).toEqual([]);
+    expect(down.calls.length).toBeLessThanOrEqual(people.length + 40);
+
+    const back = fakeHive();
+    const rerun = await run(back.fetch);
+    expect(rerun.written.sort((a, b) => a - b)).toEqual(people);
+    expect(back.writes()).toHaveLength(people.length);
+  });
+
+  it("keeps a paid write when its readings get no answer, and reads it again", async () => {
+    const hive = fakeHive({}, { 5: [new Response("down", { status: 503 }), new Error("socket hang up"), new Response("down", { status: 500 })] });
+    const report = await run(hive.fetch);
+
+    expect(report.failed).toEqual([]);
+    expect(hive.writes(5)).toHaveLength(1);
+    expect(hive.reads(5)).toHaveLength(4);
+  });
+
+  it("times out a call left hanging while the laptop slept, and treats it like any outage", async () => {
+    const clock = fakeClock();
+    let slept = false;
+    const hive = fakeHive({}, {}, (call, init) => {
+      if (slept || call.personId !== 5) return null;
+      slept = true;
+      clock.advance(3 * 3600_000);
+      return new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)));
+    });
+    const report = await runNotesJob({ ...deps(hive.fetch), ...clock }, { personIds: people, rewrite: false, requestsPerSecond: 1000 });
+
+    expect(report.stopped).toBeNull();
+    expect(report.failed).toEqual([]);
+    expect(hive.writes(5)).toHaveLength(2);
+  });
+
+  it("keeps the first cause when it stops, and starts no new call after it", async () => {
+    let creditGone = () => {};
+    const gone = new Promise<void>((resolve) => (creditGone = resolve));
+    const hive = fakeHive({}, {}, (call) => {
+      if (call.personId === 5) {
+        setTimeout(creditGone, 20);
+        return new Response("no credit", { status: 405 });
+      }
+      if (call.personId === 3) return gone.then(() => new Response("bad key", { status: 401 }));
+      return null;
+    });
+    const report = await runNotesJob(deps(hive.fetch), { personIds: [3, 5, 8], rewrite: false, requestsPerSecond: 1000, concurrency: 2 });
+
+    expect(report.stopped?.message).toContain("out of credit");
+    expect(hive.calls.map((call) => call.personId).sort()).toEqual([3, 5]);
+  });
+
+  it("makes no reading call for notes whose reply arrives after the job stopped", async () => {
+    let creditGone = () => {};
+    const gone = new Promise<void>((resolve) => (creditGone = resolve));
+    const hive = fakeHive({}, {}, (call) => {
+      if (call.personId === 5) {
+        setTimeout(creditGone, 20);
+        return new Response("no credit", { status: 405 });
+      }
+      if (call.personId === 3) return gone.then(() => hiveReply(JSON.stringify(goodNotes(3))));
+      return null;
+    });
+    const report = await runNotesJob(deps(hive.fetch), { personIds: [3, 5], rewrite: false, requestsPerSecond: 1000, concurrency: 2 });
+
+    expect(report.stopped?.message).toContain("out of credit");
+    expect(hive.reads()).toHaveLength(0);
+  });
+
+  it("reports everyone it gave up on even when the job stops early", async () => {
+    const hive = fakeHive({ 3: [hiveReply(""), hiveReply(""), hiveReply(""), hiveReply("")], 5: [new Response("no credit", { status: 405 })] });
+    const report = await runNotesJob(deps(hive.fetch), { personIds: [3, 5, 8], rewrite: false, requestsPerSecond: 1000, concurrency: 1 });
+
+    expect(report.stopped?.message).toContain("out of credit");
+    expect(report.failed.map((failure) => failure.personId)).toEqual([3]);
+  });
+
+  it("reports progress with the pace, time left, spend, cost per person, projection and cached share, and no line per call", async () => {
+    await run(fakeHive().fetch);
+
+    const last = lines.at(-1) ?? "";
+    expect(last).toMatch(/^\[notes\] \d{4}-\d\d-\d\d \d\d:\d\d:\d\d 3 of 3 people done, 0 failed, 0 left; /);
+    expect(last).toMatch(/a minute, about 0 h 0 min left; spent \$0\.001440, \$0\.000480 a person written, projected \$0\.001440 in all; 0% of prompt tokens cached$/);
+    expect(lines.some((line) => line.includes("job budget"))).toBe(false);
+  });
+
+  it("takes over a lock whose process id now belongs to another process", async () => {
+    await writeFile(join(rawDir, ".lock"), JSON.stringify({ pid: process.pid, startedAt: "2020-01-01T00:00:00.000Z" }));
+    await expect(run(fakeHive().fetch)).resolves.toMatchObject({ failed: [] });
+  });
+
+  it("names the lock file, and when it is safe to delete, when it refuses to start", async () => {
+    await writeFile(join(rawDir, ".lock"), JSON.stringify({ pid: process.pid, startedAt: new Date(Date.now() - process.uptime() * 1000).toISOString() }));
+    await expect(run(fakeHive().fetch)).rejects.toThrow(`If no notes job is running, it is safe to delete the lock ${join(rawDir, ".lock")}`);
+  });
+
+  it("writes everyone, paying once each, when the database connection is cut part way", async () => {
+    const cuttable = await openCuttableTestDatabase();
+    await writeFirm(cuttable.db, firm, BRIEFS);
+    let calls = 0;
+    const hive = fakeHive({}, {}, () => {
+      calls++;
+      if (calls === 2) cuttable.cut("after", 3);
+      if (calls === 4) cuttable.cut("before", 4);
+      return null;
+    });
+    const report = await runNotesJob({ ...deps(hive.fetch), db: cuttable.db }, { personIds: people, rewrite: false, requestsPerSecond: 1000 });
+
+    expect(report.stopped).toBeNull();
+    expect(report.written.sort((a, b) => a - b)).toEqual(people);
+    expect(hive.writes()).toHaveLength(people.length);
+    const notes = await cuttable.db.selectFrom("visible.chunk").select("person_id").where("kind", "=", "note").execute();
+    expect(notes).toHaveLength(people.reduce((sum, id) => sum + planFor(id).length, 0));
+    expect(await spentUsd(cuttable.db, "deepseek")).toBeGreaterThanOrEqual(6 * 0.00024 - 1e-12);
+    await cuttable.db.destroy();
+  });
+
+  it("survives a Hive server that drops out for a while and a database connection cut mid-run: everyone gets complete notes, paid for once", async () => {
+    const clock = fakeClock();
+    let downAt: number | null = null;
+    const cuttable = await openCuttableTestDatabase();
+    await writeFirm(cuttable.db, firm, BRIEFS);
+    const everyone = firm.people.map((person) => person.id);
+    let requests = 0;
+    const answered: Call[] = [];
+    // A real HTTP server in Hive's place: after a few calls it drops every connection for five
+    // minutes, then answers 503 for five more, then comes back. The database is cut twice.
+    const server = createServer((request, response) => {
+      let body = "";
+      request.on("data", (chunk: Buffer) => (body += chunk.toString()));
+      request.on("end", () => {
+        requests++;
+        if (requests === 3) cuttable.cut("after", 2);
+        if (requests === 12) cuttable.cut("before", 3);
+        if (requests === 6) downAt = clock.now();
+        const down = downAt === null ? null : clock.now() - downAt;
+        if (down !== null && down < 5 * 60_000) {
+          request.socket.destroy();
+          return;
+        }
+        if (down !== null && down < 10 * 60_000) {
+          response.writeHead(503).end("<html>unavailable</html>");
+          return;
+        }
+        const call = callOf({ body });
+        answered.push(call);
+        void hiveReply(call.role === "write" ? JSON.stringify(goodNotes(call.personId)) : readings(call.personId))
+          .text()
+          .then((text) => response.writeHead(200, { "content-type": "application/json" }).end(text));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (address === null || typeof address === "string") throw new Error("the fake Hive server has no port");
+    const fetch: typeof globalThis.fetch = (_url, init) => globalThis.fetch(`http://127.0.0.1:${address.port}/api/v3/chat/completions`, init);
+
+    try {
+      const report = await runNotesJob({ ...deps(fetch), ...clock, db: cuttable.db }, { personIds: everyone, rewrite: false, requestsPerSecond: 1000, concurrency: 4 });
+
+      expect(report.stopped).toBeNull();
+      expect(report.failed).toEqual([]);
+      expect(lines.some((line) => line.includes("(fetch failed)"))).toBe(true);
+      expect(lines.some((line) => line.includes("(HTTP 503)"))).toBe(true);
+      expect(lines.some((line) => line.includes("answering again"))).toBe(true);
+      expect(report.written.sort((a, b) => a - b)).toEqual(everyone);
+      for (const id of everyone) expect(answered.filter((call) => call.personId === id && call.role === "write"), `person ${id}`).toHaveLength(1);
+      const notes = await cuttable.db.selectFrom("visible.chunk").select(["person_id", "note_seq"]).where("kind", "=", "note").execute();
+      expect(notes).toHaveLength(everyone.reduce((sum, id) => sum + planFor(id).length, 0));
+      expect(report.reordered).toBe(true);
+      // Each answered call is settled at its cost; a call with no answer stays at its maximum.
+      const ledger = await cuttable.db.selectFrom("spend").select(["cost_usd", "reserved_usd"]).execute();
+      expect(ledger.filter((row) => row.cost_usd !== null && row.cost_usd < row.reserved_usd)).toHaveLength(answered.length);
+      expect(await spentUsd(cuttable.db, "deepseek")).toBeGreaterThan(answered.length * 0.00024);
+
+      const again = fakeHive();
+      await runNotesJob({ ...deps(again.fetch), db: cuttable.db }, { personIds: everyone, rewrite: false, requestsPerSecond: 1000 });
+      expect(again.calls).toHaveLength(0);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+      await cuttable.db.destroy();
+    }
   });
 });
 

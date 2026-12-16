@@ -1,17 +1,19 @@
+import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import type { Kysely } from "kysely";
 import { z } from "zod";
 import { answerKey, type Brief } from "./briefs";
-import type { Database } from "./db";
+import { retryOnLostConnection, type Database } from "./db";
 import { notePlanProblem, type Firm } from "./firm";
-import { postWithRetry, wait } from "./http";
+import { wait } from "./http";
 import { notesInput, notesPrompt, PROMPT_VERSION, type NotesInput } from "./notes";
 import { compareReading, EMPTY_READING, NoteReading, readingPrompt } from "./notes-reading";
 import { scanNote } from "./notes-scan";
 import { deepseekCostUsd } from "./prices";
-import { paidCall, type Job } from "./spend";
+import { jobSpentUsd, paidCall, usd, type Job } from "./spend";
 
 export const NOTES_MODEL = "deepseek-ai/deepseek-v4.1-flash-1214";
 export const HIVE_URL = "https://api-cdn.thehive.ai/api/v3/chat/completions";
@@ -23,15 +25,28 @@ export const MAX_READING_TOKENS = 4000;
 // model's default temperature for varied notes.
 export const READING_TEMPERATURE = 0;
 const REQUEST_TIMEOUT_MS = 120_000;
-// Writes tried per person and prompt, whatever was wrong with them, before the person is
-// reported and not tried again.
+// Timers may stand still while a laptop sleeps, so each request also checks the wall clock this
+// often, and one that was in flight when the laptop slept times out soon after it wakes.
+const WATCH_EVERY_MS = 1_000;
+// Writes that got an answer, per person and prompt, whatever was wrong with them, before the
+// person is reported and not tried again.
 const MAX_ATTEMPTS = 4;
-// Readings tried per write when a reading's reply cannot be used.
+// Readings that got an answer, per write, when a reading's reply cannot be used.
 const MAX_READINGS = 2;
-const MAX_RATE_LIMIT_RETRIES = 6;
+// While Hive does not answer, the whole job waits, then sends a single call, doubling the wait
+// after each one that fails up to a minute. It stops once it has waited this long in one outage.
+const FIRST_PAUSE_MS = 2_000;
+const MAX_PAUSE_MS = 60_000;
+const MAX_OUTAGE_MS = 30 * 60_000;
+const PROGRESS_EVERY_MS = 30_000;
 const MIN_WORDS = 40;
 const MAX_WORDS = 150;
 const INSERT_BATCH = 1000;
+
+// Statuses that mean Hive did not handle the call: a timeout, the rate limit, or a fault on its
+// side. They are not attempts; Hive does not say whether it bills them, so each stays counted at
+// its reserved maximum.
+const unanswered = (status: number) => status === 408 || status === 429 || status >= 500;
 
 export type NotesJobDeps = {
   db: Kysely<Database>;
@@ -42,6 +57,8 @@ export type NotesJobDeps = {
   rawDir: string;
   job: Job;
   sleep?: (ms: number) => Promise<void>;
+  // The wall clock, in milliseconds.
+  now?: () => number;
 };
 
 export type NotesJobOptions = {
@@ -63,10 +80,13 @@ export type NotesJobReport = {
   failed: { personId: number; problems: string[] }[];
   // People whose stored notes were written from other facts: their plan changed since.
   stale: number[];
-  // Calls whose reply never arrived or was never saved. Each may have been billed.
-  lostReplies: number;
+  // Calls that got no reply, or a 408, 429 or 5xx. Each may have been billed and stays counted
+  // at its reserved maximum.
+  unansweredCalls: number;
   // Whether the note chunks were stored again in person order, after a run over everyone.
   reordered: boolean;
+  // What stopped the job before it went through everyone: the first cause, or null.
+  stopped: Error | null;
 };
 
 // One paid call. Written to disk before the call is made and again when its reply arrives, so a
@@ -89,9 +109,17 @@ export type Attempt = z.infer<typeof Attempt>;
 const RawRecord = z.object({ personId: z.number(), attempts: z.array(Attempt) });
 export type RawRecord = z.infer<typeof RawRecord>;
 
+// A call Hive answered, as opposed to one it never handled. Only these count as tries.
+export const answered = (call: HiveCall) => call.reply !== undefined && !unanswered(call.reply.status);
+
 // Hive refused the account: out of credit, or the key was rejected. No later call can succeed.
 export class HiveRefusedError extends Error {
   override name = "HiveRefusedError";
+}
+
+// Hive did not answer for the whole of the longest outage the job waits through.
+export class HiveUnavailableError extends Error {
+  override name = "HiveUnavailableError";
 }
 
 // One person's saved record cannot be used. The job skips them and reports it.
@@ -101,6 +129,9 @@ export class PersonRecordError extends Error {
 
 // The request was sent and no reply came back, so it may have been billed.
 class NoReplyError extends Error {}
+
+// Unwinds a person's work once the job has stopped; the cause is kept in the report.
+class JobStopped extends Error {}
 
 export type WrittenNote = { seq: number; text: string };
 
@@ -114,50 +145,141 @@ export type WrittenNote = { seq: number; text: string };
 //   reading was never made is read on the next run, without writing again.
 // - Blank, malformed, cut-off or wrong-length replies count as bad writes. Nothing is accepted
 //   quietly: a person who runs out of tries is reported, with what was wrong each time.
+// - A call Hive does not answer (no reply, a timeout, 429 or 5xx) uses no one's tries. The whole
+//   job pauses and tries single calls, further apart each time, until Hive answers again, and
+//   stops after 30 minutes of waiting.
+// - The job's database steps are tried again over a dropped connection.
 // - A problem with one person's saved record skips that person. A problem with the whole run
-//   (Hive refusing the account, the budget, the disk or the ledger) stops it.
+//   (Hive refusing the account, a long outage, the budget, the disk or the ledger) stops it: no
+//   new call starts, the calls in flight finish, and the report says what stopped it.
 export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions): Promise<NotesJobReport> {
   const { db, firm, rawDir } = deps;
   const personIds = [...new Set(options.personIds)];
   const sleep = deps.sleep ?? wait;
+  const now = deps.now ?? Date.now;
+  const job: Job = { ...deps.job, quiet: true, sleep };
+  const log = (line: string) => deps.job.log(`[${job.name}] ${line}`);
   const companies = firm.visible.companies.map((company) => company.name);
   await mkdir(rawDir, { recursive: true });
   const releaseLock = await takeLock(rawDir);
   try {
-    const problem = await notePlanProblem(db, firm, personIds);
+    const problem = await retryOnLostConnection(() => notePlanProblem(db, firm, personIds), sleep);
     if (problem) throw new Error(`The firm in the database does not match the firm these notes are for: ${problem}`);
 
     const stored = new Map<number, string[]>();
     for (let i = 0; i < personIds.length; i += INSERT_BATCH) {
-      const rows = await db
-        .selectFrom("visible.chunk")
-        .select(["person_id", "body"])
-        .where("kind", "=", "note")
-        .where("person_id", "in", personIds.slice(i, i + INSERT_BATCH))
-        .orderBy("person_id")
-        .orderBy("note_seq")
-        .execute();
+      const rows = await retryOnLostConnection(
+        () =>
+          db
+            .selectFrom("visible.chunk")
+            .select(["person_id", "body"])
+            .where("kind", "=", "note")
+            .where("person_id", "in", personIds.slice(i, i + INSERT_BATCH))
+            .orderBy("person_id")
+            .orderBy("note_seq")
+            .execute(),
+        sleep,
+      );
       for (const row of rows) stored.set(row.person_id, [...(stored.get(row.person_id) ?? []), row.body]);
     }
+    const spentBefore = await retryOnLostConnection(() => jobSpentUsd(db, job.name), sleep);
 
-    const report: NotesJobReport = { written: [], rebuilt: [], unchanged: 0, failed: [], stale: [], lostReplies: 0, reordered: false };
+    const report: NotesJobReport = { written: [], rebuilt: [], unchanged: 0, failed: [], stale: [], unansweredCalls: 0, reordered: false, stopped: null };
+    const stop = (error: Error) => {
+      report.stopped ??= error;
+    };
+    const run = { started: now(), handled: 0, paidPeople: 0, spentUsd: 0, promptTokens: 0, cachedTokens: 0 };
+
     const interval = 1000 / (options.requestsPerSecond ?? 4);
     let nextStart = 0;
     const waitTurn = async () => {
-      const now = Date.now();
-      const at = Math.max(now, nextStart);
+      const at = Math.max(now(), nextStart);
       nextStart = at + interval;
-      if (at > now) await sleep(at - now);
+      if (at > now()) await sleep(at - now());
+    };
+
+    // While Hive is not answering, one call at a time goes through, after a pause; the others
+    // wait for it. An answer from any call ends the outage.
+    let outage: { problem: string; nextPauseMs: number; pausedMs: number } | null = null;
+    let trial: Promise<void> | null = null;
+    const turn = async (): Promise<() => void> => {
+      for (;;) {
+        if (report.stopped) throw new JobStopped();
+        if (!outage) {
+          await waitTurn();
+          if (!outage && !report.stopped) return () => {};
+          continue;
+        }
+        if (trial) {
+          await trial;
+          continue;
+        }
+        let finish = () => {};
+        trial = new Promise<void>((resolve) => {
+          finish = () => {
+            trial = null;
+            resolve();
+          };
+        });
+        try {
+          if (outage.pausedMs >= MAX_OUTAGE_MS) {
+            stop(
+              new HiveUnavailableError(
+                `Hive has not answered through ${MAX_OUTAGE_MS / 60_000} minutes of waiting (last: ${outage.problem}). ` +
+                  "Nothing paid for is lost: run the same command again once Hive answers.",
+              ),
+            );
+            throw new JobStopped();
+          }
+          const pause = outage.nextPauseMs;
+          log(`${stamp()} Hive is not answering (${outage.problem}); calls are paused, trying one again in ${Math.round(pause / 1000)} s`);
+          await sleep(pause);
+          if (outage) {
+            outage.pausedMs += pause;
+            outage.nextPauseMs = Math.min(pause * 2, MAX_PAUSE_MS);
+          }
+          if (report.stopped) throw new JobStopped();
+          await waitTurn();
+          return finish;
+        } catch (error) {
+          finish();
+          throw error;
+        }
+      }
+    };
+    const stamp = () => new Date(now()).toISOString().slice(0, 19).replace("T", " ");
+
+    // POSTs one request. A request with no reply within the timeout, by the wall clock, is aborted.
+    const post = async (body: string): Promise<{ status: number; text: string; retryAfterMs: number | null }> => {
+      const controller = new AbortController();
+      const started = now();
+      const watch = setInterval(() => {
+        if (now() - started >= REQUEST_TIMEOUT_MS) controller.abort(new Error(`no reply within ${REQUEST_TIMEOUT_MS / 1000} seconds`));
+      }, WATCH_EVERY_MS);
+      try {
+        const response = await deps.fetch(HIVE_URL, {
+          method: "POST",
+          headers: { authorization: `Bearer ${deps.apiKey}`, "content-type": "application/json" },
+          body,
+          signal: controller.signal,
+        });
+        const text = await response.text();
+        const seconds = Number(response.headers.get("retry-after"));
+        return { status: response.status, text, retryAfterMs: Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : null };
+      } finally {
+        clearInterval(watch);
+      }
     };
 
     // Makes one paid call into `entry`, saved in `list` on disk before it is sent. A request that
     // gets no reply is kept as a possibly billed call with its error. Anything else that goes
     // wrong stops the job: a refused account, the budget, and failing to save to disk or to the
     // ledger. A reply is saved before the ledger is settled, so a paid reply is never lost.
-    const call = async <T extends HiveCall>(record: RawRecord, list: T[], entry: T, prompt: { system: string; user: string }, maxTokens: number, temperature?: number) => {
-      const { body, maxCostUsd } = hiveRequest(prompt, maxTokens, temperature);
+    type Outcome = { answered: true } | { answered: false; problem: string; retryAfterMs: number | null };
+    const send = async <T extends HiveCall>(record: RawRecord, list: T[], entry: T, body: string, maxCostUsd: number): Promise<Outcome> => {
+      let retryAfterMs: number | null = null;
       try {
-        const notSent = await paidCall(db, deps.job, { provider: "deepseek", model: NOTES_MODEL, maxCostUsd }, async () => {
+        const notSent = await paidCall(db, job, { provider: "deepseek", model: NOTES_MODEL, maxCostUsd }, async () => {
           list.push(entry);
           try {
             await saveRecord(rawDir, record);
@@ -165,20 +287,15 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
             list.splice(list.indexOf(entry), 1);
             return { value: error, costUsd: 0 };
           }
-          let reply: { status: number; text: string };
+          let reply: Awaited<ReturnType<typeof post>>;
           try {
-            reply = await postWithRetry(deps.fetch, HIVE_URL, { authorization: `Bearer ${deps.apiKey}` }, body, {
-              retries: MAX_RATE_LIMIT_RETRIES,
-              retryOn: (status) => status === 429,
-              timeoutMs: REQUEST_TIMEOUT_MS,
-              sleep,
-              beforeEach: waitTurn,
-            });
+            reply = await post(body);
           } catch (error) {
             entry.error = error instanceof Error ? error.message : String(error);
             await saveRecord(rawDir, record);
             throw new NoReplyError(entry.error);
           }
+          retryAfterMs = reply.retryAfterMs;
           const refused =
             reply.status === 405
               ? "HTTP 405: the Hive account is out of credit; add Organization Credit, then run again"
@@ -193,37 +310,85 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
           const usage = HiveUsage.safeParse(safeJson(reply.text));
           // Without a usage report the call is counted at its maximum.
           const costUsd = usage.success ? deepseekCostUsd(usage.data.usage) : maxCostUsd;
+          if (usage.success) {
+            run.promptTokens += usage.data.usage.prompt_tokens;
+            run.cachedTokens += usage.data.usage.prompt_tokens_details?.cached_tokens ?? 0;
+          }
           entry.reply = { status: reply.status, body: reply.text, costUsd };
           await saveRecord(rawDir, record);
           return { value: null, costUsd };
         });
         if (notSent !== null) throw new Error(`No call was made: ${notSent instanceof Error ? notSent.message : String(notSent)}`, { cause: notSent });
       } catch (error) {
+        if (error instanceof NoReplyError || error instanceof HiveRefusedError) run.spentUsd += maxCostUsd;
         if (!(error instanceof NoReplyError)) throw error;
+        report.unansweredCalls++;
+        return { answered: false, problem: error.message, retryAfterMs: null };
+      }
+      run.spentUsd += entry.reply?.costUsd ?? maxCostUsd;
+      if (entry.reply && unanswered(entry.reply.status)) {
+        report.unansweredCalls++;
+        return { answered: false, problem: `HTTP ${entry.reply.status}`, retryAfterMs };
+      }
+      return { answered: true };
+    };
+
+    // Calls Hive until it answers, with a new entry for each try, and returns the answered one.
+    const callHive = async <T extends HiveCall>(
+      record: RawRecord,
+      list: T[],
+      newEntry: () => T,
+      prompt: { system: string; user: string },
+      maxTokens: number,
+      temperature?: number,
+    ): Promise<T> => {
+      const { body, maxCostUsd } = hiveRequest(prompt, maxTokens, temperature);
+      for (;;) {
+        const release = await turn();
+        const entry = newEntry();
+        let outcome: Outcome;
+        try {
+          outcome = await send(record, list, entry, body, maxCostUsd);
+        } finally {
+          release();
+        }
+        if (outcome.answered) {
+          if (outage) log(`${stamp()} Hive is answering again; carrying on`);
+          outage = null;
+          return entry;
+        }
+        if (!outage) {
+          outage = { problem: outcome.problem, nextPauseMs: FIRST_PAUSE_MS, pausedMs: 0 };
+          log(`${stamp()} Hive did not answer a call (${outcome.problem}); pausing new calls`);
+        }
+        outage.problem = outcome.problem;
+        if (outcome.retryAfterMs !== null) outage.nextPauseMs = Math.min(Math.max(outage.nextPauseMs, outcome.retryAfterMs), MAX_PAUSE_MS);
       }
     };
+
+    const inNote = (seq: number, finding: { problem: string; kind: string; detail: string }) => `note ${seq}: ${finding.problem} ${finding.kind}: ${finding.detail}`;
+    const scan = (input: NotesInput, written: { seq: number; text: string }[]) =>
+      input.notes.flatMap((note) => scanNote(written.find((entry) => entry.seq === note.seq)?.text ?? "", note, input, companies).map((finding) => inNote(note.seq, finding)));
 
     // What is wrong with a write's notes, reading them back if the word scan finds nothing.
     const check = async (input: NotesInput, record: RawRecord, attempt: Attempt): Promise<string[]> => {
       const written = readReply(attempt, input);
       if (!written.ok) return written.problems;
-      const inNote = (seq: number, finding: { problem: string; kind: string; detail: string }) => `note ${seq}: ${finding.problem} ${finding.kind}: ${finding.detail}`;
-      const scanned = input.notes.flatMap((note) => scanNote(written.notes.find((entry) => entry.seq === note.seq)?.text ?? "", note, input.pronoun, companies).map((finding) => inNote(note.seq, finding)));
+      const scanned = scan(input, written.notes);
       if (scanned.length > 0) return scanned;
 
       const readings = (attempt.readings ??= []);
       const toRead = input.notes.map((note) => ({ ...note, text: written.notes.find((entry) => entry.seq === note.seq)?.text ?? "" }));
       for (;;) {
-        const reads = readings.map((reading) => readReading(reading, input));
+        const reads = readings.filter(answered).map((reading) => readReading(reading, input));
         for (const read of reads) {
           if (read.ok) return input.notes.flatMap((note) => compareReading(read.readings.get(note.seq) ?? EMPTY_READING, note).map((finding) => inNote(note.seq, finding)));
         }
-        if (readings.length >= MAX_READINGS) return ["the blind check gave no usable reading", ...reads.flatMap((read) => (read.ok ? [] : read.problems))];
-        await call(record, readings, { startedAt: new Date().toISOString() }, readingPrompt(input.name, toRead), MAX_READING_TOKENS, READING_TEMPERATURE);
+        if (reads.length >= MAX_READINGS) return ["the blind check gave no usable reading", ...reads.flatMap((read) => (read.ok ? [] : read.problems))];
+        await callHive(record, readings, () => ({ startedAt: new Date(now()).toISOString() }), readingPrompt(input.name, toRead), MAX_READING_TOKENS, READING_TEMPERATURE);
       }
     };
 
-    let stopped: unknown = null;
     const handle = async (personId: number) => {
       const input = notesInput(firm, personId);
       const inputHash = createHash("sha256").update(JSON.stringify(input)).digest("hex").slice(0, 16);
@@ -233,70 +398,93 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
         report.stale.push(personId);
         return;
       }
-      if (good && good.inputHash === inputHash && (!options.rewrite || good.promptVersion === PROMPT_VERSION)) {
-        const notes = readReply(good, input);
-        if (!notes.ok) throw new PersonRecordError(`the accepted reply no longer reads as notes: ${notes.problems.join("; ")}`);
-        const bodies = noteChunks(firm, personId, notes.notes).map((row) => row.body);
+      const accepted = good?.inputHash === inputHash ? readReply(good, input) : null;
+      // A rewrite also writes again notes that an earlier, looser word scan accepted.
+      const upToDate = good?.promptVersion === PROMPT_VERSION && (accepted?.ok !== true || scan(input, accepted.notes).length === 0);
+      if (accepted && (!options.rewrite || upToDate)) {
+        if (!accepted.ok) throw new PersonRecordError(`the accepted reply no longer reads as notes: ${accepted.problems.join("; ")}`);
+        const bodies = noteChunks(firm, personId, accepted.notes).map((row) => row.body);
         if (JSON.stringify(bodies) === JSON.stringify(stored.get(personId) ?? [])) {
           report.unchanged++;
         } else {
-          await saveNotes(db, firm, personId, notes.notes);
+          await retryOnLostConnection(() => saveNotes(db, firm, personId, accepted.notes), sleep);
           report.rebuilt.push(personId);
         }
         return;
       }
 
-      const current = (attempt: Attempt) => attempt.promptVersion === PROMPT_VERSION && attempt.inputHash === inputHash;
+      run.paidPeople++;
+      const current = (attempt: Attempt) => attempt.promptVersion === PROMPT_VERSION && attempt.inputHash === inputHash && answered(attempt);
       for (;;) {
-        if (stopped) return;
         // A write paid for but not yet checked, when an earlier run stopped, is checked first.
-        let attempt = record.attempts.find((entry) => current(entry) && entry.reply !== undefined && entry.problems === undefined);
+        let attempt = record.attempts.find((entry) => current(entry) && entry.problems === undefined);
         if (!attempt) {
           if (record.attempts.filter(current).length >= MAX_ATTEMPTS) break;
-          attempt = { startedAt: new Date().toISOString(), promptVersion: PROMPT_VERSION, inputHash };
-          await call(record, record.attempts, attempt, notesPrompt(input), MAX_REPLY_TOKENS);
-          if (!attempt.reply) continue;
+          attempt = await callHive(
+            record,
+            record.attempts,
+            () => ({ startedAt: new Date(now()).toISOString(), promptVersion: PROMPT_VERSION, inputHash }),
+            notesPrompt(input),
+            MAX_REPLY_TOKENS,
+          );
         }
         attempt.problems = await check(input, record, attempt);
         await saveRecord(rawDir, record);
         if (attempt.problems.length === 0) {
           const notes = readReply(attempt, input);
           if (!notes.ok) throw new PersonRecordError(`the accepted reply does not read as notes: ${notes.problems.join("; ")}`);
-          await saveNotes(db, firm, personId, notes.notes);
+          await retryOnLostConnection(() => saveNotes(db, firm, personId, notes.notes), sleep);
           report.written.push(personId);
           return;
         }
       }
-      report.failed.push({ personId, problems: record.attempts.filter(current).map((attempt) => (attempt.problems ?? [attempt.error ?? "no reply was saved"]).join("; ")) });
+      report.failed.push({ personId, problems: record.attempts.filter(current).map((attempt) => (attempt.problems ?? []).join("; ")) });
+    };
+
+    const progress = () => {
+      const minutes = Math.max(now() - run.started, 1) / 60_000;
+      const left = personIds.length - run.handled;
+      const pace = run.handled / minutes;
+      const minutesLeft = pace > 0 ? Math.round(left / pace) : null;
+      const perPerson = run.paidPeople > 0 ? run.spentUsd / run.paidPeople : 0;
+      const spent = spentBefore + run.spentUsd;
+      const cached = run.promptTokens > 0 ? Math.round((run.cachedTokens / run.promptTokens) * 100) : 0;
+      log(
+        `${stamp()} ${run.handled} of ${personIds.length} people done, ${report.failed.length} failed, ${left} left; ` +
+          `${pace.toFixed(1)} a minute, ${minutesLeft === null ? "time left unknown" : `about ${Math.floor(minutesLeft / 60)} h ${minutesLeft % 60} min left`}; ` +
+          `spent ${usd(spent)}, ${usd(perPerson)} a person written, projected ${usd(spent + perPerson * left)} in all; ` +
+          `${cached}% of prompt tokens cached`,
+      );
     };
 
     const queue = [...personIds];
-    let handled = 0;
     const worker = async () => {
-      for (let personId = queue.shift(); personId !== undefined && !stopped; personId = queue.shift()) {
+      for (let personId = queue.shift(); personId !== undefined && !report.stopped; personId = queue.shift()) {
         try {
           await handle(personId);
+          run.handled++;
         } catch (error) {
-          if (error instanceof PersonRecordError) report.failed.push({ personId, problems: [`skipped: ${error.message}`] });
-          else stopped = error;
+          if (error instanceof PersonRecordError) {
+            report.failed.push({ personId, problems: [`skipped: ${error.message}`] });
+            run.handled++;
+          } else if (!(error instanceof JobStopped)) {
+            stop(error instanceof Error ? error : new Error(String(error)));
+          }
         }
-        handled++;
-        if (handled % 100 === 0) deps.job.log(`[${deps.job.name}] ${handled} of ${personIds.length} people handled`);
       }
     };
-    await Promise.all(Array.from({ length: options.concurrency ?? 64 }, worker));
-    if (stopped) throw stopped;
-
-    for (const personId of personIds) {
-      const record = await readRecord(rawDir, personId).catch((error: unknown) => {
-        if (error instanceof PersonRecordError) return null;
-        throw error;
-      });
-      const calls = record?.attempts.flatMap((attempt) => [attempt, ...(attempt.readings ?? [])]) ?? [];
-      report.lostReplies += calls.filter((entry) => !entry.reply).length;
+    const ticker = setInterval(progress, PROGRESS_EVERY_MS);
+    try {
+      await Promise.all(Array.from({ length: options.concurrency ?? 64 }, worker));
+    } finally {
+      clearInterval(ticker);
     }
+    progress();
+
     report.failed.sort((a, b) => a.personId - b.personId);
-    if (firm.people.every((person) => personIds.includes(person.id))) report.reordered = await storeInPersonOrder(db);
+    if (!report.stopped && firm.people.every((person) => personIds.includes(person.id))) {
+      report.reordered = await retryOnLostConnection(() => storeInPersonOrder(db), sleep);
+    }
     return report;
   } finally {
     await releaseLock();
@@ -510,34 +698,51 @@ async function saveRecord(rawDir: string, record: RawRecord): Promise<void> {
 }
 
 // One notes job per folder at a time, so two runs can never pay for the same person. The lock
-// file is written in full under a name of its own and then hard-linked into place, which fails if
-// a lock exists, so no process ever sees half a lock. A lock whose process has died is removed
-// under a second lock, so two processes cannot both remove it and both go on.
+// file names the process holding it and when that process started, since Windows soon gives a
+// dead process's id to a new one. It is written in full under a name of its own and then
+// hard-linked into place, which fails if a lock exists, so no process ever sees half a lock. A lock
+// whose process has ended is removed under a second lock, so two processes cannot both remove it
+// and both go on.
 async function takeLock(rawDir: string): Promise<() => Promise<void>> {
   const path = join(rawDir, ".lock");
   const takeover = join(rawDir, ".lock-takeover");
   const mine = join(rawDir, `.lock-${process.pid}-${randomUUID()}`);
-  await writeFile(mine, String(process.pid));
+  await writeFile(mine, JSON.stringify({ pid: process.pid, startedAt: new Date(PROCESS_STARTED_AT).toISOString() }));
   try {
     for (let tries = 0; tries < 3; tries++) {
       if (await linkIfFree(mine, path)) return () => rm(path, { force: true });
       const holder = await lockHolder(path);
       if (holder === null) continue;
-      if (holder === process.pid || isAlive(holder)) throw new Error(`another notes job (process ${holder}) is using ${rawDir}; wait for it to finish`);
+      const started = await processStartedAt(holder.pid);
+      const alive = started !== "ended" && (holder.startedAt === null || started === "unknown" || Math.abs(started - holder.startedAt) < SAME_START_MS);
+      if (alive) {
+        const since = holder.startedAt === null ? "" : `, started ${new Date(holder.startedAt).toISOString()}`;
+        throw new Error(
+          `Another notes job (process ${holder.pid}${since}) is using ${rawDir}; wait for it to finish. ` +
+            `If no notes job is running, it is safe to delete the lock ${path} and run again.`,
+        );
+      }
       if (!(await linkIfFree(mine, takeover))) {
-        throw new Error(`another notes job is taking over the lock on ${rawDir}; if none is running, delete ${takeover}`);
+        throw new Error(`Another notes job is taking over the lock on ${rawDir}; if none is running, it is safe to delete ${takeover}`);
       }
       try {
-        if ((await lockHolder(path)) === holder) await rm(path, { force: true });
+        const now = await lockHolder(path);
+        if (now?.pid === holder.pid && now.startedAt === holder.startedAt) await rm(path, { force: true });
       } finally {
         await rm(takeover, { force: true });
       }
     }
-    throw new Error(`Cannot take the lock on ${rawDir}`);
+    throw new Error(`Cannot take the lock ${path}; if no notes job is running, it is safe to delete it`);
   } finally {
     await rm(mine, { force: true });
   }
 }
+
+// When this process started, to the millisecond or so.
+const PROCESS_STARTED_AT = Date.now() - process.uptime() * 1000;
+// A process's start time as the system reports it and as Node measured it differ by Node's own
+// start-up; a new process given a reused id starts long after.
+const SAME_START_MS = 10_000;
 
 async function linkIfFree(from: string, to: string): Promise<boolean> {
   try {
@@ -549,8 +754,11 @@ async function linkIfFree(from: string, to: string): Promise<boolean> {
   }
 }
 
-// The process id in a lock file, or null when the lock has just been released.
-async function lockHolder(path: string): Promise<number | null> {
+const LockFile = z.object({ pid: z.number().int().positive(), startedAt: z.string() });
+
+// The process in a lock file, or null when the lock has just been released. A lock from before
+// start times were recorded holds only the process id.
+async function lockHolder(path: string): Promise<{ pid: number; startedAt: number | null } | null> {
   let text: string;
   try {
     text = await readFile(path, "utf8");
@@ -558,17 +766,35 @@ async function lockHolder(path: string): Promise<number | null> {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
     throw error;
   }
-  const pid = Number(text);
-  if (!Number.isInteger(pid) || pid <= 0) throw new Error(`The lock ${path} does not hold a process id; if no notes job is running, delete it`);
-  return pid;
+  if (/^\d+$/.test(text.trim())) return { pid: Number(text.trim()), startedAt: null };
+  const lock = LockFile.safeParse(safeJson(text));
+  if (!lock.success || !Number.isFinite(Date.parse(lock.data.startedAt))) {
+    throw new Error(`The lock ${path} does not hold a process id and start time; if no notes job is running, it is safe to delete it`);
+  }
+  return { pid: lock.data.pid, startedAt: Date.parse(lock.data.startedAt) };
 }
 
-function isAlive(pid: number): boolean {
+const execFileAsync = promisify(execFile);
+
+// When a running process started, "ended" if no process has that id, or "unknown" when the system
+// will not say, which the caller treats as the lock's own holder.
+async function processStartedAt(pid: number): Promise<number | "ended" | "unknown"> {
+  if (pid === process.pid) return PROCESS_STARTED_AT;
   try {
     process.kill(pid, 0);
-    return true;
   } catch (error) {
     // EPERM means the process exists but belongs to someone else.
-    return error instanceof Error && "code" in error && error.code === "EPERM";
+    if (!(error instanceof Error && "code" in error && error.code === "EPERM")) return "ended";
+  }
+  try {
+    const { stdout } =
+      process.platform === "win32"
+        ? await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o')`], { timeout: 30_000 })
+        : await execFileAsync("ps", ["-o", "lstart=", "-p", String(pid)], { timeout: 30_000 });
+    const started = Date.parse(stdout.trim());
+    return Number.isFinite(started) ? started : "unknown";
+  } catch {
+    // The process may have ended between the two checks, or its start time is not ours to read.
+    return "unknown";
   }
 }

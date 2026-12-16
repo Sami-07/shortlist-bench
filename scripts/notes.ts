@@ -15,7 +15,7 @@ const usage =
   "  --sample   the 200 people the owner reads first\n" +
   "  --all      everyone in the firm\n" +
   "  --budget   the most the notes job may spend in total, across all its runs\n" +
-  "  --rewrite  also write again the chosen people whose notes came from an older prompt";
+  "  --rewrite  also write again the chosen people whose notes came from an older prompt, or no longer pass the word scan";
 const { values } = parseArgs({
   options: {
     sample: { type: "boolean", default: false },
@@ -39,7 +39,13 @@ if (!databaseUrl.ok || !hive.ok) {
   process.exit(1);
 }
 
-const db = connectDatabase(databaseUrl.value);
+// A query on a connection that has gone quiet fails instead of waiting for ever, so the job can
+// try it again on a new one.
+const db = connectDatabase(databaseUrl.value, {
+  connectionTimeoutMillis: 15_000,
+  keepAlive: true,
+  statement_timeout: 120_000,
+});
 try {
   const stored = await db.selectFrom("hidden.firm").select(["seed", "people"]).executeTakeFirst();
   if (!stored) throw new Error("The database holds no firm; run pnpm generate first");
@@ -57,8 +63,8 @@ try {
     `Wrote ${report.written.length} people, rebuilt ${report.rebuilt.length} from raw responses, ` +
       `${report.unchanged} already in place.`,
   );
-  if (report.lostReplies > 0) {
-    console.log(`${report.lostReplies} calls never returned a saved reply; each may have been billed and is counted at its maximum.`);
+  if (report.unansweredCalls > 0) {
+    console.log(`${report.unansweredCalls} calls got no reply, or a 408, 429 or 5xx; each may have been billed and is counted at its maximum.`);
   }
   for (const failure of report.failed) console.log(`FAILED person ${failure.personId}: ${failure.problems.join("; ")}`);
   if (report.stale.length > 0) {
@@ -66,7 +72,12 @@ try {
   }
   if (report.reordered) console.log("Everyone has notes now, so all note chunks were stored again in person order.");
   console.log(`The notes job has spent ${usd(await jobSpentUsd(db, "notes"))} in total.`);
-  process.exitCode = report.failed.length > 0 || report.stale.length > 0 ? 1 : 0;
+  if (report.stopped) {
+    console.log(`STOPPED before going through everyone: ${report.stopped.message}`);
+    if (report.stopped.cause !== undefined) console.log(`Cause: ${report.stopped.cause instanceof Error ? report.stopped.cause.message : String(report.stopped.cause)}`);
+    console.log("Running the same command again carries on where this run stopped, without paying again for anything already paid for.");
+  }
+  process.exitCode = report.stopped || report.failed.length > 0 || report.stale.length > 0 ? 1 : 0;
 } finally {
   await db.destroy();
 }

@@ -1,5 +1,5 @@
 import { sql, type Kysely } from "kysely";
-import type { Database } from "./db";
+import { retryOnLostConnection, type Database } from "./db";
 
 export type PaidProvider = "anthropic" | "deepseek" | "voyage";
 
@@ -7,7 +7,16 @@ export type PaidProvider = "anthropic" | "deepseek" | "voyage";
 // Voyage has no cap: it stays inside its free token allowance.
 export const PROVIDER_CAP_USD: Partial<Record<PaidProvider, number>> = { anthropic: 15, deepseek: 30 };
 
-export type Job = { name: string; budgetUsd: number; log: (line: string) => void };
+export type Job = {
+  name: string;
+  budgetUsd: number;
+  log: (line: string) => void;
+  // Skips the spend line after each call, and the two queries it takes, for a job that reports
+  // its spend itself.
+  quiet?: boolean;
+  // How the job waits before trying the ledger again over a dropped connection.
+  sleep?: (ms: number) => Promise<void>;
+};
 
 export type PaidCallSpec = { provider: PaidProvider; model: string; maxCostUsd: number };
 
@@ -20,6 +29,9 @@ const budget = (amount: number) => `$${amount.toFixed(2)}`;
 
 // Reserves the call's maximum cost before making it, so a job stops before a call that could
 // breach its own budget or the provider's cap. maxCostUsd must be an upper bound on the bill.
+// The reservation and the settlement are tried again over a dropped connection. A reservation
+// whose reply was lost may have been stored, so it stays counted at its maximum beside the one
+// that is used: the ledger can count too much, never too little.
 export async function paidCall<T>(
   db: Kysely<Database>,
   job: Job,
@@ -27,9 +39,12 @@ export async function paidCall<T>(
   run: () => Promise<{ value: T; costUsd: number }>,
 ): Promise<T> {
   const cap = PROVIDER_CAP_USD[call.provider] ?? null;
-  const { rows } = await sql<{ reservation_id: number | null; provider_spent_usd: number; job_spent_usd: number }>`
-    select * from reserve_spend(${call.provider}, ${job.name}, ${call.model}, ${call.maxCostUsd}, ${cap}, ${job.budgetUsd})
-  `.execute(db);
+  const { rows } = await retryOnLostConnection(
+    () => sql<{ reservation_id: number | null; provider_spent_usd: number; job_spent_usd: number }>`
+      select * from reserve_spend(${call.provider}, ${job.name}, ${call.model}, ${call.maxCostUsd}, ${cap}, ${job.budgetUsd})
+    `.execute(db),
+    job.sleep,
+  );
   const reservation = rows[0];
   if (!reservation) throw new Error("reserve_spend returned no row");
   if (reservation.reservation_id === null) {
@@ -47,11 +62,8 @@ export async function paidCall<T>(
   // provider billed a call that failed part way.
   const { value, costUsd } = await run();
   try {
-    await db
-      .updateTable("spend")
-      .set({ cost_usd: costUsd, settled_at: new Date() })
-      .where("id", "=", reservation.reservation_id)
-      .execute();
+    const id = reservation.reservation_id;
+    await retryOnLostConnection(() => db.updateTable("spend").set({ cost_usd: costUsd, settled_at: new Date() }).where("id", "=", id).execute(), job.sleep);
   } catch (error) {
     throw new Error(`A ${call.model} call was made but its cost could not be recorded in the spend ledger; it stays counted at its maximum`, {
       cause: error,
@@ -64,6 +76,7 @@ export async function paidCall<T>(
     );
   }
 
+  if (job.quiet) return value;
   const jobTotal = await jobSpentUsd(db, job.name);
   const providerTotal = await spentUsd(db, call.provider);
   const capText = cap === null ? "" : ` of ${budget(cap)}`;
