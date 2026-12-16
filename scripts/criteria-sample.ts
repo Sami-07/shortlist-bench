@@ -35,7 +35,6 @@ const USAGE =
 
 const SampledPerson = z.object({
   personId: z.number(),
-  rerankScore: z.number(),
   check: z.object({ personId: z.number(), outcome: CheckOutcome, problem: z.string().nullable(), results: z.array(CriterionResult) }),
   truth: z.array(z.boolean().nullable()),
 });
@@ -138,7 +137,7 @@ try {
       if (!brief) throw new Error(`Brief ${id} is unknown`);
       await waitForBenchmarks(owner);
       const deps = { voyage, parse, checker, clock: () => performance.now() };
-      const found = await fullFunnel(pipeline, { query: brief.sentence, limit: 100, people: null }, deps, undefined, args.depth);
+      const found = await fullFunnel(pipeline, { query: brief.sentence, limit: 100, people: null }, deps, undefined, { pageSize: args.depth, emptyPages: 1, depth: args.depth });
       const timing = found.detail.timing;
       if (!timing) throw new Error("The full funnel returned no timing");
       sample.push({
@@ -150,7 +149,6 @@ try {
         readLatencyMs: timing.readMs,
         people: found.detail.checked.map((person) => ({
           personId: person.personId,
-          rerankScore: person.rerankScore,
           check: { personId: person.personId, outcome: person.outcome, problem: person.problem, results: person.results },
           truth: truthOf(brief.id, found.detail.criteria, person.personId),
         })),
@@ -267,7 +265,7 @@ function report(title: string, sample: SampledBrief[], calls: ProviderCall[]) {
   const tallies = new Map<string, FactAgreement>();
   const decisions = { truePass: 0, falsePass: 0, falseFail: 0, trueFail: 0, unknown: 0 };
   for (const brief of sample) {
-    const checked = brief.people.map((person, i): CheckedPerson => ({ ...person.check, rank: i + 1, rerankScore: person.rerankScore, passesMustHaves: false }));
+    const checked = brief.people.map((person, i): CheckedPerson => ({ ...person.check, rank: i + 1, passesMustHaves: false }));
     const truth = brief.people.map((person) => ({ personId: person.personId, truth: person.truth }));
     for (const field of factAgreement({ criteria: brief.criteria, lanes: { structured: [], notes: [] }, checked }, truth)) {
       const tally = tallies.get(field.field) ?? { field: field.field, scored: 0, agree: 0, falsePass: 0, falseFail: 0, unscored: 0 };

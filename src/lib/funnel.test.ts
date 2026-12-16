@@ -213,29 +213,27 @@ describe("the funnel", () => {
     expect(ids(nice.people).length).toBeGreaterThan(1);
   });
 
-  it("reranks only the top of the pool, both depths set in the funnel's settings", async () => {
-    const settings = { ...FUNNEL_SETTINGS, poolSize: 4, rerankDepth: 2 };
+  it("hands on the whole pool in merged order, up to the pool's size, with no rerank", async () => {
+    const settings = { ...FUNNEL_SETTINGS, poolSize: 4 };
 
-    const found = await funnel(pipeline, { query: PAST_SEAT_QUERY, limit: 10, people: null }, { voyage, parse: parsingAs(pastSeat), clock: () => performance.now() }, settings);
+    const found = await funnel(pipeline, { query: PAST_SEAT_QUERY, people: null }, { voyage, parse: parsingAs(pastSeat), clock: () => performance.now() }, settings);
 
     expect(found.people).toHaveLength(4);
-    const rerank = found.calls.filter((call) => call.model === "rerank-3");
-    expect(rerank).toHaveLength(1);
-    expect(rerank[0]?.inputTokens).toBeGreaterThan(0);
-    expect(found.reranked).toBe(2);
+    expect(found.people.map((person) => person.score)).toEqual(found.people.map((person) => person.score).toSorted((a, b) => b - a));
+    expect(found.calls.map((call) => call.model).toSorted()).toEqual(["claude-haiku-5-5", "voyage-4"]);
   });
 
-  it("reports the parse, embedding and rerank calls with their cost, and its latency", async () => {
+  it("reports the parse and embedding calls with their cost, and its latency", async () => {
     const result = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, { voyage, parse: parsingAs(pastSeat) });
 
-    expect(result.usage.calls.map((call) => call.model).toSorted()).toEqual(["claude-haiku-5-5", "rerank-3", "voyage-4"]);
+    expect(result.usage.calls.map((call) => call.model).toSorted()).toEqual(["claude-haiku-5-5", "voyage-4"]);
     expect(result.usage.costUsd).toBeCloseTo(result.usage.calls.reduce((sum, call) => sum + call.costUsd, 0), 12);
     expect(result.latencyMs).toBeGreaterThan(0);
   });
 
   it("times the slower branch less its own excluded wait, so a rate-limit wait in one hides no time in the other", async () => {
     let clock = 0;
-    // Parsing takes 3000 ms. The embedding waits 4000 ms for the rate limit, then takes 500 ms. The rerank takes 200 ms.
+    // Parsing takes 3000 ms. The embedding waits 4000 ms for the rate limit, then takes 500 ms.
     const parse: QueryParser = async (query) => {
       const parsed = await parsingAs([{ kind: "semantic", field: "relocation", value: ["Chicago"], mustHave: true }])(query);
       clock = 3000;
@@ -250,16 +248,11 @@ describe("the funnel", () => {
         clock = 4500;
         return { ...embedded, call: { ...embedded.call, excludedMs: 4000 } };
       },
-      rerank: async (query, documents) => {
-        const reranked = await voyage.rerank(query, documents);
-        clock += 200;
-        return { ...reranked, calls: reranked.calls.map((call) => ({ ...call, excludedMs: 0 })) };
-      },
     };
 
     const result = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, { voyage: timedVoyage, parse, clock: () => clock });
 
-    expect(result.latencyMs).toBe(3000 + 200);
+    expect(result.latencyMs).toBe(3000);
   });
 
   const spendRows = () => owner.selectFrom("spend").select(["model", "settled_at"]).orderBy("id").execute();
@@ -334,7 +327,7 @@ describe("the funnel", () => {
     return { checker, read };
   };
 
-  it("puts the checked people who pass every must-have first, by rerank score, then the rest in the funnel's order", async () => {
+  it("puts the checked people who pass every must-have first, then the rest, each in the funnel's order", async () => {
     const plain = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, { voyage, parse: parsingAs(pastSeat) });
     const order = ids(plain.people);
     const [first, second, third] = order;
@@ -386,15 +379,30 @@ describe("the funnel", () => {
     expect(arrived.length).toBeGreaterThan(0);
   });
 
-  it("checks only the reranked people, up to the depth the run sets", async () => {
-    const { checker, read } = checkingAs([]);
+  it("reviews in pages, in the funnel's order, until a set number of pages in a row has nobody passing", async () => {
+    const plain = await funnel(pipeline, { query: PAST_SEAT_QUERY, people: null }, { voyage, parse: parsingAs(pastSeat), clock: () => performance.now() });
+    const order = ids(plain.people);
+    const [a, b, c, d, e, f] = order;
+    if (a === undefined || b === undefined || c === undefined || d === undefined || e === undefined || f === undefined) throw new Error("The funnel found fewer than six people");
+    const { checker, read } = checkingAs([a, d]);
     const deps = { voyage, parse: parsingAs(pastSeat), checker, clock: () => performance.now() };
     const request = { query: PAST_SEAT_QUERY, limit: 10, people: null };
 
-    await fullFunnel(pipeline, request, deps, { ...FUNNEL_SETTINGS, rerankDepth: 3 }, 2);
-    await expect(fullFunnel(pipeline, request, deps, { ...FUNNEL_SETTINGS, rerankDepth: 3 }, 4)).rejects.toThrow("only 3 are reranked");
+    const result = await fullFunnel(pipeline, request, deps, undefined, { pageSize: 2, emptyPages: 1, depth: 500 });
 
-    expect(read[0]).toHaveLength(2);
+    expect(read.map((page) => page.map((record) => record.personId))).toEqual([[a, b], [c, d], [e, f]]);
+    expect(ids(result.people)).toEqual([a, d, b, c, ...order.slice(4)]);
+    expect(result.detail.checked.map((person) => person.personId)).toEqual([a, b, c, d, e, f]);
+    expect(result.detail.timing?.checkMs).toBe(3 * 2000);
+  });
+
+  it("stops reviewing at the review's depth", async () => {
+    const { checker, read } = checkingAs(Array.from({ length: 10 }, (_, i) => i + 1));
+    const deps = { voyage, parse: parsingAs(pastSeat), checker, clock: () => performance.now() };
+
+    await fullFunnel(pipeline, { query: PAST_SEAT_QUERY, limit: 10, people: null }, deps, undefined, { pageSize: 2, emptyPages: 1, depth: 3 });
+
+    expect(read.map((page) => page.length)).toEqual([2, 1]);
   });
 
   it("needs a criteria checker for a full funnel", async () => {

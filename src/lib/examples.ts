@@ -92,7 +92,7 @@ export async function makeExamples(
   if (commit.endsWith("-dirty")) throw new Error("The working tree has uncommitted changes: commit them, or set them aside, before making examples");
   // One untimed search first, as the benchmark does, so the first example's time does not include
   // opening the connection or reading tables from disk. It checks one person.
-  const warmUp = await search(pipeline, { pipeline: "full_funnel_haiku", query: WARM_UP_QUERY, limit: DEPTH, checkDepth: 1 }, searchDeps);
+  const warmUp = await search(pipeline, { pipeline: "full_funnel_haiku", query: WARM_UP_QUERY, limit: DEPTH, review: { pageSize: 1, emptyPages: 1, depth: 1 } }, searchDeps);
   log(`Warmed up with one untimed search, costing ${usd(warmUp.usage.costUsd)}.`);
   const examples: StoredExample[] = [];
   let spentUsd = 0;

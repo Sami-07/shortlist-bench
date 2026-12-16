@@ -3,23 +3,22 @@ import { z } from "zod";
 import type { PipelineDatabase } from "./db";
 import { FIRM_YEAR } from "./facts";
 import type { Criterion, CriterionField, QueryParser } from "./funnel-criteria";
-import { rerank, vector, type RankedPerson } from "./hybrid";
+import { vector, type RankedPerson } from "./hybrid";
 import type { ProviderCall } from "./spend";
 import type { Voyage } from "./voyage";
 
 // Everything about the funnel that can be tuned, in one place. A benchmark run saves it with its
 // settings. Tune on the dev briefs only.
 export const FunnelSettings = z.object({
-  // How many people each lane hands to the merge.
+  // How many people each lane hands to the merge, and how many merged people form the pool.
   structuredDepth: z.number(),
   notesDepth: z.number(),
-  // How many merged people form the pool, and how many of its top the reranker reorders.
   poolSize: z.number(),
-  rerankDepth: z.number(),
   // The constant in reciprocal rank fusion: each lane adds weight / (mergeK + rank), the notes lane
-  // with a weight of 1 and the structured lane with structuredWeight.
+  // with a weight of 1 and the structured lane with structuredWeight. Runs saved before the weight
+  // weighed the lanes equally.
   mergeK: z.number(),
-  structuredWeight: z.number(),
+  structuredWeight: z.number().default(1),
   // What a soft criterion adds to a work-history row's score in the structured lane when it
   // matches: mustHave or niceToHave. A company detail the record lacks adds unknownShare of that,
   // since it may match.
@@ -28,33 +27,31 @@ export const FunnelSettings = z.object({
 export type FunnelSettings = z.infer<typeof FunnelSettings>;
 
 export const FUNNEL_SETTINGS: FunnelSettings = {
-  structuredDepth: 200,
-  notesDepth: 200,
-  poolSize: 200,
-  rerankDepth: 100,
+  structuredDepth: 500,
+  notesDepth: 500,
+  poolSize: 500,
   mergeK: 60,
   structuredWeight: 2,
   boost: { mustHave: 1, niceToHave: 0.5, unknownShare: 0.5 },
 };
 
-export type FunnelRequest = { query: string; limit: number; people: number[] | null };
+export type FunnelRequest = { query: string; people: number[] | null };
 export type FunnelDeps = { voyage: Voyage; parse: QueryParser; clock: () => number };
 export type FunnelResult = {
-  // The reranked people first, best first, then the rest of the pool in merged order. A score is
-  // the reranker's for the first `reranked` people and the merge score after them.
+  // The pool, best first, each with their merge score.
   people: RankedPerson[];
-  reranked: number;
   criteria: Criterion[];
   // The people each lane found, in the lane's order.
   lanes: { structured: number[]; notes: number[] };
-  // What the search would take with no excluded waits: the slower of the two branches, then the
-  // merge and rerank.
+  // What the search would take with no excluded waits: the slower of the two branches, then the merge.
   latencyMs: number;
   calls: ProviderCall[];
 };
 
 // The funnel: parse the query into criteria for a structured lane while a notes lane searches the
-// whole query, then merge the two lanes into one pool and rerank the top of it.
+// whole query, then merge the two lanes into one pool. There is no reranker: on the dev briefs the
+// merged order put as many right people in the top 10 and 30 as the reranker's (docs/tuning.md), and
+// the full funnel's check reads every record it orders anyway.
 export async function funnel(
   db: Kysely<PipelineDatabase>,
   request: FunnelRequest,
@@ -88,7 +85,7 @@ export async function funnel(
   const structured = structuredBranch.value;
   const notes = notesBranch.value;
 
-  const ranking = await timed(deps.clock, async (calls) => {
+  const merged = await timed(deps.clock, async () => {
     // 3. Merge the lanes into one pool. A must-have about the firm's own past searches can be met
     // only by someone the firm has a past-search entry for, and those entries are the firm's own
     // complete records, so everyone else leaves the pool.
@@ -104,20 +101,15 @@ export async function funnel(
       const inPastSearches = new Set(searched.map((row) => row.person_id));
       pool = pool.filter((person) => inPastSearches.has(person.personId));
     }
-
-    // 4. Rerank the top of the pool; the rest of the pool follows in merged order.
-    const top = pool.slice(0, settings.rerankDepth).map((person) => ({ person_id: person.personId }));
-    const reranked = (await rerank(db, deps.voyage, query, top, calls)).map((row) => ({ personId: row.person_id, score: row.score }));
-    return { reranked: reranked.length, people: [...reranked, ...pool.slice(settings.rerankDepth)] };
+    return pool;
   });
 
   return {
-    people: ranking.value.people.slice(0, request.limit),
-    reranked: Math.min(ranking.value.reranked, request.limit),
+    people: merged.value,
     criteria: structured.value.criteria,
     lanes: { structured: structured.value.found.map((entry) => entry.personId), notes: notes.value },
-    latencyMs: Math.max(structured.latencyMs, notes.latencyMs) + ranking.latencyMs,
-    calls: [...structured.calls, ...notes.calls, ...ranking.calls],
+    latencyMs: Math.max(structured.latencyMs, notes.latencyMs) + merged.latencyMs,
+    calls: [...structured.calls, ...notes.calls],
   };
 }
 

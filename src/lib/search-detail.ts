@@ -41,7 +41,6 @@ export const CheckedPerson = z.object({
   personId: z.number(),
   // Place in the search's final ranking, from 1.
   rank: z.number(),
-  rerankScore: z.number(),
   outcome: CheckOutcome,
   problem: z.string().nullable(),
   // One per criterion, in the order of SearchDetail.criteria; empty unless checked.
@@ -54,9 +53,9 @@ export const SearchDetail = z.object({
   criteria: z.array(Criterion),
   // The people each lane found, in the lane's order.
   lanes: z.object({ structured: z.array(z.number()), notes: z.array(z.number()) }),
-  // Everyone sent to the criteria check, in rerank order. Empty for Funnel retrieval.
+  // Everyone sent to the criteria check, in the order it read them. Empty for Funnel retrieval.
   checked: z.array(CheckedPerson),
-  // Where a full funnel search's latency went: retrieval (parsing, both lanes, merge and rerank),
+  // Where a full funnel search's latency went: retrieval (parsing, both lanes and the merge),
   // reading the checked people's records, and the check. Funnel retrieval has none.
   timing: z.object({ retrievalMs: z.number(), readMs: z.number(), checkMs: z.number() }).optional(),
 });

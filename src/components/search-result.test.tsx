@@ -24,7 +24,6 @@ const person = (personId: number, name: string): ShownPerson => ({
 const checked = (personId: number, rank: number, rest: Partial<CheckedPerson>): CheckedPerson => ({
   personId,
   rank,
-  rerankScore: 0.5,
   outcome: "checked",
   problem: null,
   results: criteria.map(() => ({ pass: false, quote: null, source: null, partId: null, unproven: false })),

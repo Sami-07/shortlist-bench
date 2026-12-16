@@ -1,7 +1,7 @@
 import { sql, type Kysely } from "kysely";
 import type { PipelineDatabase } from "./db";
 import type { CriteriaChecker, PersonCheck } from "./criteria-check";
-import { fullFunnel } from "./full-funnel";
+import { fullFunnel, type Review } from "./full-funnel";
 import { funnel } from "./funnel";
 import type { QueryParser } from "./funnel-criteria";
 import { hybrid, rerank, vector, type RankedPerson } from "./hybrid";
@@ -36,8 +36,8 @@ export const HYBRID_LANE_DEPTH = 200;
 export const RERANK_DEPTH = 100;
 
 // people limits a search to those people, for a run on a sample; leave it out to search everyone.
-// checkDepth is how many reranked people a full funnel checks, CHECK_DEPTH when left out.
-export type SearchRequest = { pipeline: PipelineName; query: string; limit: number; people?: number[]; checkDepth?: number };
+// review is how a full funnel's criteria check reads the ranking, the fixed review when left out.
+export type SearchRequest = { pipeline: PipelineName; query: string; limit: number; people?: number[]; review?: Review };
 export type Usage = { costUsd: number; calls: ProviderCall[] };
 // latencyMs is how long the search would take without what each paid call's latency leaves out
 // (see ProviderCall): the rate limit comes from the account's tier and the ledger is our
@@ -78,14 +78,14 @@ export async function search(
   // The funnels run two branches at the same time, so they measure their own latency.
   if (request.pipeline === "funnel") {
     if (!parse) throw new Error("The Funnel retrieval pipeline needs a query parser");
-    const found = await funnel(db, { query: request.query, limit: request.limit, people }, { voyage: needVoyage(), parse, clock });
+    const found = await funnel(db, { query: request.query, people }, { voyage: needVoyage(), parse, clock });
     const detail = { criteria: found.criteria, lanes: found.lanes, checked: [] };
-    return { pipeline: "funnel", people: found.people, latencyMs: found.latencyMs, usage: usage(found.calls), detail };
+    return { pipeline: "funnel", people: found.people.slice(0, request.limit), latencyMs: found.latencyMs, usage: usage(found.calls), detail };
   }
   if (isFullFunnel(request.pipeline)) {
     const checker = checkers?.[request.pipeline];
     if (!parse || !checker) throw new Error(`The ${pipelineLabel(request.pipeline)} pipeline needs a query parser and a criteria checker`);
-    const found = await fullFunnel(db, { query: request.query, limit: request.limit, people }, { voyage: needVoyage(), parse, checker, onCheck, clock }, undefined, request.checkDepth);
+    const found = await fullFunnel(db, { query: request.query, limit: request.limit, people }, { voyage: needVoyage(), parse, checker, onCheck, clock }, undefined, request.review);
     return { pipeline: request.pipeline, people: found.people, latencyMs: found.latencyMs, usage: usage(found.calls), detail: found.detail };
   }
 

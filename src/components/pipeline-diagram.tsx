@@ -8,15 +8,12 @@ const FUSE: Stage = { name: "Fuse rankings", detail: "Reciprocal rank fusion of 
 const RERANK: Stage = { name: "Rerank", detail: "A reranker reads each of the top 100 people's whole record" };
 const CRITERIA: Stage = {
   name: "Criteria search",
-  detail: "A language model turns the search into criteria such as level, years and industry, matched against work history and company records",
-};
-const HYBRID: Stage = {
-  name: "Hybrid search",
-  detail: "Hybrid's fused keyword and vector rankings over every chunk, for the whole search with no criteria",
+  detail:
+    "A language model turns the search into criteria such as level, years and industry, matched against work history, company records and companies named in notes",
 };
 const MERGE: Stage = {
   name: "Merge rankings",
-  detail: "Reciprocal rank fusion of the criteria and hybrid rankings, so people found by both rank higher",
+  detail: "Reciprocal rank fusion of the criteria and vector rankings, the criteria ranking counting twice, so people found by both rank higher",
 };
 const CHECK_HAIKU: Stage = {
   name: "Criteria check (Haiku)",
@@ -33,9 +30,9 @@ const PIPELINE_STAGES: Record<PipelineName, Stage[][]> = {
   vector: [[VECTOR]],
   hybrid: [[KEYWORD, VECTOR], [FUSE]],
   hybrid_rerank: [[KEYWORD, VECTOR], [FUSE], [RERANK]],
-  funnel: [[CRITERIA, HYBRID], [MERGE], [RERANK]],
-  full_funnel_haiku: [[CRITERIA, HYBRID], [MERGE], [RERANK], [CHECK_HAIKU]],
-  full_funnel_sonnet: [[CRITERIA, HYBRID], [MERGE], [RERANK], [CHECK_SONNET]],
+  funnel: [[CRITERIA, VECTOR], [MERGE]],
+  full_funnel_haiku: [[CRITERIA, VECTOR], [MERGE], [CHECK_HAIKU]],
+  full_funnel_sonnet: [[CRITERIA, VECTOR], [MERGE], [CHECK_SONNET]],
 };
 
 // How the run's pipelines build on one another: each row is one pipeline and its stages. A stored

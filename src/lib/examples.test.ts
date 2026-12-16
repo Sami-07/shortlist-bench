@@ -25,7 +25,6 @@ const exampleOf = (briefId: string): StoredExample => ({
       {
         personId: 7,
         rank: 1,
-        rerankScore: 0.8,
         outcome: "checked",
         problem: null,
         results: [{ pass: true, quote: "would move to Singapore", source: { kind: "note", date: "2025-03-02" }, partId: "note 1", unproven: false }],
@@ -51,7 +50,6 @@ describe("the people an example shows", () => {
   const checkedAt = (personId: number, rank: number) => ({
     personId,
     rank,
-    rerankScore: 0.5,
     outcome: "checked" as const,
     problem: null,
     results: [],

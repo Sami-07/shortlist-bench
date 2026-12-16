@@ -2,7 +2,7 @@ import nextEnv from "@next/env";
 import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { BRIEFS } from "../src/lib/briefs";
-import { CHECK_DEPTH } from "../src/lib/full-funnel";
+import { REVIEWS } from "../src/lib/full-funnel";
 import { CHECK_SETTINGS, liveChecker } from "../src/lib/criteria-check";
 import { connectDatabase, type PipelineDatabase } from "../src/lib/db";
 import { readDatabaseUrl, readProviderEnv } from "../src/lib/env";
@@ -61,7 +61,7 @@ try {
   const checker = liveChecker({ fetch, apiKey: anthropicKey.value, ledger: owner, job, settings: CHECK_SETTINGS.haiku });
   const before = await jobSpentUsd(owner, job.name);
   console.log(
-    `Making ${briefs.length} examples, each checking up to ${CHECK_DEPTH} people on ${CHECK_SETTINGS.haiku.model}. ` +
+    `Making ${briefs.length} examples, each checking up to ${REVIEWS.fixed.depth} people on ${CHECK_SETTINGS.haiku.model}. ` +
       `The examples job has spent ${usd(before)} of its $${budget.toFixed(2)} budget.`,
   );
   const searchDeps = { voyage, parse, checkers: { full_funnel_haiku: checker } };

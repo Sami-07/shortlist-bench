@@ -66,7 +66,6 @@ describe("the check's agreement with the hidden facts", () => {
     const checked = (personId: number, outcome: CheckedPerson["outcome"], passes: boolean[]): CheckedPerson => ({
       personId,
       rank: personId,
-      rerankScore: 0.5,
       outcome,
       problem: null,
       results: passes.map(result),
