@@ -2,7 +2,7 @@ import type { Kysely } from "kysely";
 import { createHash, randomBytes } from "node:crypto";
 import type { Database } from "./db";
 
-// Access keys as the owner makes and revokes them through the owner login (pnpm access). The
+// Access keys as the owner makes and revokes them through the owner login (pnpm keys). The
 // website never reads the keys' table; it calls live search's functions (src/lib/live-search.ts).
 
 // A key is 32 random bytes, so it cannot be guessed and needs no slow hash: only its SHA-256 is

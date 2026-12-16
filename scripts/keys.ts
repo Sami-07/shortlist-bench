@@ -9,10 +9,10 @@ import { formatLatency, formatUsd } from "../src/lib/format";
 nextEnv.loadEnvConfig(process.cwd(), true);
 
 const usage =
-  "Usage: pnpm access create <label> [--site URL]   makes a key and prints its access link, once\n" +
-  "       pnpm access list                         every key, with today's searches (UTC) and the last one\n" +
-  "       pnpm access revoke <label>               turns a key off for good\n" +
-  "       pnpm access log [--label L] [--limit N]  the latest searches, newest first (default 50)";
+  "Usage: pnpm keys create <label> [--site URL]  makes a key and prints its access link, once\n" +
+  "       pnpm keys list                        every key, with today's searches (UTC) and the last one\n" +
+  "       pnpm keys revoke <label>              turns a key off for good\n" +
+  "       pnpm keys log [--label L] [--limit N] the latest searches, newest first (default 50)";
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
@@ -70,7 +70,7 @@ try {
       .groupBy("key.id")
       .orderBy("key.id")
       .execute();
-    if (keys.length === 0) console.log("No keys yet. Make one with: pnpm access create <label>");
+    if (keys.length === 0) console.log("No keys yet. Make one with: pnpm keys create <label>");
     for (const key of keys) {
       console.log(
         `${key.label}: ${key.active ? "active" : "revoked"}, ${key.today} of ${key.daily_limit} searches today (UTC), ` +
