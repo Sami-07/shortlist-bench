@@ -44,7 +44,15 @@ const budget = Number(values.budget);
 const spotCount = Number(values.spot);
 const listed = values.people?.split(",").map(Number) ?? [];
 const chosen = [values.sample, values.all, values.people !== undefined].filter(Boolean).length;
-if (chosen !== 1 || !(budget > 0) || !Number.isInteger(spotCount) || spotCount < 1 || !values.out || listed.some((id) => !Number.isInteger(id) || id < 1)) {
+if (
+  chosen !== 1 ||
+  (values.all && values.picks !== undefined) ||
+  !(budget > 0) ||
+  !Number.isInteger(spotCount) ||
+  spotCount < 1 ||
+  !values.out ||
+  listed.some((id) => !Number.isInteger(id) || id < 1)
+) {
   console.error(usage);
   process.exit(1);
 }

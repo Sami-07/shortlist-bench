@@ -212,7 +212,7 @@ export type ReadAlongside = { text: string; heldThen: { company: string; functio
 // Compares a reading with the note's plan: planned facts the reading lacks are lost, and facts it
 // holds that the plan does not are added. "Her current job" states no fact, but a reader of all of
 // a person's notes fills it in from another note, so a job that can only be the one held on the
-// note's date counts as no fact when the note names neither its company nor any level.
+// note's date counts as no fact when the note gives none of its company, level, scope or function.
 export function compareReading(reading: NoteReading, note: NoteInput, name: string, alongside?: ReadAlongside): Finding[] {
   const findings: Finding[] = [];
   const add = (kind: string, detail: string) => findings.push({ problem: "added", kind, detail });

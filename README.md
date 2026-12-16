@@ -118,12 +118,13 @@ implied without a company. A place the person would move to is read in the note'
 or country, and code maps it to a city only when nothing is left but that one city's names and joining words, so the
 reader needs no geography. Code compares that list with the plan, both ways, and a level it cannot tell counts as a
 failure; the writer's own words for a wanted role, such as "wants to lead finance next as a senior director", are not a
-step up. A job read with no function and no level, such as "her current job", states no fact. The reader sees all of a
-person's notes at once and sometimes fills a note's "where she is now" in with the job from another note, so the job
-the person held on the note's date does not count against a note that names neither its company nor any of its
-titles. The word scan lets a company detail said plainly use its own words once beside a detail meant to be put
-another way, such as a listed company's stage and ownership, and does not take a city's other name, such as
-Haight-Ashbury, for the company Ashbury Solutions. A person whose notes lose, add or change a fact is written again, up to ten writes (each read at most twice),
+step up. A job read with no function and no level, such as "her current job", states no fact when it names no company,
+or names the company of the job held on the note's date and can only be that job. The reader sees all of a person's
+notes at once and sometimes fills a note's "where she is now" in with the job from another note, so that job does not
+count against a note that gives none of its company, level, scope or function, in any words, outside the wanted role's
+own. The word scan lets a company detail said plainly use its own words once beside a detail meant to be put another
+way, in a sentence that names its company and not the other one, or for a listed company's stage and ownership, and
+does not take a city's other name, such as Haight-Ashbury, for the company Ashbury Solutions. A person whose notes lose, add or change a fact is written again, up to ten writes (each read at most twice),
 and then reported. Each write after the first gets the same prompt followed by one line per problem the checks found in
 the previous write, such as a lowercased name, a planned fact that did not come across or an added one; a line never
 quotes the plain words of a fact meant to be put another way, and a misread job or past search is named by its company
@@ -153,10 +154,11 @@ have changed are reported and never kept silently.
 
 A person whose ten writes all fail is reported and left without notes; a rerun does not pay for them again. With
 `--failed`, each such person among those chosen first has their saved writes checked again with the current checks,
-newest first: one that passes is accepted at no cost, or for the price of its reading when it never had one. If none
-passes they get one more round of ten writes, marked as round 2 in their raw file, each told what was wrong with the
-write before. Nobody else is written again, and a second round that fails is final: running `--failed` again pays
-nothing for them. Stopping and rerunning carries on the same round.
+newest first: one that passes is accepted at no cost, or for the price of its reading when it never had one. What the
+first check found is kept beside the new result. If none passes they get one more round of ten writes, marked as round
+2 in their raw file, each told what was wrong with the write before. Nobody else is written again, and once a second
+round has started the first round is never checked again, so a second round that fails is final: running `--failed`
+again pays nothing for them. Stopping and rerunning carries on the same round.
 
 Notes cost money, so `pnpm generate` keeps them: it replaces every other table the generator owns but leaves note
 chunks and the people they belong to, and refuses to run if the new firm would make any stored note wrong (another
@@ -192,7 +194,8 @@ often people were written again and why, the cost per person including readings,
 and writes a page that shows each note next to its planned facts, each marked plain or indirect with the instruction
 the writer was given for it, such as the one pay figure code picked inside the band. With `--all` it checks the whole
 firm instead: the word scan over every stored note and the spot check over a fixed random `--spot N` of them, each
-note's place in that choice drawn from its own random stream so the choice holds as notes are added. It prints who
+note's place in that choice drawn from its own random stream. The choice is fixed only once everyone's notes are
+stored: until then a note stored later can take the place of one chosen before. It prints who
 has all their planned notes and the findings, and lists each flagged note with its planned facts and the reason in
 `--out` for reading by hand. The spot check flagged about 14% of good sample notes, mostly reading talk about work as a
 hint, so read the flagged notes before quoting its share as a leak rate.
