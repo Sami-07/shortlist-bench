@@ -17,6 +17,8 @@ const t1 = BRIEFS.find((brief) => brief.id === "T1");
 if (!t1) throw new Error("T1 is not a brief");
 const rule = t1.rule;
 const MEI = 3;
+const NO_CLEAR_REASON =
+  "No note, stale profile or title variant hides what the brief asks: their record states it plainly. This pipeline saves only its top 100, so how far down it ranked them is not known.";
 const KESTREL_RECORD = "Kestrel Labs (fintech, Series B, venture-backed, $10-50M revenue, 50 to 199 people, HQ New York)";
 const KESTREL_LINE = "VP Engineering, Kestrel Labs (fintech, Series B, venture-backed, $10-50M revenue, 50 to 199 people, HQ New York), 2019 to 2022";
 
@@ -76,10 +78,41 @@ describe("working out a pipeline's misses", () => {
         name: "Mei Tanaka",
         headline: "CTO at Ochre Works",
         reason: "no_clear_reason",
-        detail: "Their profile states what the brief asks in plain words. This pipeline saves only its top 100, so how far down it ranked them is not known.",
+        detail: NO_CLEAR_REASON,
         evidence: [{ source: { kind: "profile" }, text: KESTREL_LINE }],
       },
     ]);
+  });
+
+  it("names a title variant when the past search the brief asks about is written in a variant title", async () => {
+    const d5 = BRIEFS.find((brief) => brief.id === "D5");
+    if (!d5?.rule.candidacy) throw new Error("D5 is not a brief about past searches");
+    // Rosa was a finalist, not placed, in the firm's one past search, for a VP Product.
+    const firm = structuredClone(fixture);
+    firm.searches = [{ id: 1, function: "Product", level: "VP", companyId: 4, year: 2020 }];
+    const rosa = firm.people[3];
+    const rosaProfile = firm.visible.people[3];
+    if (!rosa || !rosaProfile) throw new Error("Rosa is not in the fixture");
+    rosa.candidacies = [{ searchId: 1, stage: "finalist", reason: "timing" }];
+    const entry = (role: string) => [{ searchId: 1, year: 2020, text: `2020 · ${role} search for Umber Digital · final round, not placed: timing` }];
+    const misses = async (role: string) => {
+      rosaProfile.pastSearches = entry(role);
+      await writeFirm(owner, firm, BRIEFS);
+      const key = answerKey(d5.rule, firm);
+      expect(key).toEqual([4]);
+      const records = await readRecords(pipeline, key);
+      return workOutMisses({ rule: d5.rule, firm, ranking: [1, 2], answerKey: key, detail: null, truth: null, records, passHardFilters: new Set() });
+    };
+
+    const [variant] = await misses("Head of Product");
+    expect(variant?.reason).toBe("title_variant");
+    expect(variant?.detail).toBe('The past search the brief asks about is written "Head of Product" in their past-search entry, not "VP Product".');
+    expect(variant?.evidence).toEqual([{ source: { kind: "past_search", year: 2020 }, text: entry("Head of Product")[0]?.text }]);
+
+    await close();
+    ({ owner, pipeline, close } = await openTestDatabases());
+    const [plain] = await misses("VP Product");
+    expect(plain?.reason).toBe("no_clear_reason");
   });
 
   it("names a title variant when the job's row is not written in its plain title", async () => {
@@ -201,7 +234,7 @@ describe("saving a run's misses", () => {
         name: "Mei Tanaka",
         headline: "CTO at Ochre Works",
         reason: "no_clear_reason",
-        detail: "Their profile states what the brief asks in plain words. This pipeline saves only its top 100, so how far down it ranked them is not known.",
+        detail: NO_CLEAR_REASON,
         evidence: [{ source: { kind: "profile" }, text: KESTREL_LINE }],
       },
     ]);

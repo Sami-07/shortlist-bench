@@ -23,7 +23,8 @@ const CUTOFF = 100;
 // 3. stale_title: the job the brief asks about is their newest, missing from their work history
 //    and headline; only a note tells of it.
 // 4. note_only: some fact the brief tests is stated only in a note.
-// 5. title_variant: the job's row is written in a variant title, not the plain one.
+// 5. title_variant: every place that writes a title the brief tests, a job's row or a past
+//    search's role, writes a variant of it, not the plain one.
 // 6. no_clear_reason: none of these.
 // check_wrong is the reason for someone a full funnel did put in its top 100 but whose criteria
 // check failed them on a must-have that is true, so they are not misses by recall.
@@ -59,10 +60,22 @@ export type MissInput = {
   passHardFilters: Set<number>;
 };
 
+type MissRow = Insertable<Database["bench.miss"]>;
+
 // Works out the misses of every search in a finished run and saves them in place of any it had,
-// touching no other run. Free: it reads the saved run, the firm's hidden facts and the visible
-// record, which must be the run's own, and calls no provider. Returns how many it saved.
+// touching no other run. Returns how many it saved.
 export async function saveMisses(db: { owner: Kysely<Database>; pipeline: Kysely<PipelineDatabase> }, runId: number, firm: Firm): Promise<number> {
+  const rows = await workOutRunMisses(db, runId, firm);
+  await db.owner.transaction().execute(async (trx) => {
+    await trx.deleteFrom("bench.miss").where("run_id", "=", runId).execute();
+    for (let i = 0; i < rows.length; i += 500) await trx.insertInto("bench.miss").values(rows.slice(i, i + 500)).execute();
+  });
+  return rows.length;
+}
+
+// The misses of every search in a finished run, as rows to save. Free: it reads the saved run, the
+// firm's hidden facts and the visible record, which must be the run's own, and calls no provider.
+export async function workOutRunMisses(db: { owner: Kysely<Database>; pipeline: Kysely<PipelineDatabase> }, runId: number, firm: Firm): Promise<MissRow[]> {
   const { owner, pipeline } = db;
   const run = await readRun(owner, runId);
   if (!run) throw new Error(`Run ${runId} does not exist`);
@@ -78,7 +91,7 @@ export async function saveMisses(db: { owner: Kysely<Database>; pipeline: Kysely
     .select(["brief_id", "pipeline", "answer_key_size", "ranked_person_ids", "detail", "criteria_truth"])
     .where("run_id", "=", runId)
     .execute();
-  const rows: Insertable<Database["bench.miss"]>[] = [];
+  const rows: MissRow[] = [];
   for (const brief of settings.briefs) {
     const rule = BRIEFS.find((known) => known.id === brief.id && known.sentence === brief.sentence)?.rule;
     if (!rule) throw new Error(`Brief ${brief.id} has changed since run ${runId}, or this code does not have it`);
@@ -105,11 +118,7 @@ export async function saveMisses(db: { owner: Kysely<Database>; pipeline: Kysely
       );
     }
   }
-  await owner.transaction().execute(async (trx) => {
-    await trx.deleteFrom("bench.miss").where("run_id", "=", runId).execute();
-    for (let i = 0; i < rows.length; i += 500) await trx.insertInto("bench.miss").values(rows.slice(i, i + 500)).execute();
-  });
-  return rows.length;
+  return rows;
 }
 
 // The saved misses of one search of a run, through the site's login, by person.
@@ -145,6 +154,7 @@ export function workOutMisses(input: MissInput): Miss[] {
 }
 
 type Why = { reason: MissReason; detail: string };
+const PLAIN = "No note, stale profile or title variant hides what the brief asks: their record states it plainly.";
 
 function missReason({ rule, firm, detail, passHardFilters }: MissInput, personId: number, facts: TestedFact[]): Why {
   if (detail) {
@@ -173,26 +183,44 @@ function missReason({ rule, firm, detail, passHardFilters }: MissInput, personId
     return { reason: "note_only", detail: `Only a note states ${[...new Set(told)].join(" and ")}.` };
   }
 
+  // Each place in the record that writes a title the brief tests: a job's row, or the role of a
+  // past search. The generator writes a title in its plain form or one of its variants.
   const person = firm.people[personId - 1];
   const visible = firm.visible.people[personId - 1];
-  const testsTitle = rule.seat?.function !== undefined || rule.seat?.levels !== undefined;
-  const rows = (seatFact?.ways ?? []).flatMap((way) => (way[0]?.kind === "row" ? [way[0].seat] : []));
-  const titles = rows.map((seat) => {
-    const held = person?.seats[seat];
-    const row = visible?.workHistory[seat];
-    if (!held || !row) throw new Error(`Person ${personId} has no seat or row ${seat + 1}`);
-    return { written: row.title, plain: titleVariants(held.function, held.level)[0] };
-  });
+  if (!person || !visible) throw new Error(`Person ${personId} is not in the firm`);
+  const testsJob = rule.seat?.function !== undefined || rule.seat?.levels !== undefined;
+  const testsSearch = rule.candidacy?.search.function !== undefined || rule.candidacy?.search.level !== undefined;
+  const titles = facts
+    .flatMap((fact) => fact.ways.flat())
+    .flatMap((support) => {
+      if (support.kind === "row" && testsJob) {
+        const held = person.seats[support.seat];
+        const row = visible.workHistory[support.seat];
+        if (!held || !row) throw new Error(`Person ${personId} has no seat or row ${support.seat + 1}`);
+        return [{ what: "job", where: "work history", written: row.title, plain: titleVariants(held.function, held.level)[0] }];
+      }
+      if (support.kind === "past_search" && testsSearch) {
+        const search = firm.searches.find((known) => known.id === support.searchId);
+        const entry = visible.pastSearches.find((known) => known.searchId === support.searchId);
+        if (!search || !entry) throw new Error(`Person ${personId} has no past search ${support.searchId}`);
+        const variants = titleVariants(search.function, search.level);
+        // No variant of a role holds another of the same role, so the one in the entry is the role.
+        const written = variants.find((variant) => entry.text.includes(variant));
+        if (!written) throw new Error(`The past-search entry of person ${personId} for search ${search.id} names no title of its role`);
+        return [{ what: "past search", where: "past-search entry", written, plain: variants[0] }];
+      }
+      return [];
+    });
   const [first] = titles;
-  if (testsTitle && first && titles.every((title) => title.written !== title.plain)) {
-    return { reason: "title_variant", detail: `The job the brief asks about is written "${first.written}" in their work history, not "${first.plain}".` };
+  if (first && titles.every((title) => title.written !== title.plain)) {
+    return { reason: "title_variant", detail: `The ${first.what} the brief asks about is written "${first.written}" in their ${first.where}, not "${first.plain}".` };
   }
 
   return {
     reason: "no_clear_reason",
     detail: detail
-      ? "Their profile states what the brief asks in plain words, but neither of the funnel's lanes found them."
-      : `Their profile states what the brief asks in plain words. This pipeline saves only its top ${CUTOFF}, so how far down it ranked them is not known.`,
+      ? `${PLAIN} Neither of the funnel's lanes found them.`
+      : `${PLAIN} This pipeline saves only its top ${CUTOFF}, so how far down it ranked them is not known.`,
   };
 }
 
