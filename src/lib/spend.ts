@@ -13,6 +13,9 @@ export const ProviderCall = z.object({
   model: z.string(),
   inputTokens: z.number(),
   outputTokens: z.number(),
+  // Of inputTokens, those read from and written to Anthropic's prompt cache. Other calls have none.
+  cacheReadTokens: z.number().optional(),
+  cacheWriteTokens: z.number().optional(),
   costUsd: z.number(),
   latencyMs: z.number(),
   excludedMs: z.number(),
@@ -54,6 +57,17 @@ export async function paidCall<T>(
   call: PaidCallSpec,
   run: () => Promise<{ value: T; costUsd: number }>,
 ): Promise<T> {
+  const reservationId = await reserveSpend(db, job, call);
+  // If run() throws, the reservation stays counted at its maximum: we cannot tell whether the
+  // provider billed a call that failed part way.
+  const { value, costUsd } = await run();
+  await settleSpend(db, job, call, reservationId, costUsd);
+  return value;
+}
+
+// The first half of paidCall, for a call that outlives the process that made it, such as a batch:
+// it reserves maxCostUsd and returns the reservation's id, to settle later with settleSpend.
+export async function reserveSpend(db: Kysely<Database>, job: Job, call: PaidCallSpec): Promise<number> {
   const cap = PROVIDER_CAP_USD[call.provider] ?? null;
   const { rows } = await retryOnLostConnection(
     () => sql<{ reservation_id: number | null; provider_spent_usd: number; job_spent_usd: number }>`
@@ -73,13 +87,16 @@ export async function paidCall<T>(
       `Stopped before a ${call.model} call that could cost up to ${usd(call.maxCostUsd)}: ${reason}`,
     );
   }
+  return reservation.reservation_id;
+}
 
-  // If run() throws, the reservation stays counted at its maximum: we cannot tell whether the
-  // provider billed a call that failed part way.
-  const { value, costUsd } = await run();
+// Replaces a reservation with the call's actual cost and prints the job's running total.
+export async function settleSpend(db: Kysely<Database>, job: Job, call: PaidCallSpec, reservationId: number, costUsd: number): Promise<void> {
   try {
-    const id = reservation.reservation_id;
-    await retryOnLostConnection(() => db.updateTable("spend").set({ cost_usd: costUsd, settled_at: new Date() }).where("id", "=", id).execute(), job.sleep);
+    await retryOnLostConnection(
+      () => db.updateTable("spend").set({ cost_usd: costUsd, settled_at: new Date() }).where("id", "=", reservationId).execute(),
+      job.sleep,
+    );
   } catch (error) {
     throw new Error(`A ${call.model} call was made but its cost could not be recorded in the spend ledger; it stays counted at its maximum`, {
       cause: error,
@@ -92,7 +109,8 @@ export async function paidCall<T>(
     );
   }
 
-  if (job.quiet) return value;
+  if (job.quiet) return;
+  const cap = PROVIDER_CAP_USD[call.provider] ?? null;
   const jobTotal = await jobSpentUsd(db, job.name);
   const providerTotal = await spentUsd(db, call.provider);
   const capText = cap === null ? "" : ` of ${budget(cap)}`;
@@ -100,7 +118,6 @@ export async function paidCall<T>(
     `[${job.name}] spent ${usd(jobTotal)} of ${budget(job.budgetUsd)} job budget; ` +
       `${call.provider} total ${usd(providerTotal)}${capText}`,
   );
-  return value;
 }
 
 export function spentUsd(db: Kysely<Database>, provider: PaidProvider): Promise<number> {
