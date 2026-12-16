@@ -557,11 +557,11 @@ and "heads of product" is VP or SVP. Two checks keep them apart from the dev and
 checks in code that no search shares a rule part with a brief (its relocation, availability, pay, job wanted next or
 past search condition is never a brief's), and that neither the people a search matches nor the people its job criteria
 match overlap a brief's by half or more. A reader who can see the briefs also compared each search with them by
-meaning.
+meaning, and the searches too near in meaning to a brief were replaced.
 
 **Pairs.** A pair is one person and one criterion; one call judges a person against all three criteria of a search.
 For each criterion, `drawJudgeCases` takes two people who fail only that criterion (near-misses) and two who meet only
-it, so each field is about as often true as false: 163 calls and 489 pairs, 246 true and 243 false (`pnpm judge
+it, so each field is about as often true as false: 158 calls and 474 pairs, 238 true and 236 false (`pnpm judge
 --plan`). The people are a fixed shuffle by the firm's seed. Truth is `criteriaTruth` on the hidden facts; a person
 whose truth on a criterion cannot be told is never drawn, nor one whose visible record cannot show it (`recordShows`):
 a job criterion needs every job they held in the profile or a stored note, a true company detail needs the CRM record or
@@ -592,10 +592,10 @@ of making another, and reads every answered Hive call instead of paying for it a
 answer, such as one in flight when the run was killed, is made again. Each trial size is its own ledger job and
 folder, so a trial of another size pays for its own calls and its cost is not mixed with another's.
 
-**Trial (2026-12-17), before five searches were replaced.** Haiku on 10 calls cost $0.0019, Sonnet on 3 $0.0072,
-DeepSeek on 10 $0.0073. Projected for all 163 calls: Haiku about $0.03, Sonnet about $0.39, DeepSeek about $0.12, with
+**Trial (2026-12-17), on the searches as they were then.** Haiku on 10 calls cost $0.0019, Sonnet on 3 $0.0072,
+DeepSeek on 10 $0.0073. Projected for all 158 calls: Haiku about $0.03, Sonnet about $0.38, DeepSeek about $0.11, with
 a median DeepSeek call of 5.8 seconds (90th percentile 15.2) and about two minutes for all its calls. A batch of 10 took
-about seven minutes. The ledger reserves each batch's most before it starts, $0.30 for Haiku and $4.33 for Sonnet, so
+about seven minutes. The ledger reserves each batch's most before it starts, $0.29 for Haiku and $4.19 for Sonnet, so
 their budgets must cover that, though both spend far less.
 
 ## Deploying on Vercel
