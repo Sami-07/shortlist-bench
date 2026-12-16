@@ -315,20 +315,26 @@ describe("live search's budgets", () => {
 });
 
 describe("running a live search", () => {
-  it("streams the criteria, the people found, then the result with its time and cost, and logs the search", async () => {
+  it("streams the criteria, the people found, each person's check as it ends, then the result with its time and cost, and logs the search", async () => {
     const { owner, key, deps, close } = await setUp();
 
     const events = await search(deps, key);
 
-    expect(events.map((event) => event.stage)).toEqual(["criteria", "people", "done"]);
-    const [criteria, people, done] = events;
+    expect(events.map((event) => event.stage)).toEqual(["criteria", "people", "check", "check", "check", "check", "done"]);
+    const [criteria, people] = events;
+    const done = events.at(-1);
     expect(criteria).toEqual({ stage: "criteria", criteria: [{ kind: "structured", field: "industry", value: ["fintech"], mustHave: true }] });
     if (people?.stage !== "people" || done?.stage !== "done") throw new Error("The stages came out of order");
     // Vector ranks everyone with an embedded chunk, so all four people of the fixture are found.
     expect(people.people.map((person) => person.name).toSorted()).toEqual(["Amara Okafor", "Lars Jensen", "Mei Tanaka", "Rosa Silva"]);
     expect(people.people.find((person) => person.name === "Mei Tanaka")?.headline).toBe("CTO at Ochre Works");
     expect(done.detail.checked.map((person) => person.outcome)).toEqual(["checked", "checked", "checked", "checked"]);
-    expect(done.shown.toSorted()).toEqual(people.people.map((person) => person.personId).toSorted());
+    const checks = events.flatMap((event) => (event.stage === "check" ? [event.check] : []));
+    expect(checks.map((check) => check.personId).toSorted()).toEqual(people.people.map((person) => person.personId).toSorted());
+    for (const check of checks) {
+      const final = done.detail.checked.find((person) => person.personId === check.personId);
+      expect(final).toMatchObject({ outcome: check.outcome, results: check.results, passesMustHaves: check.passesMustHaves });
+    }
     const costUsd = done.usage.reduce((sum, call) => sum + call.costUsd, 0);
     expect(costUsd).toBeGreaterThan(0);
 

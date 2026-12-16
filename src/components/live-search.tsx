@@ -1,15 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { CriteriaChips, Part, PersonRow, RankedPeople, SearchCost } from "@/components/search-result";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { CriteriaChips, Part, PersonRow, SearchCost } from "@/components/search-result";
 import type { ShownPerson } from "@/lib/examples";
 import { formatLatency, formatUsd } from "@/lib/format";
 import type { Criterion } from "@/lib/funnel-criteria";
-import type { LiveEvent } from "@/lib/live-search";
+import type { LiveCheck, LiveEvent } from "@/lib/live-search";
 
 // The search box for a visitor whose access link unlocked live search. It sends the search to
-// /api/search and draws each stage as the server streams it: the criteria, the people found, then
-// the ranking with its time and cost. Only types come from the server's modules.
+// /api/search and draws each stage as the server streams it: the criteria, the people to check,
+// each person's check as it ends, then the final ranking with its time and cost. Only types come
+// from the server's modules.
 
 type Done = Extract<LiveEvent, { stage: "done" }>;
 type Search = {
@@ -17,6 +18,7 @@ type Search = {
   running: boolean;
   criteria: Criterion[] | null;
   people: ShownPerson[] | null;
+  checks: Record<number, LiveCheck>;
   done: Done | null;
   problem: string | null;
 };
@@ -33,6 +35,15 @@ export function LiveSearch({ dailySearches }: { dailySearches: number }) {
   const running = useRef<AbortController | null>(null);
   // Leaving the page stops the search, and the server then starts no new paid call.
   useEffect(() => () => running.current?.abort(), []);
+  // The final ranking moves the rows. The open row nearest the top of the screen is noted before
+  // it, and scrolled back to the same place after, so the page does not jump under a reader.
+  const reading = useRef<{ row: Element; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const kept = reading.current;
+    if (!kept) return;
+    reading.current = null;
+    window.scrollBy(0, kept.row.getBoundingClientRect().top - kept.top);
+  }, [search]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -40,7 +51,7 @@ export function LiveSearch({ dailySearches }: { dailySearches: number }) {
     const query = String(new FormData(event.currentTarget).get("query") ?? "");
     const stop = new AbortController();
     running.current = stop;
-    let current: Search = { query, running: true, criteria: null, people: null, done: null, problem: null };
+    let current: Search = { query, running: true, criteria: null, people: null, checks: {}, done: null, problem: null };
     const show = (next: Partial<Search>) => {
       current = { ...current, ...next };
       setSearch(current);
@@ -80,7 +91,12 @@ export function LiveSearch({ dailySearches }: { dailySearches: number }) {
           }
           if (event.stage === "criteria") show({ criteria: event.criteria });
           else if (event.stage === "people") show({ people: event.people });
-          else if (event.stage === "done") show({ done: event, running: false });
+          else if (event.stage === "check") show({ checks: { ...current.checks, [event.check.personId]: event.check } });
+          else if (event.stage === "done") {
+            const row = [...document.querySelectorAll("#live-people details[open]")].find((open) => open.getBoundingClientRect().bottom > 0);
+            reading.current = row ? { row, top: row.getBoundingClientRect().top } : null;
+            show({ done: event, running: false });
+          }
           else show({ problem: event.message, running: false });
         }
       }
@@ -131,7 +147,20 @@ export function LiveSearch({ dailySearches }: { dailySearches: number }) {
 }
 
 function LiveResult({ search }: { search: Search }) {
-  const { criteria, people, done } = search;
+  const { criteria, people, checks, done } = search;
+  // While checks arrive the rows keep the order they were sent to the check in, and each fills in
+  // as its check ends; once the search is done they take the final ranking's order.
+  const rows = !people
+    ? []
+    : !done
+      ? people.map((person) => ({ person, result: checks[person.personId] ?? null }))
+      : done.detail.checked
+          .toSorted((a, b) => a.rank - b.rank)
+          .map((result) => {
+            const person = people.find((candidate) => candidate.personId === result.personId);
+            if (!person) throw new Error(`Person ${result.personId} is in the ranking but was not sent with the people found`);
+            return { person, result };
+          });
   return (
     <article aria-labelledby="live-sentence" className="mt-12 wrap-break-word">
       <h2 id="live-sentence" className="text-2xl font-semibold tracking-tight text-balance">
@@ -153,12 +182,12 @@ function LiveResult({ search }: { search: Search }) {
       )}
       {criteria && people && (
         <Part title={done ? "Who it found" : "People to check"}>
-          {done ? (
-            <RankedPeople criteria={criteria} checked={done.detail.checked} people={shownPeople(people, done.shown)} />
+          {people.length === 0 ? (
+            <p className="text-muted-foreground">The search found nobody to check.</p>
           ) : (
-            <ol className="border-t">
-              {people.map((person, i) => (
-                <PersonRow key={person.personId} criteria={criteria} rank={i + 1} person={person} result={null} />
+            <ol id="live-people" className="border-t">
+              {rows.map(({ person, result }, i) => (
+                <PersonRow key={person.personId} criteria={criteria} rank={i + 1} person={person} result={result} />
               ))}
             </ol>
           )}
@@ -176,18 +205,10 @@ function LiveResult({ search }: { search: Search }) {
 function stageWords({ running, criteria, people, done }: Search): string {
   if (done) {
     const costUsd = done.usage.reduce((sum, call) => sum + call.costUsd, 0);
-    return `Done in ${formatLatency(done.latencyMs)} for ${formatUsd(costUsd)}.`;
+    return `Done in ${formatLatency(done.latencyMs)} for ${formatUsd(costUsd)}. Every check has ended, and the people below are now in the final ranking.`;
   }
   if (!running) return criteria ? "The search stopped." : "The search did not run.";
   if (people) return `${people.length === 1 ? "1 person" : `${people.length} people`} to check. Checking each against the criteria…`;
   if (criteria) return "Read the search into criteria. Finding people…";
   return "Reading the search into criteria…";
-}
-
-function shownPeople(people: ShownPerson[], shown: number[]): ShownPerson[] {
-  return shown.map((personId) => {
-    const person = people.find((candidate) => candidate.personId === personId);
-    if (!person) throw new Error(`Person ${personId} is in the ranking but was not sent with the people found`);
-    return person;
-  });
 }

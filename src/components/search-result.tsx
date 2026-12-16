@@ -84,7 +84,7 @@ export function PersonRow({
   criteria: Criterion[];
   rank: number;
   person: ShownPerson;
-  result: CheckedPerson | null;
+  result: Pick<CheckedPerson, "outcome" | "problem" | "results" | "passesMustHaves"> | null;
   open?: boolean;
 }) {
   const status =

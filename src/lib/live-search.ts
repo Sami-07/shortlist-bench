@@ -2,11 +2,12 @@ import { sql, type Kysely } from "kysely";
 import { hashKey } from "./access-keys";
 import { DEPTH } from "./bench";
 import { CHECK_SETTINGS, liveChecker, type CriteriaChecker } from "./criteria-check";
+import { passesMustHaves } from "./full-funnel";
 import type { LiveDatabase, LiveSearchOutcome, PipelineDatabase } from "./db";
-import { SHOWN_PEOPLE, type ShownPerson } from "./examples";
+import type { ShownPerson } from "./examples";
 import { QueryParseError, queryParser, type Criterion, type QueryParser } from "./funnel-criteria";
 import { search } from "./pipelines";
-import type { SearchDetail } from "./search-detail";
+import type { CheckedPerson, SearchDetail } from "./search-detail";
 import { BudgetExceededError, type Job, type ProviderCall } from "./spend";
 import type { VisibleRecord } from "./visible-record";
 import { voyageClient } from "./voyage";
@@ -107,13 +108,17 @@ export function errorKind(error: unknown): string {
   return "code" in error ? `${error.name} ${String(error.code)}` : error.name;
 }
 
+// One person's check as soon as it ends, before the search has its final ranking.
+export type LiveCheck = Pick<CheckedPerson, "personId" | "outcome" | "problem" | "results" | "passesMustHaves">;
+
 // What the page is sent, one line of JSON each, in this order: the criteria read from the query,
-// the people found and sent to the criteria check, then the result, or a sentence saying why the
-// search stopped. shown lists the people to show, in the final ranking's order.
+// the people found and sent to the criteria check, each person's check as it ends, in any order,
+// then the result, or a sentence saying why the search stopped.
 export type LiveEvent =
   | { stage: "criteria"; criteria: Criterion[] }
   | { stage: "people"; people: ShownPerson[] }
-  | { stage: "done"; detail: SearchDetail; shown: number[]; latencyMs: number; usage: ProviderCall[] }
+  | { stage: "check"; check: LiveCheck }
+  | { stage: "done"; detail: SearchDetail; latencyMs: number; usage: ProviderCall[] }
   | { stage: "failed"; message: string };
 
 export type LiveSearchDeps = {
@@ -159,16 +164,18 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
   const parse = queryParser({ fetch: deps.fetch, apiKey: deps.anthropicKey, ledger, job });
   const checker = liveChecker({ fetch: deps.fetch, apiKey: deps.anthropicKey, ledger, job, settings: CHECK_SETTINGS.haiku });
   // The parser and the checker are wrapped only to send their stage as soon as it ends.
+  let criteria: Criterion[] = [];
   const parseAndSend: QueryParser = async (query) => {
     const parsed = await parse(query);
-    emit({ stage: "criteria", criteria: parsed.criteria });
+    criteria = parsed.criteria;
+    emit({ stage: "criteria", criteria });
     return parsed;
   };
   const checkAndSend: CriteriaChecker = {
     settings: checker.settings,
-    async check(query, criteria, records) {
+    async check(query, checkedCriteria, records, onCheck) {
       emit({ stage: "people", people: await withHeadlines(deps.pipeline, records) });
-      return checker.check(query, criteria, records);
+      return checker.check(query, checkedCriteria, records, onCheck);
     },
   };
 
@@ -182,14 +189,11 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
         voyage: voyageClient({ fetch: deps.fetch, apiKey: deps.voyageKey, ledger, job, tier: VOYAGE_TIER }),
         parse: parseAndSend,
         checkers: { full_funnel_haiku: checkAndSend },
+        onCheck: (check) => emit({ stage: "check", check: { ...check, passesMustHaves: passesMustHaves(criteria, check) } }),
       },
     );
     if (!result.detail) throw new Error("The full funnel returned no criteria check");
-    const shown = result.detail.checked
-      .toSorted((a, b) => a.rank - b.rank)
-      .slice(0, SHOWN_PEOPLE)
-      .map((person) => person.personId);
-    emit({ stage: "done", detail: result.detail, shown, latencyMs: result.latencyMs, usage: result.usage.calls });
+    emit({ stage: "done", detail: result.detail, latencyMs: result.latencyMs, usage: result.usage.calls });
     outcome = "done";
     latencyMs = result.latencyMs;
   } catch (error) {
