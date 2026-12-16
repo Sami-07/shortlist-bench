@@ -19,6 +19,7 @@ function runOf(briefs: Brief[], sizes: Record<string, number>, scores: Record<st
         briefId,
         pipeline,
         answerKeySize: sizes[briefId] ?? 0,
+        foundInTop100: Math.round(recall * (sizes[briefId] ?? 0)),
         recallAt100: recall,
         precisionAt10: p10,
         precisionAt30: 0,

@@ -17,11 +17,16 @@ import type { Voyage } from "./voyage";
 // How many people each pipeline returns per brief: recall is measured in the top 100.
 export const DEPTH = 100;
 
+// How many of the answer key appear in the top k of the ranking.
+export function foundIn(k: number, ranking: number[], answerKey: number[]): number {
+  const top = new Set(ranking.slice(0, k));
+  return answerKey.filter((id) => top.has(id)).length;
+}
+
 // Share of the answer key that appears in the top k of the ranking.
 export function recallAt(k: number, ranking: number[], answerKey: number[]): number {
   if (answerKey.length === 0) throw new Error("Recall is undefined for an empty answer key");
-  const top = new Set(ranking.slice(0, k));
-  return answerKey.filter((id) => top.has(id)).length / answerKey.length;
+  return foundIn(k, ranking, answerKey) / answerKey.length;
 }
 
 // Share of the top k places that hold an answer-key person. A ranking shorter than k counts its
@@ -279,6 +284,7 @@ async function runSearches({ owner, pipeline, voyage, parse, checkers, hidden }:
         const result = await search(pipeline, request, { voyage, parse, checkers });
         const ranking = result.people.map((person) => person.personId);
         const scores = {
+          found_in_top_100: foundIn(100, ranking, key),
           recall_at_100: recallAt(100, ranking, key),
           precision_at_10: precisionAt(10, ranking, key),
           precision_at_30: precisionAt(30, ranking, key),
@@ -393,6 +399,7 @@ export type PublishedRun = {
     briefId: string;
     pipeline: string;
     answerKeySize: number;
+    foundInTop100: number;
     recallAt100: number;
     precisionAt10: number;
     precisionAt30: number;
@@ -425,6 +432,7 @@ export async function readPublishedRun(site: Kysely<SiteDatabase>): Promise<Publ
       briefId: row.brief_id,
       pipeline: row.pipeline,
       answerKeySize: row.answer_key_size,
+      foundInTop100: row.found_in_top_100,
       recallAt100: row.recall_at_100,
       precisionAt10: row.precision_at_10,
       precisionAt30: row.precision_at_30,

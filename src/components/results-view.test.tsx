@@ -25,6 +25,7 @@ function runOf(pipelines: string[], people: number[] | null = null): PublishedRu
       briefId: "T1",
       pipeline,
       answerKeySize: 12,
+      foundInTop100: 10,
       recallAt100: 0.8,
       precisionAt10: 0.4,
       precisionAt30: 0.2,

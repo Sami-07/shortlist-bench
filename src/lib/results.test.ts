@@ -21,6 +21,7 @@ function runOf(briefs: Brief[], scores: Record<string, Record<string, Score>>): 
         briefId,
         pipeline,
         answerKeySize: 12,
+        foundInTop100: Math.round(score.recall * 12),
         recallAt100: score.recall,
         precisionAt10: score.p10,
         precisionAt30: score.p30 ?? 0,
@@ -208,9 +209,9 @@ describe("readRunExtras", () => {
       .returning("id")
       .executeTakeFirstOrThrow();
     await sql`
-      insert into bench.result (run_id, brief_id, pipeline, answer_key_size, recall_at_100, precision_at_10,
-        precision_at_30, latency_ms, cost_usd, ranked_person_ids)
-      values (${id}, 'T1', 'keyword', 1, 1, 0.1, 0.1, 5, 0, '{}')
+      insert into bench.result (run_id, brief_id, pipeline, answer_key_size, found_in_top_100, recall_at_100,
+        precision_at_10, precision_at_30, latency_ms, cost_usd, ranked_person_ids)
+      values (${id}, 'T1', 'keyword', 1, 1, 1, 0.1, 0.1, 5, 0, '{}')
     `.execute(owner);
     return id;
   };

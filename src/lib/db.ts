@@ -97,6 +97,7 @@ interface BenchTables {
     brief_id: string;
     pipeline: string;
     answer_key_size: number;
+    found_in_top_100: number;
     recall_at_100: number;
     precision_at_10: number;
     precision_at_30: number;
@@ -696,9 +697,14 @@ const migrations: Record<string, Migration> = {
   },
   // Who each search missed and why, worked out by the scorer from hidden facts and saved here, so
   // the site can show it without reading hidden facts. One row per person: someone outside the top
-  // 100, or someone a full funnel's check wrongly failed inside it.
+  // 100, or someone a full funnel's check wrongly failed inside it. Each result also saves how many
+  // of its answer key it found in its top 100; for results saved before, recall is that number over
+  // the answer key's size, so rounding it back is exact.
   "0011_misses": {
     async up(db) {
+      await sql`alter table bench.result add column found_in_top_100 integer`.execute(db);
+      await sql`update bench.result set found_in_top_100 = round(recall_at_100 * answer_key_size)`.execute(db);
+      await sql`alter table bench.result alter column found_in_top_100 set not null`.execute(db);
       await sql`
         create table bench.miss (
           run_id integer not null,

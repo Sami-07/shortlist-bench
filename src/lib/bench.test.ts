@@ -1,6 +1,6 @@
 import { sql, type Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { precisionAt, publishRun, readPublishedRun, recallAt, resumeBenchmark, runBenchmark } from "./bench";
+import { foundIn, precisionAt, publishRun, readPublishedRun, recallAt, resumeBenchmark, runBenchmark } from "./bench";
 import { BRIEFS, type Brief } from "./briefs";
 import { CHECK_SETTINGS, type CriteriaChecker } from "./criteria-check";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
@@ -17,6 +17,12 @@ import { usd } from "./spend";
 import { voyageClient } from "./voyage";
 
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+describe("foundIn", () => {
+  it("counts the answer-key people in the top k", () => {
+    expect(foundIn(100, [...range(1, 99), 500, 600, 700], [5, 50, 500, 600])).toBe(3);
+  });
+});
 
 describe("recallAt", () => {
   it("is the share of the answer key found in the top k", () => {
@@ -82,6 +88,7 @@ describe("the benchmark harness", () => {
         briefId: "T1",
         pipeline: "keyword",
         answerKeySize: 1,
+        foundInTop100: 1,
         recallAt100: 1,
         precisionAt10: 0.1,
         precisionAt30: 1 / 30,

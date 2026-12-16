@@ -36,11 +36,10 @@ export function chooseSearch(run: PublishedRun, wanted: { pipeline?: string; bri
 
   const briefs = scored.map((brief) => {
     const result = resultOf(pipeline, brief.id);
-    // Recall is a share of the answer key, so this gives back the whole number of people found.
-    return { id: brief.id, sentence: brief.sentence, answerKeySize: result.answerKeySize, found: Math.round(result.recallAt100 * result.answerKeySize) };
+    return { id: brief.id, sentence: brief.sentence, answerKeySize: result.answerKeySize, found: result.foundInTop100 };
   });
   const [mostMissed] = briefs.toSorted((a, b) => b.answerKeySize - b.found - (a.answerKeySize - a.found));
-  const briefId = briefs.find((brief) => brief.id === wanted.brief)?.id ?? mostMissed?.id ?? "";
+  const briefId = briefs.find((brief) => brief.id === wanted.brief)?.id ?? mostMissed.id;
 
   return {
     runId: run.id,
