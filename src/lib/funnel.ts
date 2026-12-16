@@ -122,8 +122,25 @@ const HARD_FILTER_FIELDS: CriterionField[] = ["years", "industry"];
 
 // Years and industry are the only hard filters because every row has its years and every company
 // its industry. Titles vary and company records lack details, so the rest only add to a row's
-// score: a strict title filter would drop the Head of Engineering who is a real VP. Tied people
-// share the middle rank of their tie, so a large tie, which says little, weighs little in the merge.
+// score: a strict title filter would drop the Head of Engineering who is a real VP.
+export const isHardFilter = (criterion: Criterion) => criterion.kind === "structured" && criterion.mustHave && HARD_FILTER_FIELDS.includes(criterion.field);
+
+// The people among these with a work-history row that passes every hard filter of the criteria,
+// as the structured lane filters rows. The Misses page uses it to show who the filters kept out.
+export async function passHardFilters(db: Kysely<PipelineDatabase>, criteria: Criterion[], personIds: number[]): Promise<Set<number>> {
+  if (personIds.length === 0) return new Set();
+  const filters = [sql<boolean>`seat.person_id = any(${personIds}::integer[])`, ...criteria.filter(isHardFilter).map(rowMatches)];
+  const { rows } = await sql<{ person_id: number }>`
+    select distinct seat.person_id
+    from visible.work_history as seat
+    join visible.company as company on company.id = seat.company_id
+    where ${sql.join(filters, sql` and `)}
+  `.execute(db);
+  return new Set(rows.map((row) => row.person_id));
+}
+
+// Tied people share the middle rank of their tie, so a large tie, which says little, weighs little
+// in the merge.
 async function structuredLane(
   db: Kysely<PipelineDatabase>,
   criteria: Criterion[],
@@ -132,10 +149,9 @@ async function structuredLane(
 ): Promise<StructuredEntry[]> {
   const seat = criteria.filter((criterion) => criterion.kind === "structured");
   if (seat.length === 0) return [];
-  const isHard = (criterion: Criterion) => criterion.mustHave && HARD_FILTER_FIELDS.includes(criterion.field);
   const filters = [sql<boolean>`(${people}::integer[] is null or seat.person_id = any(${people}::integer[]))`];
-  filters.push(...seat.filter(isHard).map(rowMatches));
-  const boosts = seat.filter((criterion) => !isHard(criterion)).map((criterion) => boost(criterion, settings));
+  filters.push(...seat.filter(isHardFilter).map(rowMatches));
+  const boosts = seat.filter((criterion) => !isHardFilter(criterion)).map((criterion) => boost(criterion, settings));
   const score = boosts.length > 0 ? sql.join(boosts, sql` + `) : sql`0::float8`;
 
   const { rows } = await sql<{ person_id: number; rank: number }>`

@@ -1,0 +1,172 @@
+import type { Kysely } from "kysely";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { answerKey, BRIEFS } from "./briefs";
+import type { Database, PipelineDatabase } from "./db";
+import { writeFirm, type Firm } from "./firm";
+import { passHardFilters } from "./funnel";
+import type { Criterion } from "./funnel-criteria";
+import { workOutMisses } from "./misses";
+import { saveNotes, type WrittenNote } from "./notes-job";
+import type { CriteriaTruth, SearchDetail } from "./search-detail";
+import { openTestDatabases } from "./test-database";
+import { fixture } from "./test-firm";
+import { readRecords } from "./visible-record";
+
+const t1 = BRIEFS.find((brief) => brief.id === "T1");
+if (!t1) throw new Error("T1 is not a brief");
+const rule = t1.rule;
+const MEI = 3;
+const KESTREL_RECORD = "Kestrel Labs (fintech, Series B, venture-backed, $10-50M revenue, 50 to 199 people, HQ New York)";
+const KESTREL_LINE = "VP Engineering, Kestrel Labs (fintech, Series B, venture-backed, $10-50M revenue, 50 to 199 people, HQ New York), 2019 to 2022";
+
+// T1 as a funnel reads it: years and industry are its hard filters.
+const criteria: Criterion[] = [
+  { kind: "structured", field: "years", value: ["2019-2022"], mustHave: true },
+  { kind: "structured", field: "industry", value: ["fintech"], mustHave: true },
+  { kind: "structured", field: "level", value: ["VP"], mustHave: true },
+];
+
+// Mei's profile is stale: her VP Engineering job at Kestrel Labs, from 2019, is her newest, and
+// only a call summary tells of it. Her work history still shows her healthtech CTO job.
+const stale = structuredClone(fixture);
+const stalePerson = stale.people[MEI - 1];
+const staleProfile = stale.visible.people[MEI - 1];
+if (!stalePerson || !staleProfile) throw new Error("Mei is not in the fixture");
+stalePerson.seats = [
+  { function: "Engineering", level: "C-level", companyId: 3, startYear: 2015, endYear: 2019 },
+  { function: "Engineering", level: "VP", companyId: 1, startYear: 2019, endYear: null },
+];
+staleProfile.workHistory = [{ companyId: 3, title: "CTO", startYear: 2015, endYear: null }];
+stale.notePlans[MEI - 1] = [{ seq: 1, writtenOn: "2020-02-03", kind: "call", recruiter: 0, facts: [{ kind: "seat", seat: 2 }] }];
+const MOVE_NOTE = "Mei moved over to Kestrel Labs last year to run eng as VP.";
+
+describe("working out a pipeline's misses", () => {
+  let owner: Kysely<Database>;
+  let pipeline: Kysely<PipelineDatabase>;
+  let close: () => Promise<void>;
+  beforeEach(async () => {
+    ({ owner, pipeline, close } = await openTestDatabases());
+  });
+  afterEach(async () => {
+    await close();
+  });
+
+  // The misses of a search, for this firm written to the database with these notes. A pipeline that
+  // saves only its ranking has no detail.
+  async function searchMisses(firm: Firm, ranking: number[], search: { detail: SearchDetail; truth?: CriteriaTruth } | null = null, notes: WrittenNote[] = []) {
+    await writeFirm(owner, firm, BRIEFS);
+    if (notes.length > 0) await saveNotes(owner, firm, MEI, notes);
+    const key = answerKey(rule, firm);
+    expect(key).toEqual([MEI]);
+    const records = await readRecords(pipeline, key);
+    const passing = search ? await passHardFilters(pipeline, search.detail.criteria, key) : new Set<number>();
+    return workOutMisses({ rule, firm, ranking, answerKey: key, detail: search?.detail ?? null, truth: search?.truth ?? null, records, passHardFilters: passing });
+  }
+  const rankingMisses = (firm: Firm, ranking: number[]) => searchMisses(firm, ranking);
+
+  it("finds no misses when everyone in the answer key is in the top 100", async () => {
+    expect(await rankingMisses(fixture, [2, MEI, 1])).toEqual([]);
+  });
+
+  it("says there is no clear reason when the profile states the job plainly and the ranking is all the run saved", async () => {
+    expect(await rankingMisses(fixture, [2, 1])).toEqual([
+      {
+        personId: MEI,
+        name: "Mei Tanaka",
+        headline: "CTO at Ochre Works",
+        reason: "no_clear_reason",
+        detail: "Their profile states what the brief asks in plain words. This pipeline saves only its top 100, so how far down it ranked them is not known.",
+        evidence: [{ source: { kind: "profile" }, text: KESTREL_LINE }],
+      },
+    ]);
+  });
+
+  it("names a title variant when the job's row is not written in its plain title", async () => {
+    const firm = structuredClone(fixture);
+    const row = firm.visible.people[MEI - 1]?.workHistory[0];
+    if (!row) throw new Error("Mei has no first row");
+    row.title = "Head of Engineering";
+
+    const [miss] = await rankingMisses(firm, [2, 1]);
+    expect(miss?.reason).toBe("title_variant");
+    expect(miss?.detail).toBe('The job the brief asks about is written "Head of Engineering" in their work history, not "VP Engineering".');
+    expect(miss?.evidence).toEqual([{ source: { kind: "profile" }, text: KESTREL_LINE.replace("VP Engineering", "Head of Engineering") }]);
+  });
+
+  it("says when a fact the brief tests is only in a note, and quotes the note with its date", async () => {
+    const firm = structuredClone(fixture);
+    const kestrel = firm.visible.companies[0];
+    if (!kestrel) throw new Error("Kestrel Labs is not in the fixture");
+    kestrel.stage = null;
+    firm.notePlans[MEI - 1] = [{ seq: 1, writtenOn: "2021-06-14", kind: "note", recruiter: 0, facts: [{ kind: "company", companyId: 1, attribute: "stage" }] }];
+    const note = "Kestrel Labs just closed its Series B, Mei says.";
+
+    const [miss] = await searchMisses(firm, [2, 1], null, [{ seq: 1, text: note }]);
+    expect(miss?.reason).toBe("note_only");
+    expect(miss?.detail).toBe("Only a note states the funding stage of Kestrel Labs.");
+    expect(miss?.evidence).toEqual([
+      { source: { kind: "profile" }, text: KESTREL_LINE.replace("Series B, ", "") },
+      { source: { kind: "note", date: "2021-06-14" }, text: note },
+    ]);
+  });
+
+  it("names a stale title before evidence only in a note, and quotes the note and the company's record", async () => {
+    const [miss] = await searchMisses(stale, [2, 1], null, [{ seq: 1, text: MOVE_NOTE }]);
+    expect(miss?.reason).toBe("stale_title");
+    expect(miss?.headline).toBe("CTO at Ochre Works");
+    expect(miss?.evidence).toEqual([
+      { source: { kind: "note", date: "2020-02-03" }, text: MOVE_NOTE },
+      { source: { kind: "company", name: "Kestrel Labs" }, text: KESTREL_RECORD },
+    ]);
+  });
+
+  it("says a funnel's hard filters kept someone out when no row of theirs passes them and no lane found them", async () => {
+    await writeFirm(owner, stale, BRIEFS);
+    expect(await passHardFilters(pipeline, criteria, [2, MEI])).toEqual(new Set([2]));
+
+    const detail: SearchDetail = { criteria, lanes: { structured: [2], notes: [1] }, checked: [] };
+    const [miss] = await searchMisses(stale, [2, 1], { detail }, [{ seq: 1, text: MOVE_NOTE }]);
+    expect(miss?.reason).toBe("hard_filter");
+    expect(miss?.detail).toBe(
+      'None of their work-history rows passes the funnel\'s hard filters ("years: 2019-2022" and "industry: fintech"), so its structured lane could not return them, and its notes lane did not find them.',
+    );
+  });
+
+  it("says a funnel ranked someone below the cutoff when a lane found them, with the place", async () => {
+    const detail: SearchDetail = { criteria, lanes: { structured: [2], notes: [1, MEI] }, checked: [] };
+    const [miss] = await searchMisses(stale, [2, 1], { detail }, [{ seq: 1, text: MOVE_NOTE }]);
+    expect(miss?.reason).toBe("below_cutoff");
+    expect(miss?.detail).toBe("The funnel found them, in the notes lane at place 2, but ranked them outside its top 100.");
+  });
+
+  it("lists someone in the top 100 whose check failed them on a must-have they meet, and no one the check judged rightly", async () => {
+    const checked = (pass: boolean[]) => [
+      {
+        personId: MEI,
+        rank: 3,
+        rerankScore: 0.5,
+        outcome: "checked" as const,
+        problem: null,
+        results: pass.map((passed) => ({ pass: passed, quote: null, source: null, unproven: false })),
+        passesMustHaves: pass.every(Boolean),
+      },
+    ];
+    const lanes = { structured: [2, MEI], notes: [1] };
+    const wrong = { detail: { criteria, lanes, checked: checked([true, false, true]) }, truth: [{ personId: MEI, truth: [true, true, true] }] };
+    expect(await searchMisses(fixture, [2, 1, MEI], wrong)).toEqual([
+      {
+        personId: MEI,
+        name: "Mei Tanaka",
+        headline: "CTO at Ochre Works",
+        reason: "check_wrong",
+        detail: 'The criteria check failed them on "industry: fintech", which they meet, so they ranked at place 3, below everyone who passed.',
+        evidence: [{ source: { kind: "profile" }, text: KESTREL_LINE }],
+      },
+    ]);
+
+    await close();
+    ({ owner, pipeline, close } = await openTestDatabases());
+    const unknown = { ...wrong, truth: [{ personId: MEI, truth: [true, null, true] }] };
+    expect(await searchMisses(fixture, [2, 1, MEI], unknown)).toEqual([]);
+  });
+});
