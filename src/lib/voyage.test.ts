@@ -30,8 +30,36 @@ describe("the Voyage client", () => {
     const calls = [];
     for (const text of ["one", "two", "three", "four"]) calls.push((await voyage.embed([text], "query")).call);
 
-    expect(calls.map((call) => call.waitedMs)).toEqual([0, 0, 0, 61_000]);
+    expect(calls.map((call) => call.excludedMs)).toEqual([0, 0, 0, 61_000]);
     expect(paced.sleeps).toEqual([61_000]);
+  });
+
+  it("times only the provider answering: not our pacing, the spend ledger, or a request refused with 429 and the wait after it", async () => {
+    const fake = fakeVoyage();
+    let clock = 0;
+    // Each attempt takes 200 ms. The fourth call is refused with 429, which Voyage sends with no
+    // retry-after, then fails with 500, then succeeds.
+    const statuses = [200, 200, 200, 429, 500, 200];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      clock += 200;
+      const status = statuses.shift();
+      return status === 200 ? fake.fetch(input, init) : new Response("", { status });
+    };
+    const slowLedger = ledger.withPlugin({ transformQuery: ({ node }) => node, transformResult: async ({ result }) => ((clock += 50), result) });
+    const voyage = voyageClient({ fetch, apiKey: "k", ledger: slowLedger, job, tier: "free", now: () => clock, sleep: async (ms) => void (clock += ms) });
+
+    const calls = [];
+    for (const text of ["one", "two", "three", "four"]) {
+      const started = clock;
+      const { call } = await voyage.embed([text], "query");
+      calls.push({ ...call, tookMs: clock - started });
+    }
+
+    // The fourth: the 500 and the second's backoff after it, then the answer.
+    expect(calls.map((call) => call.latencyMs)).toEqual([200, 200, 200, 200 + 2_000 + 200]);
+    for (const call of calls) expect(call.excludedMs).toBe(call.tookMs - call.latencyMs);
+    expect(calls[0]?.excludedMs).toBeGreaterThan(0);
+    expect(calls[3]?.tookMs).toBeGreaterThan(60_000);
   });
 
   it("scores a rerank too large for one free-tier request over several, each document keeping its own score", async () => {

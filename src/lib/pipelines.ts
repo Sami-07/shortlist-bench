@@ -30,15 +30,20 @@ export const RERANK_DEPTH = 100;
 export type SearchRequest = { pipeline: PipelineName; query: string; limit: number; people?: number[] };
 export type RankedPerson = { personId: number; score: number };
 export type Usage = { costUsd: number; calls: ProviderCall[] };
-// latencyMs is the whole search, less any time spent waiting for the rate limit: that wait comes
-// from the provider tier this account is on, not from the pipeline.
+// latencyMs is the whole search less what each paid call's latency leaves out (see ProviderCall):
+// the rate limit comes from the account's tier and the ledger is our bookkeeping, not the pipeline.
 export type SearchResult = { pipeline: PipelineName; people: RankedPerson[]; latencyMs: number; usage: Usage };
 
 // The one interface every pipeline shares. The benchmark harness, and later the live search,
 // call only this, with a connection that can read the visible record and nothing else. Pipelines
 // that embed or rerank also need a Voyage client.
-export async function search(db: Kysely<PipelineDatabase>, request: SearchRequest, voyage?: Voyage): Promise<SearchResult> {
-  const started = performance.now();
+export async function search(
+  db: Kysely<PipelineDatabase>,
+  request: SearchRequest,
+  voyage?: Voyage,
+  now: () => number = () => performance.now(),
+): Promise<SearchResult> {
+  const started = now();
   const people = request.people ?? null;
   const calls: ProviderCall[] = [];
   const needVoyage = () => {
@@ -83,11 +88,11 @@ export async function search(db: Kysely<PipelineDatabase>, request: SearchReques
     }
   }
 
-  const waitedMs = calls.reduce((sum, call) => sum + call.waitedMs, 0);
+  const excludedMs = calls.reduce((sum, call) => sum + call.excludedMs, 0);
   return {
     pipeline: request.pipeline,
     people: ranked.map((row) => ({ personId: row.person_id, score: row.score })),
-    latencyMs: performance.now() - started - waitedMs,
+    latencyMs: now() - started - excludedMs,
     usage: { costUsd: calls.reduce((sum, call) => sum + call.costUsd, 0), calls },
   };
 }

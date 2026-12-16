@@ -77,8 +77,7 @@ export function voyageClient({ fetch, apiKey, ledger, job, tier, sleep = wait, n
   // Requests sent in the last minute and their tokens, estimated until the reply gives the count.
   const sent: { at: number; tokens: number }[] = [];
   const pace = async (tokens: number) => {
-    const started = now();
-    for (let slept = false; ; slept = true) {
+    for (;;) {
       const at = now();
       while (sent[0] && sent[0].at <= at - MINUTE_MS) sent.shift();
       const used = sent.reduce((sum, entry) => sum + entry.tokens, 0);
@@ -86,7 +85,7 @@ export function voyageClient({ fetch, apiKey, ledger, job, tier, sleep = wait, n
       if (!oldest || (sent.length < limit.requests && used + tokens <= limit.tokens)) {
         const entry = { at, tokens };
         sent.push(entry);
-        return { entry, waitedMs: slept ? at - started : 0 };
+        return entry;
       }
       await sleep(oldest.at + MINUTE_MS + WINDOW_MARGIN_MS - at);
     }
@@ -99,24 +98,36 @@ export function voyageClient({ fetch, apiKey, ledger, job, tier, sleep = wait, n
     schema: z.ZodType<T>,
     plan: { estimatedTokens: number; maxTokens: number },
   ): Promise<{ value: T; call: ProviderCall }> => {
-    const { entry, waitedMs } = await pace(plan.estimatedTokens);
     const started = now();
-    const value = await paidCall(ledger, job, { provider: "voyage", model, maxCostUsd: voyageCostUsd(model, plan.maxTokens) }, async () => {
+    const entry = await pace(plan.estimatedTokens);
+    const { value, latencyMs } = await paidCall(ledger, job, { provider: "voyage", model, maxCostUsd: voyageCostUsd(model, plan.maxTokens) }, async () => {
+      const posted = now();
       const response = await postWithRetry(fetch, `https://api.voyageai.com/v1/${path}`, { authorization: `Bearer ${apiKey}` }, JSON.stringify(body), {
         retries: 6,
         retryOn: (status) => status === 429 || status >= 500,
         timeoutMs: REQUEST_TIMEOUT_MS,
         sleep,
+        now,
       });
+      // The provider's time only: what it refused with 429 is our rate limit, not the pipeline.
+      const latencyMs = now() - posted - response.rateLimitedMs;
       if (response.status !== 200) throw new Error(`Voyage ${model} answered HTTP ${response.status}: ${response.text.slice(0, 300)}`);
       const parsed = schema.parse(JSON.parse(response.text));
-      return { value: parsed, costUsd: voyageCostUsd(model, parsed.usage.total_tokens) };
+      return { value: { value: parsed, latencyMs }, costUsd: voyageCostUsd(model, parsed.usage.total_tokens) };
     });
-    entry.tokens = value.usage.total_tokens;
     const tokens = value.usage.total_tokens;
+    entry.tokens = tokens;
     return {
       value,
-      call: { provider: "voyage", model, inputTokens: tokens, outputTokens: 0, costUsd: voyageCostUsd(model, tokens), latencyMs: now() - started, waitedMs },
+      call: {
+        provider: "voyage",
+        model,
+        inputTokens: tokens,
+        outputTokens: 0,
+        costUsd: voyageCostUsd(model, tokens),
+        latencyMs,
+        excludedMs: now() - started - latencyMs,
+      },
     };
   };
 

@@ -248,11 +248,14 @@ ledger.
 
 **Scores.** Recall in the top 100 is the share of the answer key in a pipeline's top 100. Precision in the top 10 and
 top 30 is the share of those places held by answer-key people; a shorter list counts its empty places as misses.
-Latency is end to end on the machine running the benchmark, after the connection is open, less any time spent waiting
-for Voyage's rate limit, which depends on the account's tier and not on the pipeline. A run stores its settings (code
-commit, firm seed and size, the people searched, briefs, pipelines), every brief's scores, latency, cost, each paid
-call's tokens, cost and time, and the ranking. A run with `--sample` searches only the 200 people of the notes sample
-in every pipeline, scores against the part of each answer key among them, saves their ids as `people` in its settings,
+Latency is end to end on the machine running the benchmark, after the connection is open. It leaves out what is not
+the pipeline's: our pacing to Voyage's rate limit, which depends on the account's tier; the spend ledger's bookkeeping
+around each paid call; and every request Voyage refused with HTTP 429, with the wait after it. Time lost to a Voyage
+5xx error, with the backoff after it, stays in; a request that times out fails the search. A rerank split over several
+requests on the free tier counts the time of each request, added up. A run stores its settings (code commit, firm seed
+and size, the people searched, briefs, pipelines), every brief's scores, latency, cost, each paid call's tokens, cost,
+latency and the time its latency leaves out, and the ranking. A run with `--sample` searches only the 200 people of
+the notes sample in every pipeline, scores against the part of each answer key among them, saves their ids as `people` in its settings,
 and refuses a brief with nobody from its answer key among them. The sample holds at least 6 matches and 4 planted
 near-misses of every dev brief out of only 200 people, so its scores are far easier than the full firm's and are for
 comparing pipelines only. Only a finished

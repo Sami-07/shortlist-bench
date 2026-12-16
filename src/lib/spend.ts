@@ -5,8 +5,9 @@ import { retryOnLostConnection, type Database } from "./db";
 const PaidProvider = z.enum(["anthropic", "deepseek", "voyage"]);
 export type PaidProvider = z.infer<typeof PaidProvider>;
 
-// One paid call: its tokens, cost, how long the provider took, and how long it first waited for
-// our own pacing to the provider's rate limit.
+// One paid call: its tokens, cost, how long the provider took to answer, and the rest of the time
+// the call took, which latency leaves out: our pacing to the rate limit, the spend ledger, and
+// requests the provider refused with 429 with the waits after them.
 export const ProviderCall = z.object({
   provider: PaidProvider,
   model: z.string(),
@@ -14,7 +15,7 @@ export const ProviderCall = z.object({
   outputTokens: z.number(),
   costUsd: z.number(),
   latencyMs: z.number(),
-  waitedMs: z.number(),
+  excludedMs: z.number(),
 });
 export type ProviderCall = z.infer<typeof ProviderCall>;
 

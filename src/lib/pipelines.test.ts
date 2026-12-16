@@ -169,6 +169,29 @@ describe("pipelines", () => {
     expect(JSON.stringify(sent)).toContain("Location: New York\\nWork history:\\nDirector of Marketing, Umber Digital");
   });
 
+  it("times a search without our pacing, the spend ledger, or a request Voyage refused with 429 and the wait after it", async () => {
+    await writeFirm(owner, fixture, BRIEFS);
+    await embedChunks({ db: owner, voyage: connectVoyage(), log: () => {} }, { personIds: null });
+    const fake = fakeVoyage();
+    let clock = 0;
+    // Each attempt takes 200 ms; the fourth is refused with 429, as Voyage sends it, with no retry-after.
+    let attempts = 0;
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      clock += 200;
+      return ++attempts === 4 ? new Response("", { status: 429 }) : fake.fetch(input, init);
+    };
+    const slowLedger = owner.withPlugin({ transformQuery: ({ node }) => node, transformResult: async ({ result }) => ((clock += 50), result) });
+    const voyage = voyageClient({ fetch, apiKey: "k", ledger: slowLedger, job, tier: "free", now: () => clock, sleep: async (ms) => void (clock += ms) });
+    // Uses up the free tier's 3 requests a minute, so the search's first call waits for the next minute.
+    for (const text of ["one", "two", "three"]) await voyage.embed([text], "query");
+
+    const result = await search(pipeline, { pipeline: "hybrid_rerank", query: T1_SENTENCE, limit: 10 }, voyage, () => clock);
+
+    // Two answers of 200 ms; the database takes no time by this clock.
+    expect(result.usage.calls.map((call) => call.latencyMs)).toEqual([200, 200]);
+    expect(result.latencyMs).toBe(400);
+  });
+
   it("records the tokens, cost and time of every paid call, and the same calls in the spend ledger", async () => {
     await writeFirm(owner, fixture, BRIEFS);
     const voyage = connectVoyage();
@@ -177,7 +200,7 @@ describe("pipelines", () => {
 
     const result = await search(pipeline, { pipeline: "hybrid_rerank", query: T1_SENTENCE, limit: 10 }, voyage);
 
-    const call = { provider: "voyage", inputTokens: expect.any(Number), outputTokens: 0, costUsd: expect.any(Number), latencyMs: expect.any(Number), waitedMs: 0 };
+    const call = { provider: "voyage", inputTokens: expect.any(Number), outputTokens: 0, costUsd: expect.any(Number), latencyMs: expect.any(Number), excludedMs: expect.any(Number) };
     expect(result.usage.calls).toEqual([
       { ...call, model: "voyage-4" },
       { ...call, model: "rerank-3" },
