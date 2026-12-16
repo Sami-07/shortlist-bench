@@ -7,7 +7,8 @@ import { writeFirm, type Firm } from "./firm";
 import { FUNNEL_SETTINGS, passHardFilters } from "./funnel";
 import type { Criterion } from "./funnel-criteria";
 import { readMisses, saveMisses, saveMissesAfterRun, workOutMisses } from "./misses";
-import { saveNotes, type WrittenNote } from "./notes-job";
+import { saveNotes } from "./notes-store";
+import type { WrittenNote } from "./notes-write-check";
 import type { CriteriaTruth, SearchDetail } from "./search-detail";
 import { openTestDatabases } from "./test-database";
 import { fixture } from "./test-firm";
@@ -231,7 +232,7 @@ describe("working out a pipeline's misses", () => {
         rerankScore: 0.5,
         outcome: "checked" as const,
         problem: null,
-        results: pass.map((passed) => ({ pass: passed, quote: null, source: null, unproven: false })),
+        results: pass.map((passed) => ({ pass: passed, quote: null, source: null, partId: null, unproven: false })),
         passesMustHaves: pass.every(Boolean),
       },
     ];

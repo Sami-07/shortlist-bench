@@ -2,7 +2,7 @@ import { z } from "zod";
 import { candidacyMatches, indexFacts, seatMatches, type Rule } from "./briefs";
 import type { Firm } from "./firm";
 import { factCode, type NoteFact } from "./note-plan";
-import { replyObject } from "./notes-job";
+import { replyObject } from "./notes-hive";
 import { EMPTY_READING, NoteReading } from "./notes-reading";
 
 // A saved blind reading of each note, or what is wrong with it. Readings made before the reading
@@ -19,10 +19,14 @@ export function readSavedReading(
   const readings = new Map<number, NoteReading>();
   for (const seq of seqs) {
     const saved = z.record(z.string(), z.unknown()).safeParse(notes.data[`note_${seq}`]);
-    if (!saved.success) return { ok: false, problems: [`the reading of note ${seq} is not a reading: ${saved.error.issues[0]?.message ?? ""}`] };
+    if (!saved.success) {
+      return { ok: false, problems: [`the reading of note ${seq} is not a reading: ${saved.error.issues[0]?.message ?? ""}`] };
+    }
     const { relocation_cities: cities, ...note } = saved.data;
     const reading = NoteReading.safeParse({ ...EMPTY_READING, relocation_places: cities ?? [], ...note });
-    if (!reading.success) return { ok: false, problems: [`the reading of note ${seq} is not a reading: ${reading.error.issues[0]?.message ?? ""}`] };
+    if (!reading.success) {
+      return { ok: false, problems: [`the reading of note ${seq} is not a reading: ${reading.error.issues[0]?.message ?? ""}`] };
+    }
     readings.set(seq, reading.data);
   }
   return { ok: true, readings };
