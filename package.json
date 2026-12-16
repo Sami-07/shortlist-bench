@@ -19,7 +19,8 @@
     "notes:eval": "tsx scripts/notes-reading-eval.ts",
     "embed": "tsx scripts/embed.ts",
     "bench": "tsx scripts/bench.ts",
-    "bench:publish": "tsx scripts/publish.ts"
+    "bench:publish": "tsx scripts/publish.ts",
+    "examples": "tsx scripts/examples.ts"
   },
   "dependencies": {
     "cn": "^0.5.2",
