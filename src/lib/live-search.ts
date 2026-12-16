@@ -123,12 +123,12 @@ export type LiveSearchDeps = {
   voyageKey: string;
 };
 
-// Runs an opened search, sends each stage to emit as it ends, and logs how it ended, its time
-// from start to end and what it counts in the spend ledger. A failure reaches the visitor as a
-// plain sentence, never a provider's words; this throws only when the log cannot be written. When visitorLeft fires, or the time limit
-// passes, it starts no new paid call; calls in flight finish and are paid for.
+// Runs an opened search, sends each stage to emit as it ends, and logs how it ended, its latency
+// and what it counts in the spend ledger. A failure reaches the visitor as a plain sentence,
+// never a provider's words; this throws only when the log cannot be written. Once visitorLeft
+// fires or the time limit passes, it starts no new paid call; calls in flight finish and are
+// paid for.
 export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, emit: (event: LiveEvent) => void, visitorLeft: AbortSignal): Promise<void> {
-  const started = performance.now();
   const timeLimit = AbortSignal.timeout(SEARCH_TIME_LIMIT_MS);
   // Tells the database the moment the visitor leaves, so the search stops counting toward its
   // link's searches running at once while calls in flight finish. A failure is kept to report at
@@ -172,6 +172,7 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
   };
 
   let outcome: LiveSearchOutcome;
+  let latencyMs: number | null = null;
   try {
     const result = await search(
       deps.pipeline,
@@ -189,6 +190,7 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
       .map((person) => person.personId);
     emit({ stage: "done", detail: result.detail, shown, latencyMs: result.latencyMs, usage: result.usage.calls });
     outcome = "done";
+    latencyMs = result.latencyMs;
   } catch (error) {
     // Only a search that ended through the visitor, by leaving or by a query that could not be
     // read, counts toward their link's searches for the day (counted in live.search).
@@ -215,7 +217,7 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
   }
   const leaveError = await leaving;
   if (leaveError !== null) console.error(`Live search ${opened.id} could not be marked as left: ${errorKind(leaveError)}`);
-  await sql`select live.finish_search(${opened.id}, ${outcome}, ${performance.now() - started}, ${countedUsd})`.execute(deps.live);
+  await sql`select live.finish_search(${opened.id}, ${outcome}, ${latencyMs}, ${countedUsd})`.execute(deps.live);
 }
 
 // The people sent to the criteria check, as the page draws them: the records the check reads,

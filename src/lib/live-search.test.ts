@@ -71,7 +71,7 @@ const spend = (owner: Kysely<Database>, job: string, usd: number, createdAt = ne
   owner.insertInto("spend").values({ provider: "anthropic", job, model: "claude-haiku-5-5", reserved_usd: usd, cost_usd: usd, created_at: createdAt }).execute();
 
 const searchLog = (owner: Kysely<Database>) =>
-  owner.selectFrom("live.search").innerJoin("live.access_key", "live.access_key.id", "live.search.key_id").select(["label", "query", "outcome", "started_at", "left_at", "finished_at", "latency_ms", "cost_usd"]).orderBy("live.search.id").execute();
+  owner.selectFrom("live.search").innerJoin("live.access_key", "live.access_key.id", "live.search.key_id").select(["label", "query", "outcome", "started_at", "left_at", "finished_at", "latency_ms", "waited_ms", "cost_usd"]).orderBy("live.search.id").execute();
 
 // Opens and runs a search to its end, collecting what it streams.
 async function search(deps: LiveSearchDeps, key: string, signal = new AbortController().signal) {
@@ -225,7 +225,10 @@ describe("opening a live search", () => {
     expect(await openLiveSearch(live, key, QUERY)).toMatchObject({ ok: true });
     release();
     await running;
-    expect((await searchLog(owner))[0]?.outcome).toBe("left");
+    const [logged] = await searchLog(owner);
+    expect(logged?.outcome).toBe("left");
+    expect(logged?.latency_ms).toBeNull();
+    expect(logged?.waited_ms).toBeCloseTo((logged?.left_at?.getTime() ?? Number.NaN) - (logged?.started_at.getTime() ?? Number.NaN), -1);
     await close();
   });
 });
@@ -326,7 +329,8 @@ describe("running a live search", () => {
     const [logged] = await searchLog(owner);
     expect(logged).toMatchObject({ label: "test-a", query: QUERY, outcome: "done" });
     expect(logged?.finished_at?.getTime()).toBeGreaterThanOrEqual(logged?.started_at.getTime() ?? Infinity);
-    expect(logged?.latency_ms).toBeGreaterThan(0);
+    expect(logged?.latency_ms).toBe(done.latencyMs);
+    expect(logged?.waited_ms).toBeGreaterThanOrEqual(done.latencyMs);
     expect(logged?.cost_usd).toBeCloseTo(costUsd, 12);
     expect(logged?.cost_usd).toBeCloseTo(await jobSpentUsd(owner, LIVE_SEARCH_JOB), 12);
     await close();

@@ -151,6 +151,7 @@ interface LiveTables {
     outcome: LiveSearchOutcome | null;
     counted: ColumnType<boolean, never, never>;
     latency_ms: number | null;
+    waited_ms: number | null;
     cost_usd: number | null;
   };
   // How often a key was refused for a limit on one UTC day; reason is a key of REFUSALS
@@ -817,6 +818,10 @@ const migrations: Record<string, Migration> = {
       // no longer counts as running, though it ends, and is logged, only once calls in flight end.
       // counted: whether a search counts toward its key's searches for the day. One still running
       // does, and one that ended through the visitor; one that failed on the site's side does not.
+      // latency_ms: the search's latency as the benchmark measures it and the page shows it, which
+      // leaves out time spent waiting on a provider's rate limit; only a search that ran to the end
+      // has one. waited_ms: how long the visitor waited, from the search's start until it ended or
+      // they left.
       await sql`
         create table live.search (
           id integer generated always as identity primary key,
@@ -828,6 +833,7 @@ const migrations: Record<string, Migration> = {
           outcome text check (outcome in (${sql.join(LIVE_SEARCH_OUTCOMES.map((outcome) => sql.lit(outcome)))})),
           counted boolean generated always as (outcome is null or outcome in ('done', 'left', 'unreadable')) stored,
           latency_ms double precision,
+          waited_ms double precision,
           cost_usd double precision
         )`.execute(db);
       await sql`create index search_key_started on live.search (key_id, started_at)`.execute(db);
@@ -979,7 +985,8 @@ const migrations: Record<string, Migration> = {
         language plpgsql security definer set search_path = '' as $$
         begin
           update live.search
-            set outcome = p_outcome, finished_at = now(), latency_ms = p_latency_ms, cost_usd = p_cost_usd
+            set outcome = p_outcome, finished_at = now(), latency_ms = p_latency_ms, cost_usd = p_cost_usd,
+              waited_ms = extract(epoch from coalesce(left_at, now()) - started_at) * 1000
             where id = p_search_id and outcome is null;
           if not found then
             raise exception 'Search % is not running', p_search_id;
