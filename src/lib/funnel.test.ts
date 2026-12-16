@@ -6,12 +6,15 @@ import { embedChunks } from "./embed";
 import type { PersonFacts } from "./facts";
 import { writeFirm, type Firm } from "./firm";
 import type { VisiblePerson } from "./firm-visible";
+import { CHECK_SETTINGS, type CriteriaChecker, type PersonCheck } from "./criteria-check";
+import { fullFunnel } from "./full-funnel";
 import { FUNNEL_SETTINGS, funnel } from "./funnel";
 import { queryParser, QueryParseError, type Criterion, type QueryParser } from "./funnel-criteria";
 import { search } from "./pipelines";
 import { openTestDatabases } from "./test-database";
 import { fixture } from "./test-firm";
 import { fakeVoyage } from "./test-voyage";
+import type { VisibleRecord } from "./visible-record";
 import { voyageClient, type Voyage } from "./voyage";
 
 const facts = (id: number, seats: PersonFacts["seats"]): PersonFacts => ({
@@ -92,7 +95,7 @@ describe("the funnel", () => {
     await writeFirm(owner, firm, BRIEFS);
     await owner
       .insertInto("visible.chunk")
-      .values({ person_id: 6, kind: "note", note_seq: 1, body: "Nadia Haddad · Director of Sales · note · 2026\nNow VP Sales at Ferro Shield, a cybersecurity company." })
+      .values({ person_id: 6, kind: "note", note_seq: 1, body: "Nadia Haddad · Director of Sales · note · 2026-02-11\nNow VP Sales at Ferro Shield, a cybersecurity company." })
       .execute();
     const job = { name: "test", budgetUsd: 1, log: () => {} };
     voyage = voyageClient({ fetch: fakeVoyage().fetch, apiKey: "test-key", ledger: owner, job, tier: "1" });
@@ -108,14 +111,14 @@ describe("the funnel", () => {
     const result = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, { voyage, parse: parsingAs(pastSeat) });
 
     expect(result.people[0]?.personId).toBe(3);
-    expect(result.criteria).toEqual(pastSeat);
+    expect(result.detail?.criteria).toEqual(pastSeat);
   });
 
   it("drops someone whose seat falls outside the year range from the structured lane", async () => {
     const result = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, { voyage, parse: parsingAs(pastSeat) });
 
-    expect(result.lanes?.structured).toContain(3);
-    expect(result.lanes?.structured).not.toContain(5);
+    expect(result.detail?.lanes.structured).toContain(3);
+    expect(result.detail?.lanes.structured).not.toContain(5);
   });
 
   it("keeps people whose title or company details do not match in the structured lane, ranked lower", async () => {
@@ -123,7 +126,7 @@ describe("the funnel", () => {
 
     // Mei Tanaka matches every criterion. Lars Jensen is Head of Engineering, read as VP, at a fintech
     // whose stage the record lacks. Tomas Novak is a Director at a Series D+ fintech.
-    expect(result.lanes?.structured).toEqual([3, 2, 7]);
+    expect(result.detail?.lanes.structured).toEqual([3, 2, 7]);
     expect(ids(result.people)).toContain(7);
   });
 
@@ -136,7 +139,7 @@ describe("the funnel", () => {
     const result = await search(pipeline, { pipeline: "funnel", query: "fintech people in 2011 or 2024", limit: 10 }, { voyage, parse: parsingAs(twoYears) });
 
     // Ivo Petrov was at a fintech in 2011 and Lars Jensen in 2024; Mei Tanaka and Tomas Novak only in between.
-    expect(result.lanes?.structured.toSorted()).toEqual([2, 5]);
+    expect(result.detail?.lanes.structured.toSorted()).toEqual([2, 5]);
   });
 
   it("rescues a stale profile through the notes lane, which ignores the hard filters", async () => {
@@ -150,8 +153,8 @@ describe("the funnel", () => {
 
     const result = await search(pipeline, { pipeline: "funnel", query, limit: 10 }, { voyage, parse: parsingAs(currentSeat) });
 
-    expect(result.lanes?.structured).toEqual([]);
-    expect(result.lanes?.notes).toContain(6);
+    expect(result.detail?.lanes.structured).toEqual([]);
+    expect(result.detail?.lanes.notes).toContain(6);
     expect(result.people[0]?.personId).toBe(6);
   });
 
@@ -253,5 +256,66 @@ describe("the funnel", () => {
 
   it("needs a query parser", async () => {
     await expect(search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, { voyage })).rejects.toThrow(/needs a query parser/);
+  });
+
+  // Stands in for Claude at the checker's own interface: it passes the people given on every
+  // criterion, refuses one person, and records what it was asked to read.
+  const checkingAs = (passing: number[], refusing: number | null = null) => {
+    const read: VisibleRecord[][] = [];
+    const checker: CriteriaChecker = {
+      settings: CHECK_SETTINGS.haiku,
+      async check(_query, criteria, records) {
+        read.push(records);
+        const checks = records.map((record): PersonCheck => {
+          if (record.personId === refusing) return { personId: record.personId, outcome: "refused", problem: "refused", results: [] };
+          const pass = passing.includes(record.personId);
+          return { personId: record.personId, outcome: "checked", problem: null, results: criteria.map(() => ({ pass, quote: null, source: null, unproven: false })) };
+        });
+        const call = { provider: "anthropic" as const, model: "claude-haiku-5-5", inputTokens: 3000, outputTokens: 400, costUsd: 0.0005, latencyMs: 2000, excludedMs: 0 };
+        return { checks, calls: records.map(() => call), latencyMs: 2000 };
+      },
+    };
+    return { checker, read };
+  };
+
+  it("puts the checked people who pass every must-have first, by rerank score, then the rest in the funnel's order", async () => {
+    const plain = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, { voyage, parse: parsingAs(pastSeat) });
+    const order = ids(plain.people);
+    const [first, second, third] = order;
+    if (first === undefined || second === undefined || third === undefined) throw new Error("The funnel found fewer than three people");
+    const { checker, read } = checkingAs([third, second], first);
+
+    const result = await search(
+      pipeline,
+      { pipeline: "full_funnel_haiku", query: PAST_SEAT_QUERY, limit: 10 },
+      { voyage, parse: parsingAs(pastSeat), checkers: { full_funnel_haiku: checker } },
+    );
+
+    expect(ids(result.people)).toEqual([second, third, first, ...order.slice(3)]);
+    expect(read[0]?.map((record) => record.personId)).toEqual(order);
+    expect(result.detail?.checked.map((person) => [person.personId, person.rank, person.outcome, person.passesMustHaves])).toEqual([
+      [first, 3, "refused", false],
+      [second, 1, "checked", true],
+      [third, 2, "checked", true],
+      ...order.slice(3).map((id, i) => [id, i + 4, "checked", false]),
+    ]);
+    expect(result.usage.calls).toHaveLength(plain.usage.calls.length + order.length);
+  });
+
+  it("checks only the reranked people, up to the depth the run sets", async () => {
+    const { checker, read } = checkingAs([]);
+    const deps = { voyage, parse: parsingAs(pastSeat), checker, clock: () => performance.now() };
+    const request = { query: PAST_SEAT_QUERY, limit: 10, people: null };
+
+    await fullFunnel(pipeline, request, deps, { ...FUNNEL_SETTINGS, rerankDepth: 3 }, 2);
+    await expect(fullFunnel(pipeline, request, deps, { ...FUNNEL_SETTINGS, rerankDepth: 3 }, 4)).rejects.toThrow("only 3 are reranked");
+
+    expect(read[0]).toHaveLength(2);
+  });
+
+  it("needs a criteria checker for a full funnel", async () => {
+    await expect(
+      search(pipeline, { pipeline: "full_funnel_sonnet", query: PAST_SEAT_QUERY, limit: 10 }, { voyage, parse: parsingAs(pastSeat) }),
+    ).rejects.toThrow(/needs a query parser and a criteria checker/);
   });
 });

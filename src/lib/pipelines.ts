@@ -1,19 +1,28 @@
 import { sql, type Kysely } from "kysely";
 import type { PipelineDatabase } from "./db";
+import type { CriteriaChecker } from "./criteria-check";
+import { fullFunnel } from "./full-funnel";
 import { funnel } from "./funnel";
-import type { Criterion, QueryParser } from "./funnel-criteria";
+import type { QueryParser } from "./funnel-criteria";
 import { hybrid, MATCH_SIMILARITY, rerank, type RankedPerson } from "./hybrid";
+import type { SearchDetail } from "./search-detail";
 import type { ProviderCall } from "./spend";
 import type { Voyage } from "./voyage";
 
-export const PIPELINE_NAMES = ["keyword", "vector", "hybrid", "hybrid_rerank", "funnel"] as const;
+export const PIPELINE_NAMES = ["keyword", "vector", "hybrid", "hybrid_rerank", "funnel", "full_funnel_haiku", "full_funnel_sonnet"] as const;
 export type PipelineName = (typeof PIPELINE_NAMES)[number];
+// The full funnels differ only in the model that runs the criteria check.
+export const FULL_FUNNELS = ["full_funnel_haiku", "full_funnel_sonnet"] as const satisfies PipelineName[];
+export type FullFunnelName = (typeof FULL_FUNNELS)[number];
+export const isFullFunnel = (name: PipelineName): name is FullFunnelName => FULL_FUNNELS.some((full) => full === name);
 const PIPELINE_LABELS: Record<PipelineName, string> = {
   keyword: "Keyword",
   vector: "Vector",
   hybrid: "Hybrid",
   hybrid_rerank: "Hybrid + rerank",
   funnel: "Funnel retrieval",
+  full_funnel_haiku: "Full funnel (Haiku)",
+  full_funnel_sonnet: "Full funnel (Sonnet)",
 };
 
 export const isPipelineName = (name: string): name is PipelineName => PIPELINE_NAMES.some((known) => known === name);
@@ -31,27 +40,26 @@ export type SearchRequest = { pipeline: PipelineName; query: string; limit: numb
 export type Usage = { costUsd: number; calls: ProviderCall[] };
 // latencyMs is how long the search would take without what each paid call's latency leaves out
 // (see ProviderCall): the rate limit comes from the account's tier and the ledger is our
-// bookkeeping, not the pipeline.
-// The funnel also returns the criteria it parsed and the people each of its lanes found.
+// bookkeeping, not the pipeline. The funnels also return what they found beside the ranking.
 export type SearchResult = {
   pipeline: PipelineName;
   people: RankedPerson[];
   latencyMs: number;
   usage: Usage;
-  criteria?: Criterion[];
-  lanes?: { structured: number[]; notes: number[] };
+  detail?: SearchDetail;
 };
 
 // What a search may need: a Voyage client for the pipelines that embed or rerank, a query parser
-// for the funnel, and a clock for latency, which tests replace.
-export type SearchDeps = { voyage?: Voyage; parse?: QueryParser; clock?: () => number };
+// for the funnels, a criteria checker for each full funnel, and a clock for latency, which tests
+// replace.
+export type SearchDeps = { voyage?: Voyage; parse?: QueryParser; checkers?: Partial<Record<FullFunnelName, CriteriaChecker>>; clock?: () => number };
 
 // The one interface every pipeline shares. The benchmark harness, and later the live search,
 // call only this, with a connection that can read the visible record and nothing else.
 export async function search(
   db: Kysely<PipelineDatabase>,
   request: SearchRequest,
-  { voyage, parse, clock = () => performance.now() }: SearchDeps = {},
+  { voyage, parse, checkers, clock = () => performance.now() }: SearchDeps = {},
 ): Promise<SearchResult> {
   const people = request.people ?? null;
   const needVoyage = () => {
@@ -60,11 +68,18 @@ export async function search(
   };
   const usage = (calls: ProviderCall[]) => ({ costUsd: calls.reduce((sum, call) => sum + call.costUsd, 0), calls });
 
-  // The funnel runs two branches at the same time, so it measures its own latency.
+  // The funnels run two branches at the same time, so they measure their own latency.
   if (request.pipeline === "funnel") {
     if (!parse) throw new Error("The Funnel retrieval pipeline needs a query parser");
     const found = await funnel(db, { query: request.query, limit: request.limit, people }, { voyage: needVoyage(), parse, clock });
-    return { pipeline: "funnel", people: found.people, latencyMs: found.latencyMs, usage: usage(found.calls), criteria: found.criteria, lanes: found.lanes };
+    const detail = { criteria: found.criteria, lanes: found.lanes, checked: [] };
+    return { pipeline: "funnel", people: found.people, latencyMs: found.latencyMs, usage: usage(found.calls), detail };
+  }
+  if (isFullFunnel(request.pipeline)) {
+    const checker = checkers?.[request.pipeline];
+    if (!parse || !checker) throw new Error(`The ${pipelineLabel(request.pipeline)} pipeline needs a query parser and a criteria checker`);
+    const found = await fullFunnel(db, { query: request.query, limit: request.limit, people }, { voyage: needVoyage(), parse, checker, clock });
+    return { pipeline: request.pipeline, people: found.people, latencyMs: found.latencyMs, usage: usage(found.calls), detail: found.detail };
   }
 
   const started = clock();

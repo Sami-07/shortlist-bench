@@ -18,6 +18,14 @@ const MERGE: Stage = {
   name: "Merge rankings",
   detail: "Reciprocal rank fusion of the criteria and hybrid rankings, so people found by both rank higher",
 };
+const CHECK_HAIKU: Stage = {
+  name: "Criteria check (Haiku)",
+  detail: "Claude Haiku reads each of the top people's whole record and passes or fails them on every criterion, quoting the record",
+};
+const CHECK_SONNET: Stage = {
+  name: "Criteria check (Sonnet)",
+  detail: "Claude Sonnet reads each of the top people's whole record and passes or fails them on every criterion, quoting the record",
+};
 
 // The stages of each pipeline, in order. Stages in one inner list run side by side.
 const PIPELINE_STAGES: Record<PipelineName, Stage[][]> = {
@@ -26,6 +34,8 @@ const PIPELINE_STAGES: Record<PipelineName, Stage[][]> = {
   hybrid: [[KEYWORD, VECTOR], [FUSE]],
   hybrid_rerank: [[KEYWORD, VECTOR], [FUSE], [RERANK]],
   funnel: [[CRITERIA, HYBRID], [MERGE], [RERANK]],
+  full_funnel_haiku: [[CRITERIA, HYBRID], [MERGE], [RERANK], [CHECK_HAIKU]],
+  full_funnel_sonnet: [[CRITERIA, HYBRID], [MERGE], [RERANK], [CHECK_SONNET]],
 };
 
 // How the run's pipelines build on one another: each row is one pipeline and its stages. A stored
