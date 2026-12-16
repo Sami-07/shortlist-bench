@@ -225,6 +225,9 @@ export type LiveCheckerDeps = {
 // else, such as an error answer from the API, which would come again for everyone, or a bug, stops
 // new calls, lets those in flight finish, and is thrown.
 //
+// When the job's signal fires, such as when a live search's visitor leaves, no new call starts;
+// calls in flight finish, the stage is settled, and the signal's reason is thrown.
+//
 // Latency is the slowest worker's, each less the 429 waits of its own calls, since a worker's
 // calls run one after another. Every time is read from one clock.
 export function liveChecker(deps: LiveCheckerDeps): CriteriaChecker {
@@ -247,7 +250,7 @@ export function liveChecker(deps: LiveCheckerDeps): CriteriaChecker {
       const worker = async () => {
         const started = clock();
         let excludedMs = 0;
-        while (stoppedBy === null && next < records.length) {
+        while (stoppedBy === null && next < records.length && !deps.job.signal?.aborted) {
           const i = next++;
           const record = records[i];
           const request = requests[i];
@@ -284,6 +287,7 @@ export function liveChecker(deps: LiveCheckerDeps): CriteriaChecker {
       const workerLatencies = await Promise.all(Array.from({ length: Math.min(CONCURRENCY, records.length) }, worker));
       await settleSpend(deps.ledger, deps.job, ledgerSpec, reservationId, costUsd);
       if (stoppedBy !== null) throw stoppedBy;
+      deps.job.signal?.throwIfAborted();
       return {
         checks: records.map((record) => {
           const check = checks.get(record.personId);

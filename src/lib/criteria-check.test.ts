@@ -213,6 +213,27 @@ describe("the live checker", () => {
     await expect(bug.check("VPs at logistics companies", criteria, [1, 2, 3].map(record))).rejects.toThrow("a bug");
   });
 
+  it("starts no new check once its job's signal fires, settles the stage at what was paid, and throws the signal's reason", async () => {
+    const left = new AbortController();
+    let sent = 0;
+    const fetch: typeof globalThis.fetch = async () => {
+      sent++;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      left.abort(new Error("The visitor left"));
+      return ok();
+    };
+    const job = { name: "check-test", budgetUsd: 1, log: () => {}, signal: left.signal };
+    const checker = liveChecker({ fetch, apiKey: "k", ledger, job, settings: CHECK_SETTINGS.haiku });
+    const people = Array.from({ length: 30 }, (_, i) => record(i + 1));
+
+    await expect(checker.check("VPs at logistics companies", criteria, people)).rejects.toThrow("The visitor left");
+
+    // Only the calls already in flight when the signal fired were made.
+    expect(sent).toBeLessThan(people.length);
+    const spend = await ledger.selectFrom("spend").select("cost_usd").where("job", "=", "check-test").execute();
+    expect(spend).toEqual([{ cost_usd: expect.closeTo((sent * (900 * 0.1 + 1400 * 0.01 + 300 * 0.5)) / 1e6, 12) }]);
+  });
+
   it("refuses to start when the budget cannot cover every check, rather than stopping part way", async () => {
     const most = maxCheckCostUsd(CHECK_SETTINGS.haiku, checkRequest(CHECK_SETTINGS.haiku, "VPs at logistics companies", criteria, record(1)), "standard");
     const job = { name: "check-test", budgetUsd: most * 1.5, log: () => {} };
