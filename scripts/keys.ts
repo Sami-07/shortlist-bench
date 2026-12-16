@@ -10,7 +10,7 @@ nextEnv.loadEnvConfig(process.cwd(), true);
 
 const usage =
   "Usage: pnpm keys create <label> [--site URL]  makes a key and prints its access link, once\n" +
-  "       pnpm keys list                        every key, with today's searches (UTC) and the last one\n" +
+  "       pnpm keys list                        every key: when its link was opened, today's searches (UTC) and the last one\n" +
   "       pnpm keys revoke <label>              turns a key off for good\n" +
   "       pnpm keys log [--label L] [--limit N] the latest searches, newest first (default 50)";
 const { values, positionals } = parseArgs({
@@ -61,6 +61,8 @@ try {
         "key.daily_limit",
         "key.at_once_limit",
         "key.created_at",
+        "key.first_opened_at",
+        "key.last_opened_at",
         sql<number>`(count(search.id) filter (
           where search.started_at >= (date_trunc('day', now() at time zone 'UTC') at time zone 'UTC')
         ))::integer`.as("today"),
@@ -75,10 +77,14 @@ try {
       .execute();
     if (keys.length === 0) console.log("No keys yet. Make one with: pnpm keys create <label>");
     for (const key of keys) {
+      const opened = key.first_opened_at === null ? "never opened" : `opened first ${key.first_opened_at.toISOString()}, last ${key.last_opened_at?.toISOString()}`;
       console.log(
         `${key.label}: ${key.active ? "active" : "revoked"}, ${key.today} of ${key.daily_limit} searches today (UTC), refused ${key.refused_today} times today, ` +
-          `${key.at_once_limit} at once, made ${key.created_at.toISOString()}, last search ${key.last_search?.toISOString() ?? "never"}`,
+          `${key.at_once_limit} at once, made ${key.created_at.toISOString()}, ${opened}, last search ${key.last_search?.toISOString() ?? "never"}`,
       );
+    }
+    if (keys.length > 0) {
+      console.log("An email scanner or a link preview can open a link before its recipient does, so an opening alone does not show who opened it.");
     }
   } else {
     let query = owner

@@ -47,9 +47,10 @@ export function readQuery(value: unknown): { ok: true; query: string } | { ok: f
   return { ok: true, query };
 }
 
-// Whether a key opens live search: it exists and has not been revoked.
-export async function keyWorks(live: Kysely<LiveDatabase>, key: string): Promise<boolean> {
-  const { rows } = await sql<{ works: boolean }>`select live.key_works(${hashKey(key)}) as works`.execute(live);
+// Opens an access link: whether its key works, that is exists and has not been revoked. The
+// database records when a working link was first and last opened.
+export async function openLink(live: Kysely<LiveDatabase>, key: string): Promise<boolean> {
+  const { rows } = await sql<{ works: boolean | null }>`select live.open_link(${hashKey(key)}) as works`.execute(live);
   return rows[0]?.works === true;
 }
 

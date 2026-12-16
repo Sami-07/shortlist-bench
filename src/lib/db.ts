@@ -138,6 +138,8 @@ interface LiveTables {
     daily_limit: Generated<number>;
     at_once_limit: Generated<number>;
     created_at: Generated<Date>;
+    first_opened_at: Date | null;
+    last_opened_at: Date | null;
   };
   // outcome is null while the search runs, and stays null if the function running it was killed.
   "live.search": {
@@ -807,7 +809,9 @@ const migrations: Record<string, Migration> = {
           active boolean not null default true,
           daily_limit integer not null default 40,
           at_once_limit integer not null default 2,
-          created_at timestamptz not null default now()
+          created_at timestamptz not null default now(),
+          first_opened_at timestamptz,
+          last_opened_at timestamptz
         )`.execute(db);
       await sql`
         create table live.search (
@@ -833,10 +837,15 @@ const migrations: Record<string, Migration> = {
           primary key (key_id, day, reason)
         )`.execute(db);
 
+      // Opens an access link: says whether its key works, and if it does, records when the link was
+      // first and last opened.
       await sql`
-        create function live.key_works(p_key_hash bytea) returns boolean
-        language sql stable security definer set search_path = '' as $$
-          select exists (select from live.access_key where key_hash = p_key_hash and active)
+        create function live.open_link(p_key_hash bytea) returns boolean
+        language sql security definer set search_path = '' as $$
+          update live.access_key
+            set first_opened_at = coalesce(first_opened_at, now()), last_opened_at = now()
+            where key_hash = p_key_hash and active
+            returning true
         $$`.execute(db);
 
       // Checks the key and its limits and logs the search in one step, before anything is spent.
@@ -982,7 +991,7 @@ const migrations: Record<string, Migration> = {
 
       // 0002 made new functions executable by nobody until granted, Supabase's API roles included.
       await sql`grant usage on schema live to bench_live`.execute(db);
-      await sql`grant execute on function live.key_works(bytea) to bench_live`.execute(db);
+      await sql`grant execute on function live.open_link(bytea) to bench_live`.execute(db);
       await sql`grant execute on function live.start_search(bytea, text) to bench_live`.execute(db);
       await sql`
         grant execute on function live.finish_search(integer, text, double precision, double precision) to bench_live`.execute(db);

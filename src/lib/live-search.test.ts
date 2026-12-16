@@ -6,7 +6,7 @@ import { createAccessKey, revokeAccessKey } from "./access-keys";
 import type { Database } from "./db";
 import { embedChunks } from "./embed";
 import { writeFirm } from "./firm";
-import { LIVE_SEARCH_JOB, openLiveSearch, readQuery, runLiveSearch, type LiveEvent, type LiveSearchDeps } from "./live-search";
+import { LIVE_SEARCH_JOB, openLink, openLiveSearch, readQuery, runLiveSearch, type LiveEvent, type LiveSearchDeps } from "./live-search";
 import { jobSpentUsd } from "./spend";
 import { openTestDatabases } from "./test-database";
 import { fixture } from "./test-firm";
@@ -82,6 +82,29 @@ describe("a live search's query", () => {
     for (const text of ["VPs\nof Sales", "VPs\u0000", "VPs \u001b[31m"]) {
       expect(readQuery(text)).toEqual({ ok: false, message: "A search must be plain text on one line." });
     }
+  });
+});
+
+describe("opening an access link", () => {
+  it("records when a working link was first and last opened, and nothing for one that does not work", async () => {
+    const { owner, live, key, close } = await setUp();
+    const opened = () => owner.selectFrom("live.access_key").select(["first_opened_at", "last_opened_at"]).executeTakeFirstOrThrow();
+
+    expect(await openLink(live, "a".repeat(43))).toBe(false);
+    expect(await opened()).toEqual({ first_opened_at: null, last_opened_at: null });
+    expect(await openLink(live, key)).toBe(true);
+    const first = await opened();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(await openLink(live, key)).toBe(true);
+    const second = await opened();
+    await revokeAccessKey(owner, "test-a");
+    expect(await openLink(live, key)).toBe(false);
+
+    expect(first.first_opened_at).toBeInstanceOf(Date);
+    expect(second.first_opened_at).toEqual(first.first_opened_at);
+    expect(second.last_opened_at?.getTime()).toBeGreaterThan(first.last_opened_at?.getTime() ?? Infinity);
+    expect(await opened()).toEqual(second);
+    await close();
   });
 });
 
