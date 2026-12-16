@@ -262,7 +262,25 @@ comparing pipelines only. Only a finished
 run can be published, and the database allows at most one published run.
 
 **Results page.** It reads the published run on every request through the `bench_site` login, so a newly published run
-appears without a redeploy, and the build never needs the database. It says how many people and briefs the run covers.
+appears without a redeploy, and the build never needs the database. It scores the run's test briefs, or its dev briefs
+when it has no test briefs and then says so, and says when the run searched only a sample. It shows quality against
+cost per search (recall in the top 100 and precision in the top 10, one dot per pipeline), the pipeline diagram, a table
+per pipeline with median and 95th percentile latency and cost, and a table by family. Its data shaping is in
+`src/lib/results.ts`; the charts are plain HTML and CSS drawn on the server, and the only client code counts up the
+figures in the hero.
+
+Three views appear only when the published run holds their data; a run without it shows none of them:
+
+| View | Shown when | Saved where |
+| --- | --- | --- |
+| Same pipeline, two models | the run has both `funnel_haiku` and `funnel_sonnet` (`MODEL_COMPARISON` in `src/lib/results.ts`) | the usual results |
+| Findings | `bench.run.findings` holds 1 to 4 `{ "title", "body" }` objects | a `findings jsonb` column on `bench.run` |
+| Recall by review depth | every scored brief of one pipeline has `bench.result.recall_by_depth` | a `recall_by_depth jsonb` column on `bench.result`: `{ "points": [{ "reviewed", "recall" }], "adaptiveReviewed" }` |
+
+`recall_by_depth` holds, for one brief, the recall in the top 100 when the criteria check reviews the top `reviewed`
+people (the same depths on every brief), and how many people adaptive mode reviewed on that brief before it stopped, or
+null. The page averages them and marks the average stopping point. Until a migration adds these columns they read as
+null.
 
 ## Deploying on Vercel
 
