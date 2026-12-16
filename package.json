@@ -22,7 +22,9 @@
     "bench:publish": "tsx scripts/publish.ts",
     "examples": "tsx scripts/examples.ts",
     "bench:misses": "tsx scripts/misses.ts",
-    "keys": "tsx scripts/keys.ts"
+    "keys": "tsx scripts/keys.ts",
+    "judge": "tsx scripts/judge-check.ts",
+    "judge:overlap": "tsx scripts/judge-overlap.ts"
   },
   "dependencies": {
     "cn": "^0.5.2",
