@@ -24,15 +24,19 @@ type Search = {
 // Kept in step with MAX_QUERY_LENGTH in src/lib/live-search.ts, which the server enforces.
 const MAX_QUERY_LENGTH = 300;
 const LOST = "The connection to the site was lost before the search finished. Try again in a minute.";
+const UNREADABLE = "The site sent part of the search in a form this page could not read, so it stopped showing it. Try again in a minute.";
 
 export function LiveSearch({ dailySearches }: { dailySearches: number }) {
   const [search, setSearch] = useState<Search | null>(null);
+  // The running search, or null. A second submit while one runs is ignored, so the button stays
+  // enabled and keeps keyboard focus.
   const running = useRef<AbortController | null>(null);
   // Leaving the page stops the search, and the server then starts no new paid call.
   useEffect(() => () => running.current?.abort(), []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (running.current) return;
     const query = String(new FormData(event.currentTarget).get("query") ?? "");
     const stop = new AbortController();
     running.current = stop;
@@ -64,8 +68,16 @@ export function LiveSearch({ dailySearches }: { dailySearches: number }) {
         const complete = buffered.split("\n");
         buffered = complete.pop() ?? "";
         for (const line of complete) {
-          // The server wrote this line from a LiveEvent; its schema lives in server-only modules.
-          const event = JSON.parse(line) as LiveEvent;
+          let event: LiveEvent;
+          try {
+            // The server wrote this line from a LiveEvent; its schema lives in server-only modules.
+            event = JSON.parse(line) as LiveEvent;
+          } catch (error) {
+            console.error("Live search sent a line that is not JSON:", error);
+            show({ running: false, problem: UNREADABLE });
+            await lines.cancel();
+            return;
+          }
           if (event.stage === "criteria") show({ criteria: event.criteria });
           else if (event.stage === "people") show({ people: event.people });
           else if (event.stage === "done") show({ done: event, running: false });
@@ -77,6 +89,8 @@ export function LiveSearch({ dailySearches }: { dailySearches: number }) {
       if (stop.signal.aborted) return;
       console.error("Live search failed in the browser:", error);
       show({ running: false, problem: LOST });
+    } finally {
+      running.current = null;
     }
   }
 
@@ -99,8 +113,8 @@ export function LiveSearch({ dailySearches }: { dailySearches: number }) {
           />
           <button
             type="submit"
-            disabled={search?.running === true}
-            className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60"
+            aria-disabled={search?.running === true}
+            className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary aria-disabled:opacity-60"
           >
             Search
           </button>
@@ -138,7 +152,7 @@ function LiveResult({ search }: { search: Search }) {
         </Part>
       )}
       {criteria && people && (
-        <Part title="Who it found">
+        <Part title={done ? "Who it found" : "People to check"}>
           {done ? (
             <RankedPeople criteria={criteria} checked={done.detail.checked} people={shownPeople(people, done.shown)} />
           ) : (
@@ -165,7 +179,7 @@ function stageWords({ running, criteria, people, done }: Search): string {
     return `Done in ${formatLatency(done.latencyMs)} for ${formatUsd(costUsd)}.`;
   }
   if (!running) return criteria ? "The search stopped." : "The search did not run.";
-  if (people) return `Found ${people.length === 1 ? "1 person" : `${people.length} people`}. Checking each against the criteria…`;
+  if (people) return `${people.length === 1 ? "1 person" : `${people.length} people`} to check. Checking each against the criteria…`;
   if (criteria) return "Read the search into criteria. Finding people…";
   return "Reading the search into criteria…";
 }
