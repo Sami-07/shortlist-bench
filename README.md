@@ -151,7 +151,8 @@ prints a progress line every 30 seconds (people done, rate, time left, spend and
 final report however it ends. Only one notes job runs at a time: it holds `.notes/seed-<seed>/.lock`, which records
 its process id and start time, and a lock whose process has ended is taken over; when the lock is in the way the
 message names the file and says it is safe to delete only if no notes job is running. Notes written by an older
-prompt, or that no longer pass the current word scan, stay until `--rewrite` asks for them again; notes whose facts
+prompt, or that no longer pass the current word scan, stay until `--rewrite` asks for them again, and the first new
+write is told what the scan now finds in them; notes whose facts
 have changed are reported and never kept silently.
 
 A person whose ten writes all fail is reported and left without notes; a rerun does not pay for them again. Each run
