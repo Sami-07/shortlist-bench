@@ -1,6 +1,5 @@
 import Link from "next/link";
-import type { ReactNode } from "react";
-import { CriteriaChips, RankedPeople, SearchCost } from "@/components/search-result";
+import { CriteriaChips, Part, RankedPeople, SearchCost } from "@/components/search-result";
 import type { StoredExample } from "@/lib/examples";
 import { formatDate } from "@/lib/format";
 import { pipelineLabel } from "@/lib/pipelines";
@@ -75,14 +74,5 @@ function ExampleResult({ example }: { example: StoredExample }) {
         </p>
       </Part>
     </article>
-  );
-}
-
-function Part({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="mt-10">
-      <h3 className="mb-4 text-lg font-semibold">{title}</h3>
-      {children}
-    </section>
   );
 }

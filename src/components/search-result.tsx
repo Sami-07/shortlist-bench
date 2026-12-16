@@ -11,6 +11,16 @@ import type { ProviderCall } from "@/lib/spend";
 // and modules that import nothing, so these components can be drawn on the server or in the browser. Each part sits
 // under a third-level heading.
 
+// One part of a search result, such as its criteria or the people it found, under its heading.
+export function Part({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="mt-10">
+      <h3 className="mb-4 text-lg font-semibold">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
 export function CriteriaChips({ criteria }: { criteria: Criterion[] }) {
   const groups = [
     { title: "Must have", criteria: criteria.filter((criterion) => criterion.mustHave) },
