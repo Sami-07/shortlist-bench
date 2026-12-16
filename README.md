@@ -437,6 +437,24 @@ page reads them through `to_jsonb`, so it works before the migrations that add t
 Latency comes only from live calls. A run whose settings list pipelines as `"batchPipelines": ["<pipeline>"]`, because
 their model calls went through the batch API, shows their latency as not measured, whatever `latency_ms` holds.
 
+**Search page.** `/search` shows example searches anyone can open, with no access link. Each was run for real ahead
+of time and stored whole in `bench.example`, one JSON row per example (`StoredExample` in `src/lib/examples.ts`):
+the sentence, the search's criteria and the criteria check's result for each person (`SearchDetail`), the first 20
+people of the final ranking with their names, headlines and whole visible records, the search's time, every paid
+call with its model and cost, and when and from which commit it was made. The site's login reads only the `bench`
+schema, so the example has to hold everything the page shows. It never holds hidden facts: records are read through
+the pipeline login, which cannot read them, exactly as the criteria check read them (`readRecords` in
+`src/lib/visible-record.ts`), and the brief's rule and answer key are left out. The visible record does not name the
+recruiter who wrote a note, so the page does not either.
+
+The page shows the criteria as chips, must-haves apart from preferences, then each person with pass or fail per
+criterion and the quote, labelled by where code found it: the profile, a note and its date, a past search and its
+year, or the CRM's record of a company. A quote the record does not hold is never shown as evidence. People the
+check could not read are shown with the reason. Opening a person shows the whole record with the found quotes
+marked, using the same matcher as the check (`src/lib/quote.ts`). The search box is shown but disabled, with a line
+saying live search needs an invite link. How a result is drawn (`src/components/search-result.tsx`) is apart from where it comes from, so live search
+can draw its own result, part by part, with the same components.
+
 ## Deploying on Vercel
 
 `vercel.json` runs functions in Frankfurt (`fra1`), next to the Supabase database in `eu-central-1`. The site needs one
