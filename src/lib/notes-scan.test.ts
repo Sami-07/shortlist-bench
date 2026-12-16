@@ -194,6 +194,9 @@ describe("the word scan's wording rules", () => {
       "Hunting for a post is not something she is doing.",
       "What she looks for in a role is room to build.",
       "She looks for people who can argue a position.",
+      "She looks for engineers for two open roles.",
+      "She didn't come in looking for a new role.",
+      "She can't be looking for a new role yet.",
       "She was a candidate in our search for the VP Sales role.",
     ]) {
       expect(kinds(scan(`${text} ${filler}`, [])), text).toEqual([]);

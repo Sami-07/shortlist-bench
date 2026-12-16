@@ -45,11 +45,12 @@ const WORDING = [
   /\bsettled (?:view|opinion|position)\b/i,
 ];
 // A wanted role put as one the person is seeking or hunting for reads as an active job search,
-// which only a note planned to say so may give. Hiring talk, such as "looks for people who" or
-// "what she looks for in a role", is not about the person's own next job.
+// which only a note planned to say so may give. Hiring talk, such as "looks for people who",
+// "looks for engineers for two open roles" or "what she looks for in a role", is not about the
+// person's own next job.
 const SEEKING =
-  /\b(?:seek|seeks|seeking|search(?:es|ing) for|hunt(?:s|ing)? for|on the hunt for|look(?:s|ing)? for)\s+(?:to (?:lead|run|head)\b|(?:(?!(?:in|who|when|that|people|someone)\b)[\w'’-]+\s+){0,6}?(?:roles?|positions?|jobs?|posts?|seats?|openings?|opportunit(?:y|ies))\b)/gi;
-const NEGATION = /\b(?:not|never|no|nor|without|(?:is|are|was|does|do|wo|would|has|have)n['’]?t)\b/i;
+  /\b(?:seek|seeks|seeking|search(?:es|ing) for|hunt(?:s|ing)? for|on the hunt for|look(?:s|ing)? for)\s+(?:to (?:lead|run|head)\b|(?:(?!(?:in|for|who|when|that|people|someone)\b)[\w'’-]+\s+){0,6}?(?:roles?|positions?|jobs?|posts?|seats?|openings?|opportunit(?:y|ies))\b)/gi;
+const NEGATION = /\b(?:not|never|no|nor|without|cannot|(?:is|are|was|were|do|does|did|has|have|had|wo|would|ca|could|should)n['’]?t)\b/i;
 // The last sentence is about the person: never the note or the recruiter's next step, and never
 // the call unless the sentence is about the person too.
 const ENDING = /\bone to (?:remember|watch|keep)\b|\bf\/u\b|\bfollow(?:ing)?[- ]?ups?\b|\bon the radar\b|\bkeep (?:him|her|them) (?:warm|in mind)\b|\breconnect\w*|\blogging\b|\brecord of\b|\bnotes?\b/i;
