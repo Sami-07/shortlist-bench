@@ -5,6 +5,8 @@ import { BRIEFS, type Brief } from "./briefs";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
 import { embedChunks } from "./embed";
 import { writeFirm } from "./firm";
+import { FUNNEL_SETTINGS } from "./funnel";
+import type { QueryParser } from "./funnel-criteria";
 import { PIPELINE_NAMES } from "./pipelines";
 import { openTestDatabases } from "./test-database";
 import { fixture } from "./test-firm";
@@ -119,11 +121,17 @@ describe("the benchmark harness", () => {
     await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
     const limited = { ...plan, pipelines: [...PIPELINE_NAMES], people: [2, 3] };
 
-    const runId = await runBenchmark({ owner, pipeline, voyage }, limited);
+    const parse: QueryParser = async () => ({
+      criteria: [{ kind: "structured", field: "industry", value: ["fintech"], mustHave: true }],
+      call: { provider: "anthropic", model: "claude-haiku-5-5", inputTokens: 2000, outputTokens: 100, costUsd: 0.00025, latencyMs: 800, excludedMs: 2 },
+    });
+
+    const runId = await runBenchmark({ owner, pipeline, voyage, parse }, limited);
     await publishRun(owner, runId);
 
     const run = await readPublishedRun(site);
     expect(run?.settings.people).toEqual([2, 3]);
+    expect(run?.settings.funnel).toEqual(FUNNEL_SETTINGS);
     expect(run?.results.map((result) => [result.briefId, result.pipeline, result.answerKeySize])).toEqual(
       PIPELINE_NAMES.toSorted().map((name) => ["T1", name, 1]),
     );

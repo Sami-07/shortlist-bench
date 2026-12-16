@@ -2,6 +2,8 @@ import { sql, type Kysely } from "kysely";
 import { z } from "zod";
 import type { Brief } from "./briefs";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
+import { FUNNEL_SETTINGS, FunnelSettings } from "./funnel";
+import type { QueryParser } from "./funnel-criteria";
 import { pipelineLabel, search, type PipelineName } from "./pipelines";
 import { ProviderCall, usd } from "./spend";
 import type { Voyage } from "./voyage";
@@ -32,6 +34,8 @@ const RunSettings = z.object({
   people: z.array(z.number()).nullable().default(null),
   pipelines: z.array(z.string()),
   briefs: z.array(z.object({ id: z.string(), set: z.enum(["dev", "test"]), family: z.number(), sentence: z.string() })),
+  // The funnel's depths, weights and parsing model, when the run includes it.
+  funnel: FunnelSettings.optional(),
 });
 export type RunSettings = z.infer<typeof RunSettings>;
 
@@ -43,7 +47,7 @@ export type BenchmarkPlan = { briefs: Brief[]; pipelines: PipelineName[]; commit
 // to some people searches only them in every pipeline and scores against the part of each answer
 // key among them.
 export async function runBenchmark(
-  { owner, pipeline, voyage }: { owner: Kysely<Database>; pipeline: Kysely<PipelineDatabase>; voyage?: Voyage },
+  { owner, pipeline, voyage, parse }: { owner: Kysely<Database>; pipeline: Kysely<PipelineDatabase>; voyage?: Voyage; parse?: QueryParser },
   plan: BenchmarkPlan,
   log: (line: string) => void = () => {},
 ): Promise<number> {
@@ -86,6 +90,7 @@ export async function runBenchmark(
     people,
     pipelines: plan.pipelines,
     briefs: plan.briefs.map(({ id, set, family, sentence }) => ({ id, set, family, sentence })),
+    ...(plan.pipelines.includes("funnel") ? { funnel: FUNNEL_SETTINGS } : {}),
   };
   const { id } = await owner
     .insertInto("bench.run")
@@ -103,7 +108,7 @@ export async function runBenchmark(
       if (key.length === 0) throw new Error(`Brief ${brief.id} has no answer key: run pnpm generate with this brief`);
       for (const name of plan.pipelines) {
         const request = { pipeline: name, query: brief.sentence, limit: DEPTH, ...(people === null ? {} : { people }) };
-        const result = await search(pipeline, request, voyage);
+        const result = await search(pipeline, request, voyage, undefined, parse);
         const ranking = result.people.map((person) => person.personId);
         const scores = {
           recall_at_100: recallAt(100, ranking, key),
