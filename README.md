@@ -163,7 +163,8 @@ with the same instructions and comparison as the blind reading, except that only
 unclear, and a job it lists with no function or level (such as "her current job"), do not. The page marks the other notes as not spot-checked.
 Readings are kept on disk by the note's text, so a rerun pays only for notes it has not read. It also reports how
 often people were written again and why, the cost per person including readings, and a projection to 20,000 people,
-and writes a page that shows each note next to its planned facts, each marked plain or indirect.
+and writes a page that shows each note next to its planned facts, each marked plain or indirect with the instruction
+the writer was given for it, such as the one pay figure code picked inside the band.
 
 **Pipelines cannot read the hidden facts, and the database enforces it.** Hidden facts live in the `hidden` schema, the
 visible record in `visible`, and stored runs in `bench`. There are three logins:
