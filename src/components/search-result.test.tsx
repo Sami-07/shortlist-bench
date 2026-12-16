@@ -166,6 +166,30 @@ describe("an opened record", () => {
   });
 });
 
+describe("an opened record with two quotes that share words", () => {
+  it("marks them as one stretch of the text, with nothing repeated or lost", () => {
+    const html = renderToStaticMarkup(
+      <RankedPeople
+        criteria={criteria}
+        checked={[
+          checked(7, 1, {
+            results: [
+              { pass: true, quote: "VP Sales at Company", source: { kind: "profile" }, unproven: false },
+              { pass: true, quote: "Company 7\nLocation", source: { kind: "profile" }, unproven: false },
+              { pass: false, quote: null, source: null, unproven: false },
+            ],
+          }),
+        ]}
+        people={[person(7, "Amara Okafor")]}
+      />,
+    );
+    const marked = [...html.matchAll(/<mark[^>]*>(.*?)<\/mark>/gs)].map((match) => match[1]);
+
+    expect(marked).toEqual(["VP Sales at Company 7\nLocation"]);
+    expect(html).toMatch(/<mark[^>]*>VP Sales at Company 7\nLocation<\/mark>: Austin</);
+  });
+});
+
 describe("the search's time and cost", () => {
   it("show how long it took, what it cost and the models it called", () => {
     const shown = text(
