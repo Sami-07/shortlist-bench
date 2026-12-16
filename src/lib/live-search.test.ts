@@ -113,7 +113,7 @@ describe("opening a live search", () => {
     await close();
   });
 
-  it("refuses a key's searches past its daily limit, counted from midnight UTC, and logs each refusal", async () => {
+  it("refuses a key's searches past its daily limit, counted from midnight UTC", async () => {
     const { owner, live, key, deps, close } = await setUp();
     await owner.updateTable("live.access_key").set({ daily_limit: 2 }).execute();
     await search(deps, key);
@@ -126,7 +126,19 @@ describe("opening a live search", () => {
       status: 429,
       message: "This link has used all of today's searches. More are allowed after midnight UTC.",
     });
-    expect((await searchLog(owner)).map((row) => row.outcome)).toEqual(["done", "done", "done", "over_daily_limit"]);
+    expect((await searchLog(owner)).map((row) => row.outcome)).toEqual(["done", "done", "done"]);
+    await close();
+  });
+
+  it("counts a key's refusals in one row per day and reason, so trying again and again adds no rows", async () => {
+    const { owner, live, key, deps, close } = await setUp();
+    await owner.updateTable("live.access_key").set({ daily_limit: 1 }).execute();
+    await search(deps, key);
+
+    for (let i = 0; i < 30; i++) expect(await openLiveSearch(live, key, QUERY)).toMatchObject({ ok: false, status: 429 });
+
+    expect(await searchLog(owner)).toHaveLength(1);
+    expect(await owner.selectFrom("live.refusal").select(["reason", "count"]).execute()).toEqual([{ reason: "link_day", count: 30 }]);
     await close();
   });
 

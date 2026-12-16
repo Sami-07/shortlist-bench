@@ -150,12 +150,15 @@ interface LiveTables {
     latency_ms: number | null;
     cost_usd: number | null;
   };
+  // How often a key was refused for a limit on one UTC day; reason is a key of REFUSALS
+  // (src/lib/live-search.ts).
+  "live.refusal": { key_id: number; day: ColumnType<Date, never, never>; reason: string; count: number; last_at: Date };
 }
 
-// done: it ran to the end. failed: a provider or the database failed. budget: live search's
-// spending limit stopped it. stopped: the visitor left, or it ran out of time. The last two are
-// refusals before it began, logged so the owner sees them, and count toward no limit.
-export const LIVE_SEARCH_OUTCOMES = ["done", "failed", "budget", "stopped", "over_daily_limit", "too_many_at_once"] as const;
+// How a search that started ended. done: it ran to the end. failed: a provider or the database
+// failed. budget: live search's spending limit stopped it. stopped: the visitor left, or it ran
+// out of time.
+export const LIVE_SEARCH_OUTCOMES = ["done", "failed", "budget", "stopped"] as const;
 export type LiveSearchOutcome = (typeof LIVE_SEARCH_OUTCOMES)[number];
 
 // What each login can see. The database enforces it: see migrations 0003_firm and 0012_live_search.
@@ -818,6 +821,17 @@ const migrations: Record<string, Migration> = {
           cost_usd double precision
         )`.execute(db);
       await sql`create index search_key_started on live.search (key_id, started_at)`.execute(db);
+      // A refusal for a limit is counted, in one row per key, UTC day and reason, so a key's holder
+      // who keeps trying past a limit adds no rows.
+      await sql`
+        create table live.refusal (
+          key_id integer not null references live.access_key,
+          day date not null,
+          reason text not null,
+          count integer not null,
+          last_at timestamptz not null,
+          primary key (key_id, day, reason)
+        )`.execute(db);
 
       await sql`
         create function live.key_works(p_key_hash bytea) returns boolean
@@ -827,13 +841,14 @@ const migrations: Record<string, Migration> = {
 
       // Checks the key and its limits and logs the search in one step, before anything is spent.
       // Locking the key's row makes searches of one key that start at the same moment take turns,
-      // so they cannot both see room under a limit. A refusal names no reason when the key is
-      // unknown or revoked, so the two cannot be told apart. The day is counted in UTC. A search
-      // still unfinished after five minutes, longer than the site lets a search run, no longer
-      // counts as running: the function running it was killed before it could log its end.
+      // so they cannot both see room under a limit. The refusal is link_not_working, the same for a
+      // key that is unknown or revoked so the two cannot be told apart, or the limit that was
+      // reached, which is counted in live.refusal. The day is counted in UTC. A search still
+      // unfinished after five minutes, longer than the site lets a search run, no longer counts as
+      // running: the function running it was killed before it could log its end.
       await sql`
         create function live.start_search(p_key_hash bytea, p_query text)
-        returns table (search_id integer, label text, refusal text)
+        returns table (search_id integer, refusal text)
         language plpgsql security definer set search_path = '' as $$
         declare
           v_key live.access_key;
@@ -844,7 +859,7 @@ const migrations: Record<string, Migration> = {
         begin
           select * into v_key from live.access_key as k where k.key_hash = p_key_hash for update;
           if not found or not v_key.active then
-            return query select null::integer, null::text, 'refused'::text;
+            return query select null::integer, 'link_not_working'::text;
             return;
           end if;
           select
@@ -852,16 +867,21 @@ const migrations: Record<string, Migration> = {
             count(*) filter (where s.outcome is null and s.started_at > now() - interval '5 minutes')
           into v_today, v_running
           from live.search as s
-          where s.key_id = v_key.id and s.outcome is distinct from 'over_daily_limit' and s.outcome is distinct from 'too_many_at_once';
+          where s.key_id = v_key.id;
           if v_today >= v_key.daily_limit then
-            v_refusal := 'over_daily_limit';
+            v_refusal := 'link_day';
           elsif v_running >= v_key.at_once_limit then
-            v_refusal := 'too_many_at_once';
+            v_refusal := 'link_at_once';
           end if;
-          insert into live.search (key_id, query, outcome, finished_at)
-            values (v_key.id, p_query, v_refusal, case when v_refusal is null then null else now() end)
-            returning id into v_id;
-          return query select v_id, v_key.label, v_refusal;
+          if v_refusal is not null then
+            insert into live.refusal as r (key_id, day, reason, count, last_at)
+              values (v_key.id, (now() at time zone 'UTC')::date, v_refusal, 1, now())
+              on conflict (key_id, day, reason) do update set count = r.count + 1, last_at = now();
+            return query select null::integer, v_refusal;
+            return;
+          end if;
+          insert into live.search (key_id, query) values (v_key.id, p_query) returning id into v_id;
+          return query select v_id, null::text;
         end
         $$`.execute(db);
 

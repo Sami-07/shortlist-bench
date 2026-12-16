@@ -53,13 +53,14 @@ export async function keyWorks(live: Kysely<LiveDatabase>, key: string): Promise
   return rows[0]?.works === true;
 }
 
-export type OpenedSearch = { id: number; label: string; query: string };
+export type OpenedSearch = { id: number; query: string };
 export type Opened = { ok: true; search: OpenedSearch } | { ok: false; status: 400 | 401 | 403 | 429; message: string };
 
+// Why live.start_search refused a search, with the status and the sentence the visitor is sent.
 const REFUSALS = {
-  refused: { status: 403, message: "This link does not work. Ask the sender for a new one." },
-  over_daily_limit: { status: 429, message: "This link has used all of today's searches. More are allowed after midnight UTC." },
-  too_many_at_once: { status: 429, message: "Searches from this link are already running. Wait for one to finish, then try again." },
+  link_not_working: { status: 403, message: "This link does not work. Ask the sender for a new one." },
+  link_day: { status: 429, message: "This link has used all of today's searches. More are allowed after midnight UTC." },
+  link_at_once: { status: 429, message: "Searches from this link are already running. Wait for one to finish, then try again." },
 } as const;
 
 // Checks the query, then the key and its limits on the server, and logs the search, all before
@@ -68,14 +69,13 @@ export async function openLiveSearch(live: Kysely<LiveDatabase>, key: string | u
   if (key === undefined) return { ok: false, status: 401, message: "Live search needs an invite link. The examples below work for everyone." };
   const query = readQuery(rawQuery);
   if (!query.ok) return { ok: false, status: 400, message: query.message };
-  const { rows } = await sql<{ search_id: number | null; label: string | null; refusal: keyof typeof REFUSALS | null }>`
+  const { rows } = await sql<{ search_id: number; refusal: null } | { search_id: null; refusal: keyof typeof REFUSALS }>`
     select * from live.start_search(${hashKey(key)}, ${query.query})
   `.execute(live);
   const started = rows[0];
   if (!started) throw new Error("live.start_search returned no row");
-  if (started.refusal !== null) return { ok: false, ...REFUSALS[started.refusal] };
-  if (started.search_id === null || started.label === null) throw new Error("live.start_search started a search with no id or label");
-  return { ok: true, search: { id: started.search_id, label: started.label, query: query.query } };
+  if (started.search_id === null) return { ok: false, ...REFUSALS[started.refusal] };
+  return { ok: true, search: { id: started.search_id, query: query.query } };
 }
 
 // What the page is sent, one line of JSON each, in this order: the criteria read from the query,

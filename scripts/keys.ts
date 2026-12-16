@@ -63,8 +63,11 @@ try {
         "key.created_at",
         sql<number>`(count(search.id) filter (
           where search.started_at >= (date_trunc('day', now() at time zone 'UTC') at time zone 'UTC')
-            and search.outcome is distinct from 'over_daily_limit' and search.outcome is distinct from 'too_many_at_once'
         ))::integer`.as("today"),
+        sql<number>`(
+          select coalesce(sum(refusal.count), 0) from live.refusal as refusal
+          where refusal.key_id = key.id and refusal.day = (now() at time zone 'UTC')::date
+        )::integer`.as("refused_today"),
         sql<Date | null>`max(search.started_at)`.as("last_search"),
       ])
       .groupBy("key.id")
@@ -73,7 +76,7 @@ try {
     if (keys.length === 0) console.log("No keys yet. Make one with: pnpm keys create <label>");
     for (const key of keys) {
       console.log(
-        `${key.label}: ${key.active ? "active" : "revoked"}, ${key.today} of ${key.daily_limit} searches today (UTC), ` +
+        `${key.label}: ${key.active ? "active" : "revoked"}, ${key.today} of ${key.daily_limit} searches today (UTC), refused ${key.refused_today} times today, ` +
           `${key.at_once_limit} at once, made ${key.created_at.toISOString()}, last search ${key.last_search?.toISOString() ?? "never"}`,
       );
     }
