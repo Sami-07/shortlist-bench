@@ -2,8 +2,9 @@ import { sql, type Kysely } from "kysely";
 import { z } from "zod";
 import type { Brief } from "./briefs";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
-import { pipelineLabel, search, type PipelineName } from "./pipelines";
+import { pipelineLabel, search, type PipelineName, type ProviderCall } from "./pipelines";
 import { usd } from "./spend";
+import type { Voyage } from "./voyage";
 
 // How many people each pipeline returns per brief: recall is measured in the top 100.
 export const DEPTH = 100;
@@ -26,26 +27,57 @@ const RunSettings = z.object({
   commit: z.string().nullable(),
   firm: z.object({ seed: z.number(), people: z.number() }),
   depth: z.number(),
+  // The people every pipeline searched and every answer key was cut to, or null for the whole
+  // firm. Runs saved before this was recorded searched the whole firm.
+  people: z.array(z.number()).nullable().default(null),
   pipelines: z.array(z.string()),
   briefs: z.array(z.object({ id: z.string(), set: z.enum(["dev", "test"]), family: z.number(), sentence: z.string() })),
 });
 export type RunSettings = z.infer<typeof RunSettings>;
 
-export type BenchmarkPlan = { briefs: Brief[]; pipelines: PipelineName[]; commit: string | null };
+// people limits the run to those people, such as the 200-person sample; null runs the whole firm.
+export type BenchmarkPlan = { briefs: Brief[]; pipelines: PipelineName[]; commit: string | null; people: number[] | null };
+
+const ProviderCalls = z.array(
+  z.object({
+    provider: z.enum(["anthropic", "deepseek", "voyage"]),
+    model: z.string(),
+    inputTokens: z.number(),
+    outputTokens: z.number(),
+    costUsd: z.number(),
+    latencyMs: z.number(),
+    waitedMs: z.number(),
+  }),
+);
 
 // Runs every brief through every pipeline and saves the scored run. Pipelines search with their
-// own connection; the answer keys are read and the scores written with the owner's.
+// own connection; the answer keys are read and the scores written with the owner's. A run limited
+// to some people searches only them in every pipeline and scores against the part of each answer
+// key among them.
 export async function runBenchmark(
-  { owner, pipeline }: { owner: Kysely<Database>; pipeline: Kysely<PipelineDatabase> },
+  { owner, pipeline, voyage }: { owner: Kysely<Database>; pipeline: Kysely<PipelineDatabase>; voyage?: Voyage },
   plan: BenchmarkPlan,
   log: (line: string) => void = () => {},
 ): Promise<number> {
   const firm = await owner.selectFrom("hidden.firm").select(["seed", "people"]).executeTakeFirst();
   if (!firm) throw new Error("There is no firm in the database: run pnpm generate first");
+  const inPlay = plan.people === null ? null : new Set(plan.people);
+  const keyOf = async (briefId: string) => {
+    const rows = await owner.selectFrom("hidden.answer_key").select("person_id").where("brief_id", "=", briefId).execute();
+    return rows.map((row) => row.person_id).filter((id) => inPlay === null || inPlay.has(id));
+  };
+  if (plan.people !== null) {
+    const empty: string[] = [];
+    for (const brief of plan.briefs) if ((await keyOf(brief.id)).length === 0) empty.push(brief.id);
+    if (empty.length > 0) {
+      throw new Error(`${empty.join(", ")} ${empty.length === 1 ? "has" : "have"} no answer-key person among the ${plan.people.length} people in play: leave them out of the run`);
+    }
+  }
   const settings: RunSettings = {
     commit: plan.commit,
     firm,
     depth: DEPTH,
+    people: plan.people,
     pipelines: plan.pipelines,
     briefs: plan.briefs.map(({ id, set, family, sentence }) => ({ id, set, family, sentence })),
   };
@@ -59,12 +91,13 @@ export async function runBenchmark(
     // Opens the pipeline's connection first, so the first search is not timed with the cost of
     // connecting, which a running server pays once, not per search.
     await sql`select 1`.execute(pipeline);
+    let spent = 0;
     for (const brief of plan.briefs) {
-      const keyRows = await owner.selectFrom("hidden.answer_key").select("person_id").where("brief_id", "=", brief.id).execute();
-      const key = keyRows.map((row) => row.person_id);
+      const key = await keyOf(brief.id);
       if (key.length === 0) throw new Error(`Brief ${brief.id} has no answer key: run pnpm generate with this brief`);
       for (const name of plan.pipelines) {
-        const result = await search(pipeline, { pipeline: name, query: brief.sentence, limit: DEPTH });
+        const request = { pipeline: name, query: brief.sentence, limit: DEPTH, ...(plan.people === null ? {} : { people: plan.people }) };
+        const result = await search(pipeline, request, voyage);
         const ranking = result.people.map((person) => person.personId);
         const scores = {
           recall_at_100: recallAt(100, ranking, key),
@@ -81,13 +114,16 @@ export async function runBenchmark(
             ...scores,
             latency_ms: result.latencyMs,
             cost_usd: result.usage.costUsd,
+            usage: JSON.stringify(result.usage.calls),
             ranked_person_ids: ranking,
           })
           .execute();
+        const tokens = result.usage.calls.reduce((sum, call) => sum + call.inputTokens + call.outputTokens, 0);
+        spent += result.usage.costUsd;
         log(
           `${brief.id} ${pipelineLabel(name)}: answer key ${key.length}, recall in top 100 ${percent(scores.recall_at_100)}, ` +
             `precision in top 10 ${percent(scores.precision_at_10)}, in top 30 ${percent(scores.precision_at_30)}, ` +
-            `${result.latencyMs.toFixed(0)} ms, ${usd(result.usage.costUsd)}`,
+            `${result.latencyMs.toFixed(0)} ms, ${tokens} tokens, ${usd(result.usage.costUsd)}; run total ${usd(spent)}`,
         );
       }
     }
@@ -133,6 +169,7 @@ export type PublishedRun = {
     precisionAt30: number;
     latencyMs: number;
     costUsd: number;
+    usage: ProviderCall[];
     rankedPersonIds: number[];
   }[];
 };
@@ -164,6 +201,7 @@ export async function readPublishedRun(site: Kysely<SiteDatabase>): Promise<Publ
       precisionAt30: row.precision_at_30,
       latencyMs: row.latency_ms,
       costUsd: row.cost_usd,
+      usage: ProviderCalls.parse(row.usage),
       rankedPersonIds: row.ranked_person_ids,
     })),
   };

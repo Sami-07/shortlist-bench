@@ -3,9 +3,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { precisionAt, publishRun, readPublishedRun, recallAt, runBenchmark } from "./bench";
 import { BRIEFS, type Brief } from "./briefs";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
+import { embedChunks } from "./embed";
 import { writeFirm } from "./firm";
+import { PIPELINE_NAMES } from "./pipelines";
 import { openTestDatabases } from "./test-database";
 import { fixture } from "./test-firm";
+import { fakeVoyage } from "./test-voyage";
+import { voyageClient } from "./voyage";
 
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
@@ -49,7 +53,7 @@ describe("the benchmark harness", () => {
   });
 
   const t1 = BRIEFS.filter((brief) => brief.id === "T1");
-  const plan = { briefs: t1, pipelines: ["keyword" as const], commit: "abc123" };
+  const plan = { briefs: t1, pipelines: ["keyword" as const], commit: "abc123", people: null };
 
   it("runs every brief through every pipeline and saves the scored run with its settings", async () => {
     const runId = await runBenchmark({ owner, pipeline }, plan);
@@ -61,6 +65,7 @@ describe("the benchmark harness", () => {
       commit: "abc123",
       firm: { seed: 0, people: 4 },
       depth: 100,
+      people: null,
       pipelines: ["keyword"],
       briefs: [{ id: "T1", set: "test", family: 1, sentence: "Was VP Engineering at a Series B fintech between 2019 and 2022" }],
     });
@@ -74,6 +79,7 @@ describe("the benchmark harness", () => {
         precisionAt30: 1 / 30,
         latencyMs: expect.any(Number),
         costUsd: 0,
+        usage: [],
         rankedPersonIds: [3, 2, 1],
       },
     ]);
@@ -106,5 +112,37 @@ describe("the benchmark harness", () => {
 
     await expect(publishRun(owner, rows[0]?.id ?? 0)).rejects.toThrow("is failed, not finished");
     await expect(publishRun(owner, 999)).rejects.toThrow("Run 999 does not exist");
+  });
+
+  it("limits a run to the people given: every pipeline searches only them, answer keys count only them, and the run says so", async () => {
+    const voyage = voyageClient({ fetch: fakeVoyage().fetch, apiKey: "k", ledger: owner, job: { name: "bench", budgetUsd: 1, log: () => {} }, tier: "1" });
+    await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
+    const limited = { ...plan, pipelines: [...PIPELINE_NAMES], people: [2, 3] };
+
+    const runId = await runBenchmark({ owner, pipeline, voyage }, limited);
+    await publishRun(owner, runId);
+
+    const run = await readPublishedRun(site);
+    expect(run?.settings.people).toEqual([2, 3]);
+    expect(run?.results.map((result) => [result.briefId, result.pipeline, result.answerKeySize])).toEqual(
+      PIPELINE_NAMES.toSorted().map((name) => ["T1", name, 1]),
+    );
+    for (const result of run?.results ?? []) {
+      expect(result.rankedPersonIds.toSorted()).toEqual([2, 3]);
+      expect(result.recallAt100).toBe(1);
+    }
+    expect(run?.results.find((result) => result.pipeline === "hybrid_rerank")?.usage).toEqual([
+      expect.objectContaining({ provider: "voyage", model: "voyage-4", inputTokens: expect.any(Number), costUsd: expect.any(Number) }),
+      expect.objectContaining({ provider: "voyage", model: "rerank-3", inputTokens: expect.any(Number), costUsd: expect.any(Number) }),
+    ]);
+  });
+
+  it("refuses, before saving anything, a limited run with a brief that has nobody among the people given", async () => {
+    const t2 = BRIEFS.filter((brief) => brief.id === "T2");
+
+    await expect(runBenchmark({ owner, pipeline }, { ...plan, briefs: [...t1, ...t2], people: [1, 2] })).rejects.toThrow(
+      "T1, T2 have no answer-key person among the 2 people in play",
+    );
+    expect(await owner.selectFrom("bench.run").select("id").execute()).toEqual([]);
   });
 });
