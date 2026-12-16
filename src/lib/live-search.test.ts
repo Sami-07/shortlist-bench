@@ -5,7 +5,7 @@ import { createAccessKey, revokeAccessKey } from "./access-keys";
 import type { Database } from "./db";
 import { embedChunks } from "./embed";
 import { writeFirm } from "./firm";
-import { LIVE_SEARCH_BUDGET, LIVE_SEARCH_JOB, openLiveSearch, readQuery, runLiveSearch, type LiveEvent, type LiveSearchDeps } from "./live-search";
+import { LIVE_SEARCH_JOB, openLiveSearch, readQuery, runLiveSearch, type LiveEvent, type LiveSearchDeps } from "./live-search";
 import { jobSpentUsd } from "./spend";
 import { openTestDatabases } from "./test-database";
 import { fixture } from "./test-firm";
@@ -181,15 +181,17 @@ describe("running a live search", () => {
     expect(logged?.finished_at?.getTime()).toBeGreaterThanOrEqual(logged?.started_at.getTime() ?? Infinity);
     expect(logged?.latency_ms).toBeGreaterThan(0);
     expect(logged?.cost_usd).toBeCloseTo(costUsd, 12);
-    expect(logged?.cost_usd).toBeCloseTo(await jobSpentUsd(owner, LIVE_SEARCH_JOB.name), 12);
+    expect(logged?.cost_usd).toBeCloseTo(await jobSpentUsd(owner, LIVE_SEARCH_JOB), 12);
     await close();
   });
 
   it("stops before any paid call once live search's budget for the day is used up, and says so plainly", async () => {
     const { owner, key, deps, requests, close } = await setUp();
+    const { rows } = await sql<{ day_usd: number }>`select day_usd from live.limits()`.execute(owner);
+    const dayUsd = rows[0]?.day_usd ?? Number.NaN;
     await owner
       .insertInto("spend")
-      .values({ provider: "anthropic", job: LIVE_SEARCH_JOB.name, model: "claude-haiku-5-5", reserved_usd: LIVE_SEARCH_BUDGET.dayUsd, cost_usd: LIVE_SEARCH_BUDGET.dayUsd })
+      .values({ provider: "anthropic", job: LIVE_SEARCH_JOB, model: "claude-haiku-5-5", reserved_usd: dayUsd, cost_usd: dayUsd })
       .execute();
     const before = requests.length;
 
@@ -215,7 +217,7 @@ describe("running a live search", () => {
     const [logged] = await searchLog(owner);
     expect(logged?.outcome).toBe("failed");
     expect(logged?.cost_usd).toBeGreaterThan(0);
-    expect(logged?.cost_usd).toBeCloseTo(await jobSpentUsd(owner, LIVE_SEARCH_JOB.name), 12);
+    expect(logged?.cost_usd).toBeCloseTo(await jobSpentUsd(owner, LIVE_SEARCH_JOB), 12);
     await close();
   });
 

@@ -91,19 +91,6 @@ describe("paidCall", () => {
     expect(await spentUsd(db, "deepseek")).toBeCloseTo(0.3, 10);
   });
 
-  it("holds a job with a budget for the day to it, counting only what it spent since midnight UTC", async () => {
-    const live = { ...job("live-search", 5), dayBudgetUsd: 0.5 };
-    const call = { provider: "anthropic", model: "claude-haiku-5-5", maxCostUsd: 0.3 } as const;
-    await paidCall(db, live, call, costs(0.3));
-    await db.updateTable("spend").set({ created_at: new Date(Date.now() - 24 * 60 * 60 * 1000) }).execute();
-    await paidCall(db, live, call, costs(0.3));
-
-    const next = paidCall(db, live, call, costs(0.3));
-
-    await expect(next).rejects.toThrow(BudgetExceededError);
-    await expect(next).rejects.toThrow("job live-search has $0.200000 left of its $0.50 budget for today (UTC)");
-  });
-
   it("makes no new call once the job is told to stop, and reserves nothing for it", async () => {
     const stop = new AbortController();
     const live = { ...job("live-search", 5), signal: stop.signal };

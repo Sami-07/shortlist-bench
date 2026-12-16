@@ -16,13 +16,9 @@ import { voyageClient } from "./voyage";
 // the database through two logins: bench_pipeline to search the visible record, and bench_live,
 // which can only call live search's and the spend ledger's functions (migration 0012_live_search).
 
-// Live search's own job in the spend ledger, so visitors cannot spend the benchmark's budget.
-// A search costs about $0.03, but while it runs it holds a reservation of the most its calls could
-// cost, about $0.30, most of it the criteria check of 50 people reserved at once. So two searches
-// at once need about $0.60 of room under the day's budget, and the last $0.30 of the total cannot
-// be reached. Days are counted in UTC.
-export const LIVE_SEARCH_BUDGET = { totalUsd: 1.5, dayUsd: 1 };
-export const LIVE_SEARCH_JOB = { name: "live-search", budgetUsd: LIVE_SEARCH_BUDGET.totalUsd, dayBudgetUsd: LIVE_SEARCH_BUDGET.dayUsd };
+// Live search's own job in the spend ledger, so visitors cannot spend the benchmark's budget. Its
+// login reserves through live.reserve_spend, which holds it to the budgets in live.limits().
+export const LIVE_SEARCH_JOB = "live-search";
 
 // A search runs 10 to 35 seconds. Past this it is stopped: it starts no new paid call and ends
 // with what it has. The route's maxDuration leaves room for calls in flight to finish.
@@ -107,8 +103,9 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
   const started = performance.now();
   const timeLimit = AbortSignal.timeout(SEARCH_TIME_LIMIT_MS);
   let countedUsd = 0;
+  const ledger = { live: deps.live };
   const job: Job = {
-    ...LIVE_SEARCH_JOB,
+    name: LIVE_SEARCH_JOB,
     log: console.log,
     quiet: true,
     signal: AbortSignal.any([visitorLeft, timeLimit]),
@@ -116,8 +113,8 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
       countedUsd += usd;
     },
   };
-  const parse = queryParser({ fetch: deps.fetch, apiKey: deps.anthropicKey, ledger: deps.live, job });
-  const checker = liveChecker({ fetch: deps.fetch, apiKey: deps.anthropicKey, ledger: deps.live, job, settings: CHECK_SETTINGS.haiku });
+  const parse = queryParser({ fetch: deps.fetch, apiKey: deps.anthropicKey, ledger, job });
+  const checker = liveChecker({ fetch: deps.fetch, apiKey: deps.anthropicKey, ledger, job, settings: CHECK_SETTINGS.haiku });
   // The parser and the checker are wrapped only to send their stage as soon as it ends.
   const parseAndSend: QueryParser = async (query) => {
     const parsed = await parse(query);
@@ -138,7 +135,7 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
       deps.pipeline,
       { pipeline: "full_funnel_haiku", query: opened.query, limit: DEPTH },
       {
-        voyage: voyageClient({ fetch: deps.fetch, apiKey: deps.voyageKey, ledger: deps.live, job, tier: VOYAGE_TIER }),
+        voyage: voyageClient({ fetch: deps.fetch, apiKey: deps.voyageKey, ledger, job, tier: VOYAGE_TIER }),
         parse: parseAndSend,
         checkers: { full_funnel_haiku: checkAndSend },
       },

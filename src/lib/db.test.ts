@@ -3,9 +3,11 @@ import { vector } from "@electric-sql/pglite-pgvector";
 import { Kysely, PGliteDialect, sql } from "kysely";
 import { describe, expect, it } from "vitest";
 import { migrateToLatest, type Database } from "./db";
+import { PROVIDER_CAP_USD } from "./spend";
 import { openTestDatabases } from "./test-database";
 
-const RESERVE_SPEND = "reserve_spend('anthropic', 'job', 'model', 0.01, 15, 1, null)";
+const RESERVE_SPEND = "reserve_spend('anthropic', 'job', 'model', 0.01, 15, 1)";
+type Limits = { total_usd: number; day_usd: number; anthropic_cap_usd: number };
 
 describe("database permissions", () => {
   it("gives Supabase's Data API roles no access to anything this project creates", async () => {
@@ -28,7 +30,8 @@ describe("database permissions", () => {
         "select * from spend",
         "insert into spend (provider, job, model, reserved_usd) values ('anthropic', 'x', 'y', 1)",
         `select * from ${RESERVE_SPEND}`,
-        "select settle_spend(1, 0)",
+        "select * from live.reserve_spend('anthropic', 'model', 0.01)",
+        "select live.settle_spend(1, 0)",
         "select * from live.access_key",
         "select * from live.start_search('\\x00', 'query')",
         "select * from kysely_migration",
@@ -79,6 +82,98 @@ describe("database permissions", () => {
       sql`update spend set cost_usd = 0`,
     ]) {
       await expect(statement.execute(live)).rejects.toMatchObject({ code: "42501" });
+    }
+    await close();
+  });
+
+  it("does not let live search's login call the owner's ledger functions or choose its own limits", async () => {
+    const { live, close } = await openTestDatabases();
+
+    for (const statement of [
+      sql`select * from reserve_spend('anthropic', 'bench', 'model', -5, null, 100)`,
+      sql`insert into spend (provider, job, model, reserved_usd) values ('anthropic', 'live-search', 'model', -5)`,
+      sql`select * from live.limits()`,
+    ]) {
+      await expect(statement.execute(live)).rejects.toMatchObject({ code: "42501" });
+    }
+    await close();
+  });
+
+  it("lets live search's login reserve only a real amount for a provider it uses, and always as live search's job", async () => {
+    const { owner, live, close } = await openTestDatabases();
+
+    for (const [provider, amount] of [
+      ["anthropic", -5],
+      ["anthropic", Number.NaN],
+      ["anthropic", Number.POSITIVE_INFINITY],
+      ["anthropic", null],
+      ["deepseek", 0.01],
+      [null, 0.01],
+    ] as const) {
+      await expect(sql`select * from live.reserve_spend(${provider}, 'model', ${amount})`.execute(live), `${provider} ${amount}`).rejects.toThrow();
+    }
+    const { rows } = await sql<{ reservation_id: number }>`select * from live.reserve_spend('voyage', 'rerank-3', 0.02)`.execute(live);
+
+    expect(await owner.selectFrom("spend").select(["id", "provider", "job", "model", "reserved_usd"]).execute()).toEqual([
+      { id: rows[0]?.reservation_id, provider: "voyage", job: "live-search", model: "rerank-3", reserved_usd: 0.02 },
+    ]);
+    await close();
+  });
+
+  it("holds live search to the budgets and the Anthropic cap the database sets, whatever its login asks", async () => {
+    const { owner, live, close } = await openTestDatabases();
+    const limits = (await sql<Limits>`select * from live.limits()`.execute(owner)).rows[0];
+    if (!limits) throw new Error("live.limits() returned no row");
+    const spend = (job: string, usd: number, createdAt = new Date()) =>
+      owner.insertInto("spend").values({ provider: "anthropic", job, model: "m", reserved_usd: usd, cost_usd: usd, created_at: createdAt }).execute();
+    const refusal = async () =>
+      (await sql<{ refusal: string | null }>`select * from live.reserve_spend('anthropic', 'm', 0.1)`.execute(live)).rows[0]?.refusal;
+
+    expect(limits.anthropic_cap_usd).toBe(PROVIDER_CAP_USD.anthropic);
+    await spend("live-search", limits.day_usd - 0.05);
+    expect(await refusal()).toBe("day");
+    await owner.updateTable("spend").set({ created_at: new Date(Date.now() - 24 * 60 * 60 * 1000) }).execute();
+    await spend("live-search", limits.total_usd - limits.day_usd, new Date(Date.now() - 24 * 60 * 60 * 1000));
+    expect(await refusal()).toBe("total");
+    await owner.deleteFrom("spend").execute();
+    await spend("bench", limits.anthropic_cap_usd - 0.05);
+    expect(await refusal()).toBe("provider_cap");
+    await close();
+  });
+
+  it("lets live search's login settle only its own open reservations, at a real cost", async () => {
+    const { owner, live, close } = await openTestDatabases();
+    const reserve = (job: string) =>
+      owner.insertInto("spend").values({ provider: "anthropic", job, model: "m", reserved_usd: 0.1 }).returning("id").executeTakeFirstOrThrow();
+    const settle = (id: number, usd: number) => sql`select live.settle_spend(${id}, ${usd})`.execute(live);
+    const benchCall = await reserve("bench");
+    const liveCall = await reserve("live-search");
+
+    await expect(settle(benchCall.id, 0)).rejects.toThrow("Live search has no open reservation");
+    await expect(settle(liveCall.id, -1)).rejects.toMatchObject({ code: "23514" });
+    await settle(liveCall.id, 0.02);
+    await settle(liveCall.id, 0.02);
+    await expect(settle(liveCall.id, 0)).rejects.toThrow("Live search has no open reservation");
+    expect(await owner.selectFrom("spend").select(["job", "cost_usd"]).orderBy("id").execute()).toEqual([
+      { job: "bench", cost_usd: null },
+      { job: "live-search", cost_usd: 0.02 },
+    ]);
+    await close();
+  });
+
+  it("keeps every amount in the spend ledger a real, non-negative number of dollars, whoever writes it", async () => {
+    const { owner, close } = await openTestDatabases();
+
+    const amounts: [number, number | null][] = [
+      [-0.01, null],
+      [Number.NaN, null],
+      [Number.POSITIVE_INFINITY, null],
+      [0.1, -0.01],
+      [0.1, Number.NaN],
+    ];
+    for (const [reserved, cost] of amounts) {
+      const insert = owner.insertInto("spend").values({ provider: "anthropic", job: "bench", model: "m", reserved_usd: reserved, cost_usd: cost }).execute();
+      await expect(insert, `${reserved} ${cost}`).rejects.toMatchObject({ code: "23514" });
     }
     await close();
   });

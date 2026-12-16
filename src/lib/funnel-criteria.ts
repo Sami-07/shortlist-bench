@@ -1,6 +1,4 @@
-import type { Kysely } from "kysely";
 import { z } from "zod";
-import type { Database } from "./db";
 import {
   AVAILABILITIES,
   FIRM_YEAR,
@@ -14,7 +12,7 @@ import {
 } from "./facts";
 import { ANTHROPIC_VERSION, sendWithRetry } from "./http";
 import { anthropicCostUsd } from "./prices";
-import { paidCall, type Job, type ProviderCall } from "./spend";
+import { paidCall, type Job, type Ledger, type ProviderCall } from "./spend";
 
 export const PARSE_MODEL = "claude-haiku-5-5";
 // Reading a sentence into a fixed list of fields needs little thought, and a live search waits on it.
@@ -63,7 +61,7 @@ export const Criterion = z.object({
 export type Criterion = z.infer<typeof Criterion>;
 
 export type QueryParser = (query: string) => Promise<{ criteria: Criterion[]; call: ProviderCall }>;
-export type QueryParserDeps = { fetch: typeof globalThis.fetch; apiKey: string; ledger: Kysely<Database>; job: Job };
+export type QueryParserDeps = { fetch: typeof globalThis.fetch; apiKey: string; ledger: Ledger; job: Job };
 
 // The query could not be turned into criteria, so the search cannot run.
 export class QueryParseError extends Error {

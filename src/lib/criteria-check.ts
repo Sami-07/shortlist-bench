@@ -1,12 +1,10 @@
-import type { Kysely } from "kysely";
 import { z } from "zod";
-import type { Database } from "./db";
 import { FIRM_YEAR } from "./facts";
 import type { Criterion } from "./funnel-criteria";
 import { ANTHROPIC_VERSION, LostRequestError, sendWithRetry } from "./http";
 import { anthropicCostUsd, type AnthropicModel } from "./prices";
 import type { CheckOutcome, CriterionResult } from "./search-detail";
-import { reserveSpend, settleSpend, type Job, type ProviderCall } from "./spend";
+import { reserveSpend, settleSpend, type Job, type Ledger, type ProviderCall } from "./spend";
 import { matchQuote } from "./quote";
 import { renderRecord, type VisibleRecord } from "./visible-record";
 
@@ -209,7 +207,7 @@ export type CriteriaChecker = {
 export type LiveCheckerDeps = {
   fetch: typeof globalThis.fetch;
   apiKey: string;
-  ledger: Kysely<Database>;
+  ledger: Ledger;
   job: Job;
   settings: CheckSettings;
   clock?: () => number;

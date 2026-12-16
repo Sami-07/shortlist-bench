@@ -161,9 +161,8 @@ export type LiveSearchOutcome = (typeof LIVE_SEARCH_OUTCOMES)[number];
 // What each login can see. The database enforces it: see migrations 0003_firm and 0012_live_search.
 export type PipelineDatabase = VisibleTables;
 export type SiteDatabase = BenchTables;
-// The live search login can read no table at all, only call live search's and the spend ledger's
-// functions. It has the owner's type only because the spend ledger's code takes that type.
-export type LiveDatabase = Database;
+// The live search login can read no table at all, only call live search's functions.
+export type LiveDatabase = Record<never, never>;
 
 export interface Database extends HiddenTables, VisibleTables, BenchTables, LiveTables {
   spend: {
@@ -784,8 +783,8 @@ const migrations: Record<string, Migration> = {
   // Live search: access keys, a log of searches, and a login, bench_live, for the website to use
   // them with. bench_live can read no table. It can only call the functions below, which run with
   // their owner's rights and do one narrow thing each, so even its password could not list keys,
-  // read the log, or change a cost the ledger has settled. Searching itself goes through
-  // bench_pipeline, as for every pipeline.
+  // read the log, choose live search's budgets or touch another job's spending. Searching itself
+  // goes through bench_pipeline, as for every pipeline.
   "0012_live_search": {
     async up(db) {
       await sql`
@@ -881,57 +880,82 @@ const migrations: Record<string, Migration> = {
         end
         $$`.execute(db);
 
-      // The spend ledger gains a budget per UTC day for a job, which live search uses beside its
-      // budget for all time, and settling becomes a function too. Both run with their owner's
-      // rights so bench_live can use the ledger without any right on its table. A reservation is
-      // settled once: settling it again at the same cost, as a retry after a lost reply does,
-      // changes nothing, and any other change is refused.
-      await sql`drop function reserve_spend(text, text, text, double precision, double precision, double precision)`.execute(db);
+      // An amount in the spend ledger is a real number of dollars, never negative: one negative,
+      // NaN or infinite amount would throw off every budget summed over it. Postgres sorts NaN
+      // above every number, so "< 'Infinity'" keeps it out. A check passes on null, so a
+      // reservation not yet settled still fits.
+      await sql`alter table spend add constraint spend_reserved_usd check (reserved_usd >= 0 and reserved_usd < 'Infinity')`.execute(db);
+      await sql`alter table spend add constraint spend_cost_usd check (cost_usd >= 0 and cost_usd < 'Infinity')`.execute(db);
+
+      // Live search's limits, set here and nowhere else: what it may spend in all and in one UTC
+      // day. Anthropic's cap is every job's (PROVIDER_CAP_USD in src/lib/spend.ts, where the
+      // owner's jobs pass it to reserve_spend); a test keeps the two equal. To change one, replace
+      // this function in a new migration.
       await sql`
-        create function reserve_spend(
-          p_provider text,
-          p_job text,
-          p_model text,
-          p_max_cost_usd double precision,
-          p_provider_cap_usd double precision,
-          p_job_budget_usd double precision,
-          p_job_day_budget_usd double precision
-        ) returns table (
-          reservation_id integer, provider_spent_usd double precision, job_spent_usd double precision, job_spent_today_usd double precision
-        )
+        create function live.limits() returns table (total_usd double precision, day_usd double precision, anthropic_cap_usd double precision)
+        language sql immutable set search_path = '' as $$
+          select 3::double precision, 1.5::double precision, 15::double precision
+        $$`.execute(db);
+
+      // Live search's own way into the spend ledger. It works as reserve_spend does, under the
+      // same lock, but the job, the budgets and the caps are fixed here, so bench_live chooses only
+      // the call: a provider live search uses, the model and the most the call can cost. Returns
+      // the reservation's id, or, when a limit would be passed, which one: provider_cap, total or
+      // day.
+      await sql`
+        create function live.reserve_spend(p_provider text, p_model text, p_max_cost_usd double precision)
+        returns table (reservation_id integer, refusal text)
         language plpgsql security definer set search_path = '' as $$
         declare
+          v_limits record;
+          v_cap double precision;
           v_provider_spent double precision;
-          v_job_spent double precision;
-          v_job_spent_today double precision;
+          v_spent double precision;
+          v_spent_today double precision;
+          v_refusal text;
           v_id integer;
         begin
+          if p_provider is null or p_provider not in ('anthropic', 'voyage') then
+            raise exception 'Live search makes no % calls', p_provider;
+          end if;
+          if p_max_cost_usd is null or not (p_max_cost_usd >= 0 and p_max_cost_usd < 'Infinity') then
+            raise exception 'A reservation is a number of dollars, not %', p_max_cost_usd;
+          end if;
           perform pg_advisory_xact_lock(hashtext('reserve_spend'));
+          select * into v_limits from live.limits();
+          v_cap := case p_provider when 'anthropic' then v_limits.anthropic_cap_usd end;
           select coalesce(sum(coalesce(s.cost_usd, s.reserved_usd)), 0) into v_provider_spent
             from public.spend s where s.provider = p_provider;
           select coalesce(sum(coalesce(s.cost_usd, s.reserved_usd)), 0),
               coalesce(sum(coalesce(s.cost_usd, s.reserved_usd)) filter (
                 where s.created_at >= (date_trunc('day', now() at time zone 'UTC') at time zone 'UTC')), 0)
-            into v_job_spent, v_job_spent_today
-            from public.spend s where s.job = p_job;
-          if (p_provider_cap_usd is null or v_provider_spent + p_max_cost_usd <= p_provider_cap_usd)
-             and v_job_spent + p_max_cost_usd <= p_job_budget_usd
-             and (p_job_day_budget_usd is null or v_job_spent_today + p_max_cost_usd <= p_job_day_budget_usd) then
+            into v_spent, v_spent_today
+            from public.spend s where s.job = 'live-search';
+          if v_cap is not null and v_provider_spent + p_max_cost_usd > v_cap then
+            v_refusal := 'provider_cap';
+          elsif v_spent + p_max_cost_usd > v_limits.total_usd then
+            v_refusal := 'total';
+          elsif v_spent_today + p_max_cost_usd > v_limits.day_usd then
+            v_refusal := 'day';
+          else
             insert into public.spend (provider, job, model, reserved_usd)
-              values (p_provider, p_job, p_model, p_max_cost_usd)
+              values (p_provider, 'live-search', p_model, p_max_cost_usd)
               returning id into v_id;
           end if;
-          return query select v_id, v_provider_spent, v_job_spent, v_job_spent_today;
+          return query select v_id, v_refusal;
         end
         $$`.execute(db);
+
+      // Settles one of live search's own reservations that is still open. Settling it again at the
+      // same cost, as a retry after a lost reply does, changes nothing; any other is refused.
       await sql`
-        create function settle_spend(p_reservation_id integer, p_cost_usd double precision) returns void
+        create function live.settle_spend(p_reservation_id integer, p_cost_usd double precision) returns void
         language plpgsql security definer set search_path = '' as $$
         begin
           update public.spend set cost_usd = p_cost_usd, settled_at = now()
-            where id = p_reservation_id and (settled_at is null or cost_usd = p_cost_usd);
+            where id = p_reservation_id and job = 'live-search' and (settled_at is null or cost_usd = p_cost_usd);
           if not found then
-            raise exception 'Reservation % does not exist or was settled at another cost', p_reservation_id;
+            raise exception 'Live search has no open reservation %', p_reservation_id;
           end if;
         end
         $$`.execute(db);
@@ -942,10 +966,8 @@ const migrations: Record<string, Migration> = {
       await sql`grant execute on function live.start_search(bytea, text) to bench_live`.execute(db);
       await sql`
         grant execute on function live.finish_search(integer, text, double precision, double precision) to bench_live`.execute(db);
-      await sql`
-        grant execute on function reserve_spend(text, text, text, double precision, double precision, double precision, double precision)
-        to bench_live`.execute(db);
-      await sql`grant execute on function settle_spend(integer, double precision) to bench_live`.execute(db);
+      await sql`grant execute on function live.reserve_spend(text, text, double precision) to bench_live`.execute(db);
+      await sql`grant execute on function live.settle_spend(integer, double precision) to bench_live`.execute(db);
     },
   },
 };

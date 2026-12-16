@@ -1,9 +1,7 @@
-import type { Kysely } from "kysely";
 import { z } from "zod";
-import type { Database } from "./db";
 import { LostRequestError, sendWithRetry, wait } from "./http";
 import { voyageCostUsd, type VoyageModel } from "./prices";
-import { paidCall, type Job, type ProviderCall } from "./spend";
+import { paidCall, type Job, type Ledger, type ProviderCall } from "./spend";
 
 export const EMBEDDING_MODEL = "voyage-4";
 // Matches the halfvec(512) column in migration 0007; docs/providers.md says why 512.
@@ -58,8 +56,7 @@ export type Voyage = {
 export type VoyageDeps = {
   fetch: typeof globalThis.fetch;
   apiKey: string;
-  // The owner login, for the spend ledger.
-  ledger: Kysely<Database>;
+  ledger: Ledger;
   job: Job;
   tier: VoyageTier;
   sleep?: (ms: number) => Promise<void>;
