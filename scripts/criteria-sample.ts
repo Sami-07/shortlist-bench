@@ -26,12 +26,12 @@ nextEnv.loadEnvConfig(process.cwd(), true);
 
 const usage =
   "Usage: pnpm tsx scripts/criteria-sample.ts --job NAME --budget D\n" +
-  "         (--briefs D3,D7 --voyage-budget D --parse-budget D [--depth 50] [--voyage-tier free|1] | --from NAME [--people N])\n" +
+  "         (--briefs D3,D7 --voyage-budget D --parse-budget D [--depth 50] [--voyage-tier free|1] | --from NAME [--people N | --only 12,40])\n" +
   "         [--model haiku|sonnet] [--effort low|medium|high] [--thinking adaptive|between_tools] [--max-tokens N] [--batch]\n" +
   "  --job      names the sample, its ledger job and its files in .checks/\n" +
   "  --budget   the most the job's checks may spend on Anthropic\n" +
   "  --briefs   dev briefs to run the full funnel on, checking the top --depth people of each, live\n" +
-  "  --from     an earlier sample whose first --people checked people of each brief are checked again\n" +
+  "  --from     an earlier sample whose first --people checked people of each brief, or those --only names, are checked again\n" +
   "  --batch    check through the Message Batches API at half price; only with --from";
 const { values } = parseArgs({
   options: {
@@ -44,6 +44,7 @@ const { values } = parseArgs({
     depth: { type: "string", default: "50" },
     from: { type: "string" },
     people: { type: "string" },
+    only: { type: "string" },
     model: { type: "string", default: "haiku" },
     effort: { type: "string" },
     thinking: { type: "string" },
@@ -172,7 +173,10 @@ try {
   } else {
     const from = z.array(SampledBrief).parse(JSON.parse(await readFile(samplePath(values.from ?? ""), "utf8")));
     const take = values.people === undefined ? Infinity : Number(values.people);
-    const chosen = from.map((brief) => ({ ...brief, people: brief.people.slice(0, take) }));
+    const only = values.only?.split(",").map(Number) ?? null;
+    const chosen = from
+      .map((brief) => ({ ...brief, people: only ? brief.people.filter((person) => only.includes(person.personId)) : brief.people.slice(0, take) }))
+      .filter((brief) => brief.people.length > 0);
     const records = await readRecords(pipeline, chosen.flatMap((brief) => brief.people.map((person) => person.personId)));
     const recordOf = (personId: number) => {
       const record = records.get(personId);
