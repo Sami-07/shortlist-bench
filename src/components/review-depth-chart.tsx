@@ -1,16 +1,18 @@
+import { PercentGridlines } from "@/components/percent-gridlines";
 import { linearTicks } from "@/lib/chart-scales";
 import { formatPercent, type ResultsView } from "@/lib/results";
-
-const RECALL_TICKS = [0, 0.25, 0.5, 0.75, 1];
 
 type ReviewDepth = NonNullable<ResultsView["reviewDepth"]>;
 
 // Recall as the criteria check reviews more people, with a dashed line where adaptive mode
 // stopped on average. The values are also in the table under the chart.
 export function ReviewDepthChart({ depth }: { depth: ReviewDepth }) {
-  const reviewedTicks = linearTicks(Math.max(...depth.points.map((point) => point.reviewed)));
+  // Adaptive mode can review more people than the deepest point of the sweep, and its line must
+  // still fall inside the plot.
+  const reviewedTicks = linearTicks(
+    Math.max(...depth.points.map((point) => point.reviewed), depth.adaptiveReviewed ?? 0),
+  );
   const top = reviewedTicks[reviewedTicks.length - 1]?.value ?? 1;
-  // Where a point sits, in percent of the plot from its left and top edges.
   const at = (point: { reviewed: number; recall: number }) => ({
     x: (point.reviewed / top) * 100,
     y: (1 - point.recall) * 100,
@@ -27,13 +29,7 @@ export function ReviewDepthChart({ depth }: { depth: ReviewDepth }) {
       >
         <div aria-hidden="true" className="mt-5 max-w-3xl pl-11 pr-8">
           <div className="relative h-56 border-b border-foreground/25">
-            {RECALL_TICKS.map((tick) => (
-              <div key={tick} className="absolute inset-x-0 border-t border-border" style={{ bottom: `${tick * 100}%` }}>
-                <span className="absolute -left-11 w-9 -translate-y-1/2 text-right text-xs text-muted-foreground tabular-nums">
-                  {formatPercent(tick)}
-                </span>
-              </div>
-            ))}
+            <PercentGridlines />
             {adaptive !== null && (
               <div
                 className="absolute inset-y-0 border-l-[1.5px] border-dashed border-muted-foreground"
@@ -84,16 +80,17 @@ export function ReviewDepthChart({ depth }: { depth: ReviewDepth }) {
       <details className="mt-4 text-sm">
         <summary className="cursor-pointer text-muted-foreground">Show as a table</summary>
         <table className="mt-3 w-full max-w-sm text-left">
+          <caption className="sr-only">Recall in the top 100 by people the criteria check reviewed</caption>
           <thead className="border-b text-muted-foreground">
             <tr>
-              <th className="py-2 font-medium">People reviewed</th>
-              <th className="py-2 text-right font-medium">Recall in the top 100</th>
+              <th scope="col" className="py-2 font-medium">People reviewed</th>
+              <th scope="col" className="py-2 text-right font-medium">Recall in the top 100</th>
             </tr>
           </thead>
           <tbody className="tabular-nums">
             {depth.points.map((point) => (
               <tr key={point.reviewed} className="border-b">
-                <td className="py-2">{point.reviewed}</td>
+                <th scope="row" className="py-2 font-normal">{point.reviewed}</th>
                 <td className="py-2 text-right">{formatPercent(point.recall)}</td>
               </tr>
             ))}
