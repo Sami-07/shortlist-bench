@@ -1,0 +1,61 @@
+import { z } from "zod";
+import { Criterion } from "./funnel-criteria";
+
+// What a funnel search saves beside its ranking, for the Search and Misses pages. The pipeline
+// writes SearchDetail; the benchmark adds CriteriaTruth, which comes from hidden facts. Both are
+// parsed with these schemas wherever they are written or read.
+
+// Where in a person's visible record a quote was found. A company is the CRM's record of a company
+// named in the person's work history, notes or past searches.
+export const EvidenceSource = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("profile") }),
+  z.object({ kind: z.literal("note"), date: z.string() }),
+  z.object({ kind: z.literal("past_search"), year: z.number() }),
+  z.object({ kind: z.literal("company"), name: z.string() }),
+]);
+export type EvidenceSource = z.infer<typeof EvidenceSource>;
+
+// The check of one criterion for one person. quote is what the model quoted, and source is where
+// code found it in the record, or null when it is not there: a quote with no source must never be
+// shown as evidence. A pass needs a quote that was found, so a pass the model gave with a quote
+// that is not in the record is saved as a fail with unproven set.
+export const CriterionResult = z.object({
+  pass: z.boolean(),
+  quote: z.string().nullable(),
+  source: EvidenceSource.nullable(),
+  unproven: z.boolean(),
+});
+export type CriterionResult = z.infer<typeof CriterionResult>;
+
+// checked: the model answered and every criterion has a result. refused, cut_off (the reply hit its
+// token limit) and failed (an error, or a reply that could not be read) have no results, say why
+// in problem, and never pass.
+export const CheckOutcome = z.enum(["checked", "refused", "cut_off", "failed"]);
+export type CheckOutcome = z.infer<typeof CheckOutcome>;
+
+export const CheckedPerson = z.object({
+  personId: z.number(),
+  // Place in the search's final ranking, from 1.
+  rank: z.number(),
+  rerankScore: z.number(),
+  outcome: CheckOutcome,
+  problem: z.string().nullable(),
+  // One per criterion, in the order of SearchDetail.criteria; empty unless checked.
+  results: z.array(CriterionResult),
+  passesMustHaves: z.boolean(),
+});
+export type CheckedPerson = z.infer<typeof CheckedPerson>;
+
+export const SearchDetail = z.object({
+  criteria: z.array(Criterion),
+  // The people each lane found, in the lane's order.
+  lanes: z.object({ structured: z.array(z.number()), notes: z.array(z.number()) }),
+  // Everyone sent to the criteria check, in rerank order. Empty for Funnel retrieval.
+  checked: z.array(CheckedPerson),
+});
+export type SearchDetail = z.infer<typeof SearchDetail>;
+
+// For each checked person, whether each criterion is true by hidden facts, in the criteria's order,
+// or null where the truth cannot be told (see criteriaTruth).
+export const CriteriaTruth = z.array(z.object({ personId: z.number(), truth: z.array(z.boolean().nullable()) }));
+export type CriteriaTruth = z.infer<typeof CriteriaTruth>;

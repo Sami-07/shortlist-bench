@@ -53,7 +53,14 @@ const FIELD_NAMES = Object.keys(FIELDS).filter((name): name is CriterionField =>
 
 // One condition of a query. value lists what the query accepts: a person meets the criterion with
 // any one of them, as "VP or SVP". A years value is "current" or a range such as "2019-2022".
-export type Criterion = { kind: "structured" | "semantic"; field: CriterionField; value: string[]; mustHave: boolean };
+// A zod schema, because a search saves its criteria and the site reads them back.
+export const Criterion = z.object({
+  kind: z.enum(["structured", "semantic"]),
+  field: z.enum(FIELD_NAMES),
+  value: z.array(z.string()),
+  mustHave: z.boolean(),
+});
+export type Criterion = z.infer<typeof Criterion>;
 
 export type QueryParser = (query: string) => Promise<{ criteria: Criterion[]; call: ProviderCall }>;
 export type QueryParserDeps = { fetch: typeof globalThis.fetch; apiKey: string; ledger: Kysely<Database>; job: Job };

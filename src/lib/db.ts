@@ -104,6 +104,9 @@ interface BenchTables {
     cost_usd: number;
     ranked_person_ids: number[];
     usage: ColumnType<unknown, string, never>;
+    // A funnel search's SearchDetail and the scorer's CriteriaTruth (src/lib/search-detail.ts).
+    detail: ColumnType<unknown, string | null | undefined, never>;
+    criteria_truth: ColumnType<unknown, string | null | undefined, never>;
   };
 }
 
@@ -652,6 +655,14 @@ const migrations: Record<string, Migration> = {
 
       // Last, as it locks visible.chunk against reads too until the commit.
       await sql`drop index visible.chunk_text`.execute(db);
+    },
+  },
+  // What a funnel search found beside its ranking: its criteria, the people each lane found and
+  // each checked person's result per criterion with its quote (SearchDetail), and, from the scorer,
+  // whether each of those criteria is true by hidden facts (CriteriaTruth). Null for other pipelines.
+  "0009_search_detail": {
+    async up(db) {
+      await sql`alter table bench.result add column detail jsonb, add column criteria_truth jsonb`.execute(db);
     },
   },
 };
