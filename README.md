@@ -50,6 +50,7 @@ copy the Secret Key. Hive has no free endpoint for checking a key, so `pnpm chec
 | `pnpm tsx scripts/criteria-sample.ts --job NAME --budget D (--briefs D3,D7 --voyage-budget V --parse-budget P \| --from NAME [--people N \| --only 12,40]) [--model haiku\|sonnet] [--effort E] [--thinking adaptive\|between_tools] [--max-tokens N] [--batch]` | Measures the criteria check on dev briefs only, apart from any run: agreement with the hidden facts per criterion field and on passing every must-have, tokens with cache reads and writes, cost and latency split into retrieval, reading records and the check. `--from` checks again the people an earlier sample checked, with other settings, live or by batch. Saves each sample in `.checks/` after every brief |
 | `pnpm bench:publish <run id>` | Makes a finished run the published run, the only one the Results page shows |
 | `pnpm examples --budget D [--voyage-tier free\|1]` | Runs D1, D3, D5, D7, D8 and D9 through the full funnel on Haiku and stores them as the Search page's examples, replacing the stored set only if every search succeeds. `D` is the most the `examples` ledger job may spend in total, across all its runs |
+| `pnpm bench:misses <run id>` | Works out again who each search of a finished run missed, with one reason each and the evidence from the visible record, and replaces that run's misses only. `pnpm bench` does this at the end of every run; this is for runs saved before, or after the reasons change. It refuses if the chunks or embeddings changed since the run. Free: no model calls |
 
 ## Spend limits
 
