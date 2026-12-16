@@ -45,7 +45,7 @@ copy the Secret Key. Hive has no free endpoint for checking a key, so `pnpm chec
 | `pnpm notes:check --all --budget D --spot N --out flagged.txt` | Checks every stored note with the word scan and a fixed random N of them with the Haiku spot check, prints how many people have all their planned notes, the scan's findings and the share the spot check flags, and lists every flagged note with its facts and the reason in `flagged.txt`. Counts no tokens and draws no page |
 | `pnpm notes:evidence` | Prints every person in a dev or test answer key, and tested fact, that their finished visible record does not support. Free: no model calls |
 | `pnpm embed (--sample \| --all \| --people 3,5,8) --budget D [--voyage-tier free\|1]` | Embeds with Voyage every chunk text of those people that has no embedding yet, after printing the projected tokens, cost and time. `D` is the most the embed job may spend in total, at list price. Safe to stop and run again. With `--all`, once every text is embedded, it deletes the embeddings of texts no chunk holds any more, which Vector would still score |
-| `pnpm bench [--set dev\|test] [--family N] [--pipeline keyword,vector,hybrid,hybrid_rerank,funnel,full_funnel_haiku,full_funnel_sonnet] [--sample] [--budget D] [--parse-budget P] [--check-budget C] [--voyage-tier free\|1]` | Runs the chosen briefs (default all) through the chosen pipelines (default all), scores each against its answer key and saves the run with its settings, results, latency, token usage and cost. `--sample` searches only the 200 people of the notes sample. `D`, the most the bench may spend in total, is needed when a pipeline calls Voyage. `P`, the most the funnels' query parsing may spend on Anthropic in total (ledger job `funnel-parse`), is needed for a funnel. `C`, the most the full funnels' criteria checks may spend on Anthropic in total (ledger job `criteria-check`), is needed for a full funnel |
+| `pnpm bench [--set dev\|test] [--family N] [--pipeline keyword,vector,hybrid,hybrid_rerank,funnel,full_funnel_haiku,full_funnel_sonnet] [--sample] [--review fixed\|adaptive] [--budget D] [--parse-budget P] [--check-budget C] [--voyage-tier free\|1]` | Runs the chosen briefs (default all) through the chosen pipelines (default all), scores each against its answer key and saves the run with its settings, results, latency, token usage and cost. `--sample` searches only the 200 people of the notes sample. `--review` sets how the full funnels' check reads each ranking: `fixed` (the default) or `adaptive` (see step 4 below). `D`, the most the bench may spend in total, is needed when a pipeline calls Voyage. `P`, the most the funnels' query parsing may spend on Anthropic in total (ledger job `funnel-parse`), is needed for a funnel. `C`, the most the full funnels' criteria checks may spend on Anthropic in total (ledger job `criteria-check`), is needed for a full funnel |
 | `pnpm bench --resume <run id> [--budget D] [--parse-budget P] [--check-budget C] [--voyage-tier free\|1]` | Carries on a run that stopped part way: it keeps the results the run saved and runs only the searches it has none for. It refuses unless the working tree is clean and at the commit the run started from, the funnel's settings are the code's, and the chunks and embeddings are the ones the run started with, so every result in a run comes from the same code and data. It records in the run's settings when it was carried on |
 | `pnpm tsx scripts/criteria-sample.ts --job NAME --budget D (--briefs D3,D7 --voyage-budget V --parse-budget P \| --from NAME [--people N \| --only 12,40]) [--model haiku\|sonnet] [--effort E] [--thinking adaptive\|between_tools] [--max-tokens N] [--batch]` | Measures the criteria check on dev briefs only, apart from any run: agreement with the hidden facts per criterion field and on passing every must-have, tokens with cache reads and writes, cost and latency split into retrieval, reading records and the check. `--from` checks again the people an earlier sample checked, with other settings, live or by batch. Saves each sample in `.checks/` after every brief |
 | `pnpm bench:publish <run id>` | Makes a finished run the published run, the only one the Results page shows |
@@ -291,9 +291,11 @@ visible record (every chunk of theirs: profile, past searches, then notes) again
 top 100 cannot change recall in the top 100; it can only move answer-key people into the top 10 and top 30.
 
 **Funnel retrieval pipeline** (`funnel`, in `src/lib/funnel.ts`). The funnel without its criteria check: it parses
-the sentence into criteria, searches a structured lane and a notes lane at the same time, merges them into one pool
-and reranks the top of it. `funnel()` runs the first two steps as two branches at the same time (parse, then search
-the structured lane; embed, then search the notes lane), then merges and reranks.
+the sentence into criteria, searches a structured lane and a notes lane at the same time, and merges them into one
+pool. `funnel()` runs the first two steps as two branches at the same time (parse, then search the structured lane;
+embed, then search the notes lane), then merges. There is no reranker: on the dev briefs the merged order put as many
+right people in the top 10 and 30 as the reranker's order did, for one paid call and about 1.5 s less
+([docs/tuning.md](docs/tuning.md)).
 
 1. **Parse.** Claude Haiku 5.5 turns the sentence into criteria (`src/lib/funnel-criteria.ts`), with structured
    outputs, effort fixed at `low`, and no temperature (the API version this project uses rejects it). Each criterion
@@ -319,6 +321,10 @@ the structured lane; embed, then search the notes lane), then merges and reranks
    branch fails, the search waits for the other to finish, so every paid call it started reaches the spend ledger,
    then fails with the first branch's error (the parse branch's if both fail).
    - **Structured lane:** work-history rows joined to their company's record, in plain SQL from the pipeline login.
+     When the criteria hold a must-have company detail (industry, stage, ownership and so on), a note that names a
+     company the person's work history lacks ("New job: VP Engineering at Wren Freight") counts as one more row: the
+     current seat at that company, with the note's text as its title. Only companies whose record meets, or lacks,
+     every such detail are looked for. This finds people whose newest job only a note gives.
      *Hard filters*, applied to the same row: must-have **years**, as overlap (a row from 2021 to 2024 meets
      "2019-2022"; "current" is the row with no end year), and must-have **industry**. Both are reliable in the record:
      every row has its years, and no company lacks its industry. *Soft boosts* for everything else in the seat:
@@ -332,27 +338,32 @@ the structured lane; embed, then search the notes lane), then merges and reranks
      the record lacks adds half of that, since it may match, and a detail that does not match adds nothing. Years or
      industry given only as a preference become boosts too. A person scores their best row. People who tie share
      the middle rank of their tie, so a large tie, which says little, weighs little in the merge. The lane keeps
-     its top 200.
-   - **Notes lane:** Hybrid over every chunk (profiles, notes, past-search lines) for the whole sentence, with no
-     filter, so it finds people whose facts are only in notes or whose work history is stale. Keyword and Vector
-     each look 200 deep, and the lane keeps its top 200.
-3. **Merge.** Reciprocal rank fusion, as in Hybrid: each lane adds 1 / (60 + rank) for each person it found, so
-   someone both lanes found ranks above someone only one found at the same place. The best 200 form the **pool**.
-4. **Rerank.** The top 100 of the pool go to `rerank-3` with the sentence and each person's whole visible record,
-   exactly as in Hybrid + rerank. The result lists them in the reranker's order, then the rest of the pool in merged
-   order. The result also says which people each lane found, which the Misses page can use to tell a person a hard
-   filter excluded.
+     its top 500.
+   - **Notes lane:** Vector over every chunk (profiles, notes, past-search lines) for the whole sentence, with no
+     filter, so it finds people whose facts are only in notes or whose work history is stale. It keeps its top 500.
+     Keyword is left out: on the dev briefs it added people who share the sentence's words but not its meaning.
+3. **Merge.** Reciprocal rank fusion: the notes lane adds 1 / (60 + rank) for each person it found and the
+   structured lane twice that, since it matched the seat on the CRM's own fields. Someone both lanes found ranks
+   above someone only one found at the same place. The best 500 form the **pool**. When a past search is a
+   must-have, only people with a past-search line stay in it: the firm's past searches are its own complete record.
+   The result also says which people each lane found, which the Misses page uses to tell a person a hard filter
+   excluded.
 
-Every setting that can be tuned (the depths of each lane, the pool of about 200, the rerank of 100, the merge
-constant, the boost weights) is `FUNNEL_SETTINGS` in `src/lib/funnel.ts`. The parsing model and effort are fixed in
+Every setting that can be tuned (the depths of each lane, the pool of 500, the merge constant and the structured
+lane's weight, the boost weights) is `FUNNEL_SETTINGS` in `src/lib/funnel.ts`. The parsing model and effort are fixed in
 `src/lib/funnel-criteria.ts`. A run that includes the funnel saves both as `funnel` in its settings. Settings are tuned on the dev briefs only. A sentence
 about two different jobs ("moved from fintech into healthtech") is read as one seat plus `other`, which only the notes
-lane and the reranker see.
+lane and the criteria check see.
 
 **Full funnel pipelines** (`full_funnel_haiku` and `full_funnel_sonnet`, in `src/lib/full-funnel.ts`). The funnel's
-four steps, then two more; the two differ only in the model that checks.
+three steps, then two more; the two differ only in the model that checks.
 
-5. **Check.** The top 50 reranked people (`CHECK_DEPTH`, saved with the run as `criteria_check`) are read from the
+4. **Check.** The pool is checked in pages, in the funnel's order, the people of a page at the same time (`Review`,
+   saved with the run as `criteriaCheck`). The review stops after a set number of pages in a row in which nobody
+   passes every must-have, or at a set depth. There are two (`REVIEWS`): **fixed**, the default, is one page of
+   the top 50; **adaptive** goes on in pages of 10 until 30 people in a row fail, up to 500. On the dev briefs
+   adaptive found far more right people on broad searches, but reviewed about three times as many and, a page at a
+   time, took several times as long ([docs/tuning.md](docs/tuning.md)). Each person is read from the
    visible record (`src/lib/visible-record.ts`): profile, notes oldest first with their dates, past-search lines, and
    the CRM's record of every company a note or past-search line names, as whole words, that the work history does not.
    The model reads one person per call (`src/lib/criteria-check.ts`) and gives, for every criterion, pass or fail, the
@@ -362,16 +373,16 @@ four steps, then two more; the two differ only in the model that checks.
    quote is not there becomes a fail marked unproven, and a fail keeps its quote only if it is there. A refusal, a
    reply cut off at its token limit, or a request that got no answer is reported for that person and passes nothing;
    the search goes on. An error answer (a 4xx, or a 429 or 5xx still there after retries), which every person would
-   hit, or a bug stops the search. Before the first call the spend ledger reserves the whole stage, the most every
-   check could cost, so a search whose budget cannot cover it refuses to start its check rather than stop half way and
-   lose the checks it paid for. Checks run 20 at a time: the account refuses with a 429 beyond about 24 requests in
+   hit, or a bug stops the search. Before each page's first call the spend ledger reserves the whole page, the most
+   every check could cost, so a search whose budget cannot cover it refuses to start that page rather than stop half
+   way and lose the checks it paid for. Checks run 20 at a time: the account refuses with a 429 beyond about 24 requests in
    flight, which its rate-limit headers do not show. Each person's check is handed to the caller as soon as it is
    read, so a live search can show it.
-6. **Order.** The checked people who pass every must-have criterion come first, by rerank score, then everyone else
-   in the funnel's order.
+5. **Order.** The checked people who pass every must-have criterion come first, then everyone else, each in the
+   funnel's order.
 
 Each search saves what it found beside the ranking (`SearchDetail` in `src/lib/search-detail.ts`, the `detail`
-column): the criteria, the people each lane found and, for each checked person, rank, rerank score and each
+column): the criteria, the people each lane found and, for each checked person, rank and each
 criterion's verdict with its quote and source (profile, a note with its date, a past search with its year, or a
 company's record), and where the search's time went: retrieval, reading the records and the check. The benchmark,
 never the pipeline, scores how often the check agrees with the hidden facts (`criteria_truth`,
@@ -414,7 +425,7 @@ answered calls; a lost attempt stays in the ledger at its maximum cost, which th
 end of a run includes. A search that still fails stops the run, which `pnpm bench --resume` carries on; the run's
 running total then starts from what its saved searches cost. A rerank split over several
 requests on the free tier counts the time of each request, added up. The funnel's two branches run at the same
-time, so its latency is the slower branch, each less its own left-out time, plus the merge and rerank: a rate-limit
+time, so its latency is the slower branch, each less its own left-out time, plus the merge: a rate-limit
 wait in one branch does not hide time spent in the other. A run stores its settings (code commit, firm seed
 and size, the people searched, briefs, pipelines, a hash of the chunks and embeddings it searched, when it was carried
 on, and how many Voyage requests got no answer over all its attempts), every brief's scores, latency, cost, each paid call's tokens, cost,
@@ -447,7 +458,16 @@ page shows them. A run that lacks either of them shows no comparison.
 `recall_by_depth` holds, for one brief, the recall in the top 100 when the criteria check reviews the top `reviewed`
 people (the same depths on every brief), and how many people adaptive mode reviewed on that brief before it stopped, or
 null. The page averages them and marks the average stopping point. The two columns must use exactly these names: the
-page reads them through `to_jsonb`, so it works before the migrations that add them, and until then they read as null.
+page reads them through `to_jsonb`, so it works before migration `0013_review_depth` adds them, and until then they
+read as null.
+
+`pnpm bench` fills `modelComparison` when a run has both full funnels, writes `"batchPipelines": []` (it calls every
+model live), and saves `recall_by_depth` on the Haiku full funnel's rows (`recallByDepth` in `src/lib/bench.ts`). It
+is worked out from the search itself: had the check stopped after the first n people, those of them it passed would
+come first and everyone else would follow in the funnel's order. Points go every 10 people, as deep as every search of
+the run is sure to review: 10 to 50 in fixed mode, 10 to 30 in adaptive. A review inside the funnel's top 100 cannot
+change who is in the top 100, so a fixed review's points are all equal; only reviewing past 100 raises them. Nothing
+fills `findings` yet.
 
 Latency comes only from live calls. A run whose settings list pipelines as `"batchPipelines": ["<pipeline>"]`, because
 their model calls went through the batch API, shows their latency as not measured, whatever `latency_ms` holds.
@@ -522,7 +542,7 @@ Live search spends as its own ledger job, `live-search`, so visitors cannot spen
 are set in one place, the database function `live.limits()` in migration `0012_live_search`: $1.50 in all, $1 per UTC
 day, three searches at once per key, and $0.30 as the most one search can hold in the ledger while it runs. A search
 costs about $0.03, but it reserves the most each call could cost before making it, about $0.30 for the criteria check
-of 50 people, the parse and the rerank. A search starts only if the budgets, and Anthropic's $15 cap, have room for
+of 50 people and the parse. A search starts only if the budgets, and Anthropic's $15 cap, have room for
 that and for every search still running, so nobody sees half a search and then a budget refusal. With the default of
 10 searches a day per key, one key spends about $0.30 a day, and the $1 day allows about 30 searches across keys.
 
@@ -623,5 +643,5 @@ Live search needs four more, each from `.env.local`, the two database URLs again
 - `PIPELINE_DATABASE_URL` and `LIVE_DATABASE_URL`, for searching and for keys, the log and the ledger.
 - `ANTHROPIC_API_KEY` and `VOYAGE_API_KEY`. They stay on the server: only the route handler reads them.
 
-Live search assumes the Voyage account has a payment method (Tier 1): without one, Voyage allows 3 requests a minute
-and one search's rerank takes minutes. The site never needs `DATABASE_URL` or `DEEPSEEK_API_KEY`.
+Live search assumes the Voyage account has a payment method (Tier 1): without one, Voyage allows 3 requests a minute,
+too few for visitors searching at the same time. The site never needs `DATABASE_URL` or `DEEPSEEK_API_KEY`.
