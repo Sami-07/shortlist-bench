@@ -53,13 +53,13 @@ export const JUDGE_SEARCHES: JudgeSearch[] = [
   {
     id: "J07",
     family: 3,
-    sentence: "Interviewed for one of our VP finance searches but not placed over compensation, has worked at a company headquartered in New York, and expects under $400k",
+    sentence: "Interviewed for one of our VP finance searches but not placed because of timing, has worked at a company headquartered in New York, and expects under $400k",
     criteria: [
-      said("past_search", "interviewed or further in a VP Finance search, not placed, because of compensation"),
+      said("past_search", "interviewed or further in a VP Finance search, not placed, because of timing"),
       job("headquarters", "New York"),
       said("pay", "under $400k"),
     ],
-    rule: { candidacy: { search: { function: "Finance", level: "VP" }, reached: "interviewed", reason: "compensation" }, payUnderK: 400 },
+    rule: { candidacy: { search: { function: "Finance", level: "VP" }, reached: "interviewed", reason: "timing" }, payUnderK: 400 },
   },
   {
     id: "J09",
@@ -89,36 +89,36 @@ export const JUDGE_SEARCHES: JudgeSearch[] = [
   {
     id: "J15",
     family: 4,
-    sentence: "Currently a senior director at a logistics company",
-    criteria: [job("years", "current"), job("level", "Senior Director"), job("industry", "logistics")],
+    sentence: "Was a senior director at an HR tech company at some point from 2024 to 2026",
+    criteria: [job("years", "2024-2026"), job("level", "Senior Director"), job("industry", "HR tech")],
     rule: {},
   },
   {
     id: "J16",
     family: 3,
-    sentence: "Contacted for one of our SVP marketing searches and not placed because of location, has worked at a public company, and wants an SVP marketing job next",
+    sentence: "Contacted for one of our SVP marketing searches and not placed because of timing, has worked at a public company, and wants an SVP marketing job next",
     criteria: [
-      said("past_search", "contacted or further in an SVP Marketing search, not placed, because of location"),
+      said("past_search", "contacted or further in an SVP Marketing search, not placed, because of timing"),
       job("ownership", "public"),
       said("next_role", "SVP Marketing"),
     ],
     rule: {
-      candidacy: { search: { function: "Marketing", level: "SVP" }, reached: "contacted", reason: "location" },
+      candidacy: { search: { function: "Marketing", level: "SVP" }, reached: "contacted", reason: "timing" },
       wantsNext: { function: "Marketing", level: "SVP" },
     },
   },
   {
     id: "J17",
     family: 6,
-    sentence: "Has worked in finance at a bootstrapped company headquartered in Chicago",
-    criteria: [job("function", "Finance"), job("ownership", "bootstrapped"), job("headquarters", "Chicago")],
+    sentence: "Has worked in marketing at a bootstrapped company headquartered in Chicago",
+    criteria: [job("function", "Marketing"), job("ownership", "bootstrapped"), job("headquarters", "Chicago")],
     rule: {},
   },
   {
     id: "J18",
     family: 6,
-    sentence: "Has worked at a Series B company with $10-50M revenue and 200 to 500 people",
-    criteria: [job("funding_stage", "Series B"), job("revenue", "$10-50M"), job("headcount", "200 to 500")],
+    sentence: "Has worked at a Series B company with $10-50M revenue and under 50 people",
+    criteria: [job("funding_stage", "Series B"), job("revenue", "$10-50M"), job("headcount", "under 50")],
     rule: {},
   },
   {
