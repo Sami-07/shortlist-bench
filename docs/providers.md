@@ -122,6 +122,20 @@ answered HTTP 429 and 408 a few times; the job paused, and those calls used no o
 including every pilot run that shaped the prompt and the earlier prompts' notes, cost $1.37. Measuring the blind
 reading on its fixed set of 174 notes (`pnpm notes:eval`) cost $0.27 over all its runs.
 
+**Rewrites told what was wrong (2026-12-16).** Since then a write after the first is told what the checks found in
+the previous one, a relocation pointer through a district has the person move there rather than to its state or
+country, and Ravi writes his own assessment in the first person. The 27 sample people this touched, or who had no
+accepted notes under the newest prompt, were written again for $0.0182: 19 accepted on the first write, 5 on the
+second, 1 on the third, and 2 never (89 and 3218), who keep the notes an earlier prompt wrote. So 2 of the 200 are
+now never accepted under the newest prompt, against 5 before. On 100 people outside the sample, ids spread through
+the firm (raw replies kept in `.notes/seed-1`, note chunks removed from the database so it holds only the sample),
+58 were accepted on the first write, 31 on the second, 5 on the third, 2 on the fourth and 4 never: **$0.000587 and
+2.73 answered calls per person**, with 71% of prompt tokens cached. Projected to 20,000 people: **about $11.7 and
+54,600 calls**, and about 800 people (4%) never accepted. Most of those never accepted fail on the checks rather
+than on a wrong fact: the blind reading takes a district such as Rathmines, Ireland, or Neve Tzedek, Israel, as
+somewhere other than its city; the word scan flags "her" for a man's sister or daughter; and the reading counts
+"wants to lead finance next as a senior director", the wording the writer was given, as a step up.
+
 The Haiku spot check that reads stored notes back cost $0.000571 a note under the final reading instructions; it read
 165 of a fixed random 200 of the 609 sample notes for $0.094 before its budget stopped it, and the job has spent $0.76
 in all, most of it pilots under earlier notes and instructions. Under these instructions Haiku is a noisy second

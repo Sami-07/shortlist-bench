@@ -112,7 +112,9 @@ same model at temperature 0, which sees only the notes, never the plan, and list
 data, including hints about job search, moving, pay or the next role, wording that frames a role as a step up, and jobs
 implied without a company. Code compares that list with the plan, both ways, and a level it cannot tell counts as a
 failure. A person whose notes lose, add or change a fact is written again, up to four writes (each read at most
-twice), and then reported. A damaged record or a reply that fails its last check skips that person, and the run goes
+twice), and then reported. Each write after the first gets the same prompt followed by one line per problem the checks
+found in the previous write, such as a lowercased name, a planned fact that did not come across or an added one; a
+planned fact is named there only by its kind, company or city, never by the plain words of its value. A damaged record or a reply that fails its last check skips that person, and the run goes
 on; a problem with the whole run, such as the ledger, the disk or Hive refusing the key, stops it.
 
 The raw responses are kept out of the database and out of git, in `.notes/seed-<seed>/`, one file per person with
