@@ -137,6 +137,20 @@ describe("pipelines", () => {
     expect(ids(vector)[0]).toBe(1);
   });
 
+  it("searches a chunk as it stands after its text is changed in place", async () => {
+    await writeFirm(owner, fixture, BRIEFS);
+    await addRelocationNote();
+    await owner.updateTable("visible.chunk").set({ body: "Amara Okafor · VP Sales · note · 2026\nWould consider Lisbon for the right role." }).where("kind", "=", "note").execute();
+    const voyage = connectVoyage();
+    await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
+
+    const ids = (result: { people: { personId: number }[] }) => result.people.map((person) => person.personId);
+    expect(ids(await search(pipeline, { pipeline: "keyword", query: "relocating", limit: 10 }))).toEqual([]);
+    expect(ids(await search(pipeline, { pipeline: "keyword", query: "Lisbon", limit: 10 }))).toEqual([1]);
+    const vector = await search(pipeline, { pipeline: "vector", query: "Would consider Lisbon", limit: 10 }, { voyage });
+    expect(ids(vector)[0]).toBe(1);
+  });
+
   it("Hybrid fuses Keyword's and Vector's rankings of people with reciprocal rank fusion", async () => {
     await writeFirm(owner, fixture, BRIEFS);
     await addRelocationNote();
