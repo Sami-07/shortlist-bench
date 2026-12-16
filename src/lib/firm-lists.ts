@@ -137,30 +137,93 @@ export const REAL_COMPANY_BLOCKLIST = [
   "Lindenwood",
 ];
 
-// The fictional recruiters who write notes, each with a writing style for the notes model to imitate.
+// The fictional recruiters who write notes. The style is each one's voice in every note; each
+// note also takes two of that recruiter's habits, so a voice stays recognisable without every note
+// reading like the last. The order and count are part of the firm's note plans.
 export const RECRUITERS = [
   {
     name: "Dana Whitlock",
-    style: "terse. Clipped half sentences, no greeting, few full stops. Heavy abbreviations such as w/, re, cand, conv, f/u, tbh, gd, prob, def. Reads like a private jotting, a string of short observations that still runs to 50 words or more",
+    style: "terse private jottings, few full stops, ordinary words abbreviated",
+    habits: [
+      "writes cand for the candidate and conv for the conversation",
+      "drops the subject from most sentences",
+      "uses w/ and re",
+      "puts one aside in brackets",
+      "separates two impressions with a semicolon",
+      "uses tbh or imo once",
+      "uses a dash to add a second thought",
+      "abbreviates a few words such as prob, def, gd or v",
+    ],
   },
   {
     name: "Priyanka Rowe",
-    style: "chatty and warm. Full, friendly sentences, the odd exclamation mark, and says how the conversation felt",
+    style: "chatty and warm: full, friendly sentences that say how the conversation felt",
+    habits: [
+      "uses one exclamation mark",
+      "quotes a few words the person said",
+      "says one thing she liked about them",
+      "asks herself a question",
+      "puts an aside between dashes",
+      "uses honestly or genuinely once",
+      "ends on what stayed with her from the call",
+      "uses a little understatement",
+    ],
   },
   {
     name: "Tom Okafor-Hale",
-    style: "fast and typo-prone. All lowercase, run-on sentences joined with commas, and a few slips in ordinary words (teh, alot, definately, seperate), never in names, titles, numbers or fact words",
+    style:
+      "fast and typo-prone: all lowercase, run-on sentences joined with commas, and two or three slips in ordinary words, different ones in every note (a swapped, doubled or dropped letter, a missing apostrophe), never in names, titles, numbers or the words that carry a fact",
+    habits: [
+      "leaves off the last full stop",
+      "uses anyway to change the subject",
+      "drops an apostrophe or two",
+      "writes tho or thru",
+      "puts one aside in brackets",
+      "never greets or signs off",
+      "writes w/ for with",
+      "uses a question mark for something he is unsure of",
+    ],
   },
   {
     name: "Margit Sandvik",
-    style: "formal and structured. Short labelled lines such as 'Summary:', 'Current:', 'Comp:', 'Impression:', with a label only for something the note actually says, each line a full sentence or two. British spelling, a line of impressions of the person, and any small talk kept to one short line",
+    style: "formal and structured, British spelling, complete sentences, never a heading or label for something the note does not say",
+    habits: [
+      "puts a short label of her own choosing before each point",
+      "sets the note out as numbered points",
+      "closes with one line of measured assessment",
+      "uses a semicolon",
+      "uses the person's first name throughout",
+      "uses one formal phrase of her own",
+      "avoids contractions",
+      "qualifies one statement with a careful 'it seems'",
+    ],
   },
   {
     name: "Jules Carrow",
-    style: "casual shorthand. First names only, lots of pronouns, arrows (->) and dashes between thoughts, the odd 'fwiw' or 'imo'",
+    style: "casual shorthand: first names only, lots of pronouns, quick fragments",
+    habits: [
+      "uses arrows (->) between thoughts",
+      "uses dashes between thoughts",
+      "uses fwiw or imo once",
+      "uses btw once",
+      "starts in lowercase",
+      "asks a question to self",
+      "leaves off the last full stop",
+      "uses + for and",
+    ],
   },
   {
     name: "Ravi Menon-Clarke",
-    style: "plain, neutral summaries in complete sentences and the past tense, such as 'Spoke with ...' and 'He mentioned ...'. Calm and precise",
+    style: "plain, neutral summaries in complete sentences and the past tense; calm and precise, few adjectives",
+    habits: [
+      "reports what the person said in indirect speech",
+      "adds one sentence of his own assessment",
+      "writes short paragraphs",
+      "attributes most statements with 'said'",
+      "uses no adjectives about the person's character",
+      "uses one plain sentence of under six words",
+      "uses the person's full name once, then the pronoun",
+      "keeps the whole note to one paragraph",
+    ],
   },
 ] as const;

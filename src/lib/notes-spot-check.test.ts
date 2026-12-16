@@ -17,6 +17,8 @@ const nothing: NoteReading = {
   next_roles: [],
   company_details: [],
   past_searches: [],
+  step_up: [],
+  implied_jobs: [],
   other: [],
 };
 

@@ -14,11 +14,14 @@ import { deepseekCostUsd } from "./prices";
 import { paidCall, type Job } from "./spend";
 
 export const NOTES_MODEL = "deepseek-ai/deepseek-v4.1-flash-1214";
-const HIVE_URL = "https://api-cdn.thehive.ai/api/v3/chat/completions";
+export const HIVE_URL = "https://api-cdn.thehive.ai/api/v3/chat/completions";
 // Four notes of at most 150 words, in json, stay well under this.
 const MAX_REPLY_TOKENS = 2000;
 // Four readings in json stay well under this.
-const MAX_READING_TOKENS = 4000;
+export const MAX_READING_TOKENS = 4000;
+// The reading is a check, so it should give the same answer every time; the writing keeps the
+// model's default temperature for varied notes.
+export const READING_TEMPERATURE = 0;
 const REQUEST_TIMEOUT_MS = 120_000;
 // Writes tried per person and prompt, whatever was wrong with them, before the person is
 // reported and not tried again.
@@ -151,21 +154,8 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
     // gets no reply is kept as a possibly billed call with its error. Anything else that goes
     // wrong stops the job: a refused account, the budget, and failing to save to disk or to the
     // ledger. A reply is saved before the ledger is settled, so a paid reply is never lost.
-    const call = async <T extends HiveCall>(record: RawRecord, list: T[], entry: T, prompt: { system: string; user: string }, maxTokens: number) => {
-      const body = JSON.stringify({
-        model: NOTES_MODEL,
-        messages: [
-          { role: "system", content: prompt.system },
-          { role: "user", content: prompt.user },
-        ],
-        response_format: { type: "json_object" },
-        reasoning_effort: "none",
-        max_completion_tokens: maxTokens,
-      });
-      // A token is at least one byte, so the prompt's bytes, plus room for the chat template,
-      // bound its tokens. Every prompt token is priced at the full input rate.
-      const promptBytes = Buffer.byteLength(prompt.system) + Buffer.byteLength(prompt.user);
-      const maxCostUsd = deepseekCostUsd({ prompt_tokens: promptBytes + 256, completion_tokens: maxTokens });
+    const call = async <T extends HiveCall>(record: RawRecord, list: T[], entry: T, prompt: { system: string; user: string }, maxTokens: number, temperature?: number) => {
+      const { body, maxCostUsd } = hiveRequest(prompt, maxTokens, temperature);
       try {
         const notSent = await paidCall(db, deps.job, { provider: "deepseek", model: NOTES_MODEL, maxCostUsd }, async () => {
           list.push(entry);
@@ -218,7 +208,7 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
       const written = readReply(attempt, input);
       if (!written.ok) return written.problems;
       const inNote = (seq: number, finding: { problem: string; kind: string; detail: string }) => `note ${seq}: ${finding.problem} ${finding.kind}: ${finding.detail}`;
-      const scanned = input.notes.flatMap((note) => scanNote(written.notes.find((entry) => entry.seq === note.seq)?.text ?? "", note, companies).map((finding) => inNote(note.seq, finding)));
+      const scanned = input.notes.flatMap((note) => scanNote(written.notes.find((entry) => entry.seq === note.seq)?.text ?? "", note, input.pronoun, companies).map((finding) => inNote(note.seq, finding)));
       if (scanned.length > 0) return scanned;
 
       const readings = (attempt.readings ??= []);
@@ -229,7 +219,7 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
           if (read.ok) return input.notes.flatMap((note) => compareReading(read.readings.get(note.seq) ?? EMPTY_READING, note).map((finding) => inNote(note.seq, finding)));
         }
         if (readings.length >= MAX_READINGS) return ["the blind check gave no usable reading", ...reads.flatMap((read) => (read.ok ? [] : read.problems))];
-        await call(record, readings, { startedAt: new Date().toISOString() }, readingPrompt(input.name, toRead), MAX_READING_TOKENS);
+        await call(record, readings, { startedAt: new Date().toISOString() }, readingPrompt(input.name, toRead), MAX_READING_TOKENS, READING_TEMPERATURE);
       }
     };
 
@@ -363,6 +353,25 @@ async function storeInPersonOrder(db: Kysely<Database>): Promise<boolean> {
   });
 }
 
+// A chat completion request to the notes model with thinking off and json mode on, and the most
+// it can cost: a token is at least one byte, so the prompt's bytes, plus room for the chat
+// template, bound its tokens, each priced at the full input rate.
+export function hiveRequest(prompt: { system: string; user: string }, maxTokens: number, temperature?: number): { body: string; maxCostUsd: number } {
+  const body = JSON.stringify({
+    model: NOTES_MODEL,
+    messages: [
+      { role: "system", content: prompt.system },
+      { role: "user", content: prompt.user },
+    ],
+    response_format: { type: "json_object" },
+    reasoning_effort: "none",
+    max_completion_tokens: maxTokens,
+    ...(temperature === undefined ? {} : { temperature }),
+  });
+  const promptBytes = Buffer.byteLength(prompt.system) + Buffer.byteLength(prompt.user);
+  return { body, maxCostUsd: deepseekCostUsd({ prompt_tokens: promptBytes + 256, completion_tokens: maxTokens }) };
+}
+
 const SAMPLE_SIZE = 200;
 const SAMPLE_MATCHES = 6;
 const SAMPLE_NEAR_MISSES = 4;
@@ -426,8 +435,9 @@ export function readReply(attempt: Attempt, input: NotesInput): { ok: true; note
   const reply = NotesReply.safeParse(object.value);
   if (!reply.success) return { ok: false, problems: ["the reply is not notes json"] };
   const wanted = input.notes.map((note) => `note_${note.seq}`);
+  // An extra key is ignored: each note is read from its own key.
   const got = Object.keys(reply.data);
-  if (got.join() !== wanted.join()) return { ok: false, problems: [`expected ${wanted.join(", ")}, got ${got.join(", ") || "none"}`] };
+  if (!wanted.every((key) => got.includes(key))) return { ok: false, problems: [`expected ${wanted.join(", ")}, got ${got.join(", ") || "none"}`] };
   const notes = input.notes.map((note) => ({ seq: note.seq, text: (reply.data[`note_${note.seq}`] ?? "").trim() }));
   const problems = notes.flatMap((note) => {
     const count = note.text.split(/\s+/).filter(Boolean).length;
@@ -482,7 +492,18 @@ async function saveRecord(rawDir: string, record: RawRecord): Promise<void> {
   const path = recordPath(rawDir, record.personId);
   try {
     await writeFile(`${path}.tmp`, JSON.stringify(record, null, 1));
-    await rename(`${path}.tmp`, path);
+    // On Windows a virus scanner or indexer briefly holding the file makes a rename fail with
+    // EPERM, EACCES or EBUSY; it succeeds once they let go.
+    for (let tries = 1; ; tries++) {
+      try {
+        await rename(`${path}.tmp`, path);
+        break;
+      } catch (error) {
+        const busy = error instanceof Error && "code" in error && ["EPERM", "EACCES", "EBUSY"].includes(String(error.code));
+        if (!busy || tries === 10) throw error;
+        await wait(tries * 100);
+      }
+    }
   } catch (error) {
     throw new Error(`Cannot save the raw responses of person ${record.personId} to ${path}; the job stops so no paid reply is lost`, { cause: error });
   }

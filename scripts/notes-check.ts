@@ -13,15 +13,17 @@ import { notesSample, readRecord } from "../src/lib/notes-job";
 import { compareReading, type Finding } from "../src/lib/notes-reading";
 import { scanNote, type ScanFinding } from "../src/lib/notes-scan";
 import { runSpotCheck, type SpotNote } from "../src/lib/notes-spot-check";
+import { randomFor, shuffle } from "../src/lib/random";
 import { jobSpentUsd, usd } from "../src/lib/spend";
 
 nextEnv.loadEnvConfig(process.cwd(), true);
 
 const usage =
-  "Usage: pnpm notes:check (--sample | --people 3,5,8) --budget <dollars> --out <page.html> [--picks <picks.json>]\n" +
+  "Usage: pnpm notes:check (--sample | --people 3,5,8) --budget <dollars> --spot <count> --out <page.html> [--picks <picks.json>]\n" +
   "  Checks the stored notes with the word scan and a Haiku spot check, reports how often the\n" +
   "  notes job wrote people again and why, measures tokens and cost, and writes a page for reading them.\n" +
   "  --budget  the most the spot check may spend in total, across all its runs\n" +
+  "  --spot    how many notes the spot check reads, a fixed random choice; the page marks the rest\n" +
   '  --picks   a json list of {"id": 58, "why": "..."} shown first on the page';
 const { values } = parseArgs({
   options: {
@@ -30,11 +32,13 @@ const { values } = parseArgs({
     budget: { type: "string" },
     out: { type: "string" },
     picks: { type: "string" },
+    spot: { type: "string" },
   },
 });
 const budget = Number(values.budget);
+const spotCount = Number(values.spot);
 const listed = values.people?.split(",").map(Number) ?? [];
-if (values.sample === (values.people !== undefined) || !(budget > 0) || !values.out || listed.some((id) => !Number.isInteger(id) || id < 1)) {
+if (values.sample === (values.people !== undefined) || !(budget > 0) || !Number.isInteger(spotCount) || spotCount < 1 || !values.out || listed.some((id) => !Number.isInteger(id) || id < 1)) {
   console.error(usage);
   process.exit(1);
 }
@@ -64,7 +68,9 @@ async function countTokens(model: string, text: string, apiKey: string): Promise
   return CountReply.parse(JSON.parse(reply.text)).input_tokens;
 }
 
-type NoteReport = { input: NoteInput; text: string | null; scan: ScanFinding[]; spot: Finding[] | null };
+// spot is null for a note the spot check did not read: one outside its random choice, or one it
+// could not read.
+type NoteReport = { input: NoteInput; text: string | null; scan: ScanFinding[]; spot: Finding[] | null; chosen: boolean };
 type Usage = { prompt_tokens: number; completion_tokens: number };
 type PersonReport = {
   id: number;
@@ -122,7 +128,7 @@ try {
       notes: input.notes.map((note) => {
         const body = own.find((chunk) => chunk.kind === "note" && chunk.note_seq === note.seq)?.body ?? null;
         const text = body === null ? null : body.slice(body.indexOf("\n") + 1);
-        return { input: note, text, scan: text === null ? [] : scanNote(text, note, companies), spot: null };
+        return { input: note, text, scan: text === null ? [] : scanNote(text, note, input.pronoun, companies), spot: null, chosen: false };
       }),
       hive: latest
         ? {
@@ -140,12 +146,19 @@ try {
     });
   }
 
-  const spotNotes: SpotNote[] = people.flatMap((person) =>
+  const allNotes: SpotNote[] = people.flatMap((person) =>
     person.notes.flatMap((note) =>
       note.text === null ? [] : [{ personId: person.id, seq: note.input.seq, name: person.name, writtenOn: note.input.writtenOn, kind: note.input.kind, text: note.text }],
     ),
   );
-  console.log(`Spot-checking ${spotNotes.length} notes with Haiku`);
+  // A fixed choice, so a rerun reads the same notes and finds their readings on disk.
+  shuffle(randomFor(stored.seed, "notes-spot-check"), allNotes);
+  const spotNotes = allNotes.slice(0, spotCount);
+  for (const spotNote of spotNotes) {
+    const note = people.find((person) => person.id === spotNote.personId)?.notes.find((entry) => entry.input.seq === spotNote.seq);
+    if (note) note.chosen = true;
+  }
+  console.log(`Spot-checking ${spotNotes.length} of ${allNotes.length} notes with Haiku`);
   const { results: readings, unread } = await runSpotCheck(
     { db, fetch, apiKey: anthropic.value, cacheDir: join(rawDir, "spot-check"), job: { name: "notes-spot-check", budgetUsd: budget, log: console.log } },
     spotNotes,
@@ -197,7 +210,7 @@ try {
     `Writes under the newest prompt: ${hivePeople.filter((hive) => hive.accepted && hive.writes === 1).length} of ${hivePeople.length} people accepted on the first write, ${hivePeople.filter((hive) => hive.accepted && hive.writes > 1).length} accepted after writing again (${hivePeople.filter((hive) => hive.accepted && hive.writes > 2).length} more than twice), ${hivePeople.filter((hive) => !hive.accepted).length} never accepted, who keep notes an earlier prompt wrote, and ${people.length - hivePeople.length} never written; a mean of ${mean(hivePeople.map((hive) => hive.writes)).toFixed(2)} writes and ${mean(hivePeople.map((hive) => hive.reads)).toFixed(2)} blind readings per person.`,
     `Why drafts were sent back (by the reply check, the word scan or the blind reading): ${tally(sentBack.map(reasonKind))}.`,
     `Word scan of the stored notes: ${scanFlagged.length} notes flagged (${pct(scanFlagged.length, written.length)}): ${tally(scanFlagged.flatMap((note) => note.scan.map((finding) => `${finding.problem} ${finding.kind}`)))}.`,
-    `Haiku spot check of the stored notes: ${spotFlagged.length} notes flagged (${pct(spotFlagged.length, written.length)}): ${tally(spotFlagged.flatMap((note) => (note.spot ?? []).map((finding) => `${finding.problem} ${finding.kind}`)))}. ${unread} notes could not be read.`,
+    `Haiku spot check of a fixed random ${spotNotes.length} of the ${written.length} stored notes: ${spotFlagged.length} flagged (${pct(spotFlagged.length, spotNotes.length)}): ${tally(spotFlagged.flatMap((note) => (note.spot ?? []).map((finding) => `${finding.problem} ${finding.kind}`)))}. ${unread} notes could not be read.`,
     `Flagged by both: ${both.length}; by either: ${scanFlagged.length + spotFlagged.length - both.length}.`,
     `Notes model, per person: ${mean(hivePeople.flatMap((hive) => (hive.write ? [hive.write.prompt_tokens] : []))).toFixed(0)} input and ${mean(hivePeople.flatMap((hive) => (hive.write ? [hive.write.completion_tokens] : []))).toFixed(0)} output tokens to write, ${mean(hivePeople.flatMap((hive) => (hive.read ? [hive.read.prompt_tokens] : []))).toFixed(0)} input and ${mean(hivePeople.flatMap((hive) => (hive.read ? [hive.read.completion_tokens] : []))).toFixed(0)} output tokens to read back; ${callsPerPerson.toFixed(2)} calls and ${usd(hiveCost)} including rewrites and readings.`,
     `Projected for 20,000 people: ${usd(hiveCost * 20_000)}, and ${Math.round(callsPerPerson * 20_000).toLocaleString("en-US")} calls, which take ${((callsPerPerson * 20_000) / 4 / 3600).toFixed(1)} hours at the job's 4 calls a second. This run made ${callsMade} calls in ${Math.round(seconds)} seconds, ${(callsMade / Math.max(seconds, 1)).toFixed(2)} a second.`,
@@ -230,8 +243,8 @@ function html(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-function findingList(findings: { problem: string; kind: string; detail: string }[] | null, none: string): string {
-  if (findings === null) return `<span class="warn">not read</span>`;
+function findingList(findings: { problem: string; kind: string; detail: string }[] | null, none: string, unread = "not read"): string {
+  if (findings === null) return `<span class="warn">${unread}</span>`;
   if (findings.length === 0) return `<span class="ok">${none}</span>`;
   return `<ul>${findings.map((finding) => `<li class="bad">${html(finding.problem)} ${html(finding.kind)}: ${html(finding.detail)}</li>`).join("")}</ul>`;
 }
@@ -249,14 +262,14 @@ function personSection(person: PersonReport, why: string | null): string {
     .map((note) => {
       const words = note.text?.split(/\s+/).filter(Boolean).length ?? 0;
       return `<div class="note" id="p${person.id}n${note.input.seq}">
-  <div class="meta">Note ${note.input.seq} · ${html(note.input.writtenOn)} · ${note.input.kind === "call" ? "call summary" : "note"} · ${html(note.input.recruiter.name)} · ${words} words · small talk: ${html(note.input.smallTalk ?? "none")}</div>
+  <div class="meta">Note ${note.input.seq} · ${html(note.input.writtenOn)} · ${note.input.kind === "call" ? "call summary" : "note"} · ${html(note.input.recruiter.name)} · ${words} words · work topic: ${html(note.input.workTopic ?? "none")} · personal topic: ${html(note.input.smallTalk ?? "none")} · manner: ${html(note.input.manner)}</div>
   <div class="cols">
-    <div><h4>Facts it should carry</h4><ul>${note.input.facts.map((fact) => `<li><span class="say ${fact.say}">${fact.say}</span> ${html(describeFact(fact, person.pronoun))}</li>`).join("") || "<li>none: small talk only</li>"}</ul></div>
+    <div><h4>Facts it should carry</h4><ul>${note.input.facts.map((fact) => `<li><span class="say ${fact.say}">${fact.say}</span> ${html(describeFact(fact, person.pronoun))}</li>`).join("") || "<li>none: work topic, manner and personal topic only</li>"}</ul></div>
     <div><h4>The note as written</h4><p class="text">${note.text === null ? `<span class="bad">missing</span>` : html(note.text)}</p></div>
   </div>
   <div class="cols checks">
     <div><h4>Word scan</h4>${note.text === null ? "" : findingList(note.scan, "nothing found")}</div>
-    <div><h4>Haiku spot check</h4>${note.text === null ? "" : findingList(note.spot, "matches the plan")}</div>
+    <div><h4>Haiku spot check</h4>${note.text === null ? "" : findingList(note.spot, "matches the plan", note.chosen ? "could not be read" : "not spot-checked")}</div>
   </div>
 </div>`;
     })
@@ -302,7 +315,7 @@ pre { white-space: pre-wrap; background: #f4f4f4; padding: 0.5em; font-size: 0.8
 <h1>Notes sample</h1>
 <p>Each person below shows, note by note, the facts the note should carry in plain words, the note as the notes model wrote it, and what the checks found.</p>
 <p>Next to each fact, <span class="say plain">plain</span> means the note was asked to say it in the words a search would use, such as "would relocate to London". <span class="say indirect">indirect</span> means it was asked to say the same fact another way that a careful reader still takes in exactly one way, such as "happy to move to the UK, sister lives in Hackney". About a third of facts are plain. Company names, years, pay inside its band and the level of a title are always exact.</p>
-<p>Every note here passed two checks inside the writing job before it was kept: a word scan for planned companies, years, pay figures and cities, and a blind reading by the same notes model, which saw the notes without their plan and listed their facts for code to compare with the plan. A person whose notes failed either was written again, and the line under their name says why. Below each note are two checks run afterwards: the same word scan, and a reading by Claude Haiku, a different model family, compared with the plan in the same way. Both can raise false alarms; a person with any finding is marked "problem".</p>
+<p>Every note here passed two checks inside the writing job before it was kept: a word scan for planned companies, years, pay figures and cities, and a blind reading by the same notes model, which saw the notes without their plan and listed their facts for code to compare with the plan. A person whose notes failed either was written again, and the line under their name says why. Below each note are two checks run afterwards: the same word scan, and, for a fixed random part of the notes, a reading by Claude Haiku, a different model family, compared with the plan in the same way. The other notes are marked "not spot-checked". Both checks can raise false alarms; a person with any finding is marked "problem".</p>
 <h2>Summary</h2>
 <ul>${summary.map((line) => `<li>${html(line)}</li>`).join("")}</ul>
 <h2>Notes with a finding (${problems.length})</h2>

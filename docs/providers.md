@@ -77,7 +77,8 @@ markdown), [pricing](https://deploy.com/pricing). Checked on 2026-12-15 against 
   other values are `low`, `high` and `max`.
 - `max_completion_tokens` is the output token cap. No maximum output length is stated. Context is up to 1M tokens.
 - `stream` defaults to `false`. `n` supports only 1. `temperature` (default 1), `top_p`, `top_k`, `presence_penalty`,
-  `frequency_penalty`, `logprobs` and `max_thinking_tokens` are also accepted.
+  `frequency_penalty`, `logprobs` and `max_thinking_tokens` are also accepted. The blind reading sends `temperature: 0`, so
+  the same notes read the same way each time; writing keeps the default, for varied notes.
 - Default rate limit: **5 requests a second**; above it Hive answers HTTP 429. Higher limits need a request to Hive.
 - HTTP **405** means the organisation is out of credit: a positive Organization Credit balance is required.
   `pnpm check` reports a 405 as such.
@@ -107,18 +108,19 @@ markdown), [pricing](https://deploy.com/pricing). Checked on 2026-12-15 against 
 
 **Measured on the 200-person notes sample (2026-12-16).** Each person costs one call to write their notes and one to
 read them back blind, the quality gate, both thinking off and in JSON mode, plus a new write and reading for each
-person sent back. On the accepted calls a mean of 1,639 input and 309 output tokens to write, and 1,539 input and 231
-output tokens to read back, 0 cached and 0 reasoning tokens. 161 of the 200 were accepted on the first write, 38 after
-writing again (8 of them more than twice), and 1 never in four writes, who keeps the notes the previous prompt wrote.
-With all of that, 2.42 calls and **$0.000382 per person**. Projected to 20,000 people: about **$7.63**, and 48,400
-calls, which take **3.4 hours** at the job's 4 requests a second. The sample ran at that pace: 484 calls in 125
-seconds, 3.86 a second, with up to 64 calls in flight. Writing and checking the 200 sample people cost $0.076; the
-whole notes job, including every pilot run that shaped the prompt and the earlier prompt's notes, cost $0.218.
+person sent back. On the accepted calls a mean of 2,337 input and 367 output tokens to write, and 2,168 input and 263
+output tokens to read back, 0 cached and 0 reasoning tokens. 154 of the 200 were accepted on the first write, 43 after
+writing again (11 of them more than twice), and 3 never in four writes, who keep the notes the previous prompt wrote.
+With all of that, 2.46 calls and **$0.000423 per person**. Projected to 20,000 people: about **$8.46**, and 49,100
+calls, which take **3.4 hours** at the job's 4 requests a second. Hive once answered HTTP 408 to a write; the job sent
+that person back and wrote them again. The whole notes job, including every pilot run that shaped the prompt and the
+earlier prompts' notes, cost $0.83. Measuring the blind reading on its fixed set of 108 notes (`pnpm notes:eval`) cost
+$0.18 over all its runs.
 
-The Haiku spot check that reads the stored notes back cost $0.000410 a note, $0.25 for the 609 sample notes; the job
-has spent $0.54 in all, over 1,574 readings, most of them pilots under earlier notes and instructions. Counted with
-Anthropic's free token counting, a person's whole visible record (profile, past-search lines and notes) is a mean of
-662 tokens, median 654 and at most 1,026 in the sample, the same for Claude Haiku 5.5 and Sonnet 5.5.
+The Haiku spot check that reads stored notes back cost $0.000510 a note; it read a fixed random 250 of the 609 sample
+notes for $0.13, and the job has spent $0.66 in all, most of it pilots under earlier notes and instructions. Counted
+with Anthropic's free token counting, a person's whole visible record (profile, past-search lines and notes) is a mean
+of 736 tokens, median 723 and at most 1,177 in the sample, the same for Claude Haiku 5.5 and Sonnet 5.5.
 
 ## Voyage AI
 

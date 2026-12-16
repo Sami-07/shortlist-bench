@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { CITIES, FUNCTIONS, LEVELS, OWNERSHIPS, REASONS, REVENUE_BANDS, SEARCH_STAGES, STAGES, type City } from "./facts";
-import { CITY_POINTERS, type FactDetail, type NoteInput } from "./notes";
+import { cityNames, type FactDetail, type NoteInput } from "./notes";
 
 // A blind reading of one note: the tested facts it states, read without its plan, in the same
 // closed vocabulary as the hidden facts, so code can compare it with the plan exactly. The notes
@@ -8,69 +8,99 @@ import { CITY_POINTERS, type FactDetail, type NoteInput } from "./notes";
 // Haiku, a different model family, on a sample.
 
 const NOT_STATED = "not stated";
-const JOB_SEARCH = [NOT_STATED, "settled", "open", "actively looking"] as const;
+// A level, function, city or job-search status the note gestures at without making exactly one
+// of them clear. It always fails the comparison: a key cannot be built on it.
+const UNCLEAR = "unclear";
+const JOB_SEARCH = [NOT_STATED, "settled", "open", "actively looking", UNCLEAR] as const;
 const DETAILS = ["funding stage", "ownership", "revenue", "industry", "size", "other"] as const;
-const OTHER_KINDS = ["place", "time", "number", "promotion", "job search hint", "moving hint", "pay hint", "next role hint"] as const;
+const OTHER_KINDS = ["place", "time", "number", "job search hint", "moving hint", "pay hint", "next role hint"] as const;
 const ELSEWHERE = "somewhere else";
+const FUNCTION = z.enum([...FUNCTIONS, NOT_STATED, UNCLEAR]);
+const LEVEL = z.enum([...LEVELS, NOT_STATED, UNCLEAR]);
+
+// The notes model sometimes writes null for an empty list.
+const items = <T extends z.ZodType>(item: T) =>
+  z
+    .array(item)
+    .nullable()
+    .transform((value) => value ?? []);
 
 const Job = z.object({
   company: z.string(),
-  function: z.enum([...FUNCTIONS, NOT_STATED]),
-  level: z.enum([...LEVELS, NOT_STATED]),
+  function: FUNCTION,
+  level: LEVEL,
   start_year: z.number().nullable(),
   end_year: z.number().nullable(),
+  current: z.boolean(),
 });
 export const NoteReading = z.object({
-  jobs: z.array(Job),
-  relocation_cities: z.array(z.enum([...CITIES, ELSEWHERE])),
+  jobs: items(Job),
+  relocation_cities: items(z.enum([...CITIES, ELSEWHERE, UNCLEAR])),
   job_search: z.enum(JOB_SEARCH),
-  pay_k: z.array(z.number()),
-  next_roles: z.array(z.object({ function: z.enum([...FUNCTIONS, NOT_STATED]), level: z.enum([...LEVELS, NOT_STATED]) })),
-  company_details: z.array(z.object({ company: z.string(), detail: z.enum(DETAILS), value: z.string() })),
-  past_searches: z.array(
+  pay_k: items(z.number()),
+  next_roles: items(z.object({ function: FUNCTION, level: LEVEL })),
+  company_details: items(z.object({ company: z.string(), detail: z.enum(DETAILS), value: z.string() })),
+  past_searches: items(
     z.object({
       client: z.string(),
-      function: z.enum([...FUNCTIONS, NOT_STATED]),
-      level: z.enum([...LEVELS, NOT_STATED]),
+      function: FUNCTION,
+      level: LEVEL,
       year: z.number().nullable(),
       furthest_stage: z.enum(SEARCH_STAGES),
       placed: z.boolean(),
       reason: z.enum(REASONS).nullable(),
     }),
   ),
+  step_up: items(z.string()),
+  implied_jobs: items(z.string()),
   // A reader sometimes invents a kind outside the list; the fields above still hold every fact.
-  other: z
-    .array(z.object({ kind: z.string(), text: z.string() }))
-    .transform((items) => items.flatMap((item) => OTHER_KINDS.filter((kind) => kind === item.kind).map((kind) => ({ kind, text: item.text })))),
+  other: items(z.object({ kind: z.string(), text: z.string() })).transform((items) => items.flatMap((item) => OTHER_KINDS.filter((kind) => kind === item.kind).map((kind) => ({ kind, text: item.text })))),
 });
 export type NoteReading = z.infer<typeof NoteReading>;
-export const EMPTY_READING: NoteReading = { jobs: [], relocation_cities: [], job_search: "not stated", pay_k: [], next_roles: [], company_details: [], past_searches: [], other: [] };
+export const EMPTY_READING: NoteReading = {
+  jobs: [],
+  relocation_cities: [],
+  job_search: NOT_STATED,
+  pay_k: [],
+  next_roles: [],
+  company_details: [],
+  past_searches: [],
+  step_up: [],
+  implied_jobs: [],
+  other: [],
+};
 
 const list = (items: readonly string[]) => items.join(", ");
 
-export const READING_INSTRUCTIONS = `You read notes from the CRM of an executive search firm and list, as structured data, the facts each note states about the person. Report what the note says or plainly means, including facts said in other words: "already interviewing elsewhere" is actively looking, "two-eighty is her number" is pay of 280, "happy to move to the UK, sister lives in Hackney" is a move to London. Never guess and never fill in from general knowledge.
+// Definitions only: the reader is never shown the writer's wordings, so it is not primed to
+// recognise exactly the phrases the writer was told to use.
+export const READING_INSTRUCTIONS = `You read notes from the CRM of an executive search firm and list, as structured data, the facts each note states about the person. Report what the note says or plainly means, in whatever words it uses. Never guess, never pick the nearest value, and never fill in from general knowledge. Where the note points at a level, function, city or job-search status without making exactly one of them clear, write "${UNCLEAR}".
 
 Fields:
-- jobs: every job the person holds or held: the company as written; the function, one of ${list(FUNCTIONS)} or "${NOT_STATED}"; the level, one of ${list(LEVELS)} or "${NOT_STATED}"; start_year and end_year as numbers, or null when not given or still held. "Head of" and "Vice President" are VP, "Senior Vice President" is SVP, any "Chief ... Officer" title is C-level, "Sr. Director" is Senior Director. Chief titles give the function too: CTO is Engineering, CPO Product, CRO or Chief Sales Officer Sales, CMO Marketing, CFO Finance, CCO or Chief Customer Officer Customer Success.
-- relocation_cities: the cities the note says the person would move to, each one of ${list(CITIES)}, or "${ELSEWHERE}" for any other place. A part of a city, its nickname, or a country or state with only one city in that list counts as that city.
-- job_search: "settled" (not looking, staying, not going anywhere), "open" (not hunting, but would listen or take a call for the right thing), "actively looking" (looking, interviewing elsewhere, leaving, wants out), or "${NOT_STATED}". Starting a new job is not a job-search status.
-- pay_k: the pay the person expects or wants, in thousands of dollars, both ends of a range. Spoken forms count: "two-seventy-five" is 275, "wants 280" is 280.
-- next_roles: the roles the note says the person wants next, with function and level as for jobs. "The top finance job" is C-level Finance.
-- company_details: what the note says about a company itself. detail is one of ${list(DETAILS)}. The value is, for a funding stage, one of ${list(STAGES)}; for ownership, one of ${list(OWNERSHIPS)} (money from venture capital investors is venture-backed ownership, not a funding stage); for revenue, one of ${list(REVENUE_BANDS)}; otherwise as written.
+- jobs: every job the person holds or held, including one the note gives without a company name or an exact title: the company as written, or as the note describes it; the function, one of ${list(FUNCTIONS)}; the level, one of ${list(LEVELS)}; start_year and end_year as numbers, or null when the note does not give them; current, true when the note says the person holds the job on the note's date and false when it says the job ended. Titles map to levels exactly: "Head of" and "Vice President" are VP, "Senior Vice President" is SVP, any "Chief ... Officer" title is C-level, "Sr. Director" is Senior Director, a plain "Director" is Director. Chief titles give the function too: CTO is Engineering, CPO Product, CRO or Chief Sales Officer Sales, CMO Marketing, CFO Finance, CCO or Chief Customer Officer Customer Success. Use "${NOT_STATED}" when the note gives no level or no function at all, and "${UNCLEAR}" when it gives words that do not name exactly one: "senior", "leadership", "a senior role", "more senior" or "the top of the function" name no level.
+- relocation_cities: the cities the note clearly says the person would move to, each one of ${list(CITIES)}, or "${ELSEWHERE}" for any other place. A district, nickname, state or country counts as a city of the list only when it leaves no doubt which one city is meant. Write "${UNCLEAR}" for a move the note mentions without clearly saying the person would make it, such as one it only calls possible, welcome or pleasant, and for a place that could mean more than one city, or that is a separate town next to a listed city rather than part of it.
+- job_search: "settled" (not looking and would not consider a move now), "open" (not looking, but willing to consider the right role), "actively looking" (looking for a job now: searching, applying, interviewing elsewhere, or leaving), "${NOT_STATED}", or "${UNCLEAR}". Starting a new job is not a job-search status.
+- pay_k: the pay the person expects or wants, in thousands of dollars, both ends of a range, however the figure is written: digits, words, or a bare number given as their pay.
+- next_roles: the roles the note says the person wants next, with function and level as for jobs. The most senior job in a function, reporting to the chief executive, is C-level.
+- company_details: what the note says about a company itself. detail is one of ${list(DETAILS)}. The value is, for a funding stage, one of ${list(STAGES)}; for ownership, one of ${list(OWNERSHIPS)} (money from venture capital investors is venture-backed ownership, not a funding stage); for revenue, one of ${list(REVENUE_BANDS)}; otherwise as written. Words that suggest a stage, size or plans, such as "early-stage", "small" or "pre-IPO", are details too, each listed on its own, unless it only restates a stage the note gives exactly, as "late-stage" restates a D round or later.
 - past_searches: hiring searches the person was in, with this firm or anyone else, including any offer: the client company as written, the role's function and level, the year or null, the furthest stage, whether they were placed, and why not (${list(REASONS)}), or null if placed or not given. Stages, in order: contacted (approached only), screened (a call with the firm, never met the client), interviewed (met the client), shortlisted (on the client's short list after interviews), finalist (final round, last two or three), placed (took the job through the firm).
-- other: only things of these kinds that no field above holds: place (where the person lives, comes from or travels; family in a city they would move to is part of that move), time (a date, season or length of time the note states, other than a year given in a job or search above), number (any other number), promotion (a promotion or step up the person has had), job search hint, moving hint, pay hint, next role hint (a hint, guess or denial about those, such as being in no hurry).
+- step_up: the note's own words wherever it says or implies that a job, held or wanted, is a promotion, a step up, a move to a higher level, or the person's first at some level, or that the person has not yet reached a level. Wanting a role at a level, even the most senior one, is not a step up by itself: only wording that frames the level as somewhere the person is going counts, such as a role called their next step to or up to a level, wanting to make, get to, reach or move up to a level, a first, an eventual or one-day goal, a jump, a move that is or is not sideways, or a judgement of whether the person is ready for a level.
+- implied_jobs: the note's own words wherever it implies something about the person's current or earlier title, level or job without stating it as a job above, such as a change from what they had before, moving into, being made or becoming a title at a company they had already joined (which implies an earlier, different job there), or a wish that only makes sense from another level.
+- other: only things of these kinds that no field above holds: place (where the person lives, comes from or travels; family in a city they would move to is part of that move), time (a date, season or length of time the note states or implies beyond the years given in jobs and searches, including any word for how long a job has lasted, short or long; a job held since its start year is not one), number (any other number), job search hint, moving hint (a hint, guess or denial about moving home to another place), pay hint, next role hint (a hint, guess or denial about those). A line saying that pay, a job search, a move or a next role was not discussed is a hint of that kind.
 
-Leave out the note's own date given above it, how the person came across, small talk with any times or numbers in it, and the recruiter's own plans or opinions, such as following up, keeping the person warm or on file, or rating them. A hiring search or an offer, even one only hinted at, goes in past_searches. Each list is empty when the note says nothing of that kind; most notes have no "other".`;
+Leave out the note's own date given above it, the call itself (whether it was short or long, how it went), how the person came across, their views on their work and how they do it unless these state a fact of a kind above, small talk with any times or numbers in it, and the recruiter's own plans or opinions, such as following up or rating the person. A hiring search or an offer, even one only hinted at, goes in past_searches. Each list is empty when the note says nothing of that kind; most notes have nothing in step_up, implied_jobs or other.`;
 
 // Every field filled in, so the model keeps their exact names. It shows the form only.
 const EXAMPLE: NoteReading = {
-  jobs: [{ company: "Example Labs", function: "Sales", level: "VP", start_year: 2021, end_year: null }],
+  jobs: [{ company: "Example Labs", function: "Sales", level: "VP", start_year: 2021, end_year: null, current: true }],
   relocation_cities: ["Boston"],
   job_search: "open",
   pay_k: [275],
   next_roles: [{ function: "Sales", level: "C-level" }],
   company_details: [{ company: "Example Labs", detail: "ownership", value: "private-equity-backed" }],
   past_searches: [{ client: "Other Example Co", function: "Sales", level: "VP", year: 2019, furthest_stage: "shortlisted", placed: false, reason: "timing" }],
+  step_up: [],
+  implied_jobs: [],
   other: [{ kind: "time", text: "a two-hour call" }],
 };
 
@@ -92,10 +122,10 @@ const strings = (values: readonly string[]) => ({ type: "string", enum: [...valu
 const nullable = (schema: Record<string, unknown>) => ({ anyOf: [schema, { type: "null" }] });
 const object = (properties: Record<string, unknown>) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
 const array = (items: Record<string, unknown>) => ({ type: "array", items });
-const seat = { function: strings([...FUNCTIONS, NOT_STATED]), level: strings([...LEVELS, NOT_STATED]) };
+const seat = { function: strings([...FUNCTIONS, NOT_STATED, UNCLEAR]), level: strings([...LEVELS, NOT_STATED, UNCLEAR]) };
 export const READING_SCHEMA = object({
-  jobs: array(object({ company: { type: "string" }, ...seat, start_year: nullable({ type: "integer" }), end_year: nullable({ type: "integer" }) })),
-  relocation_cities: array(strings([...CITIES, ELSEWHERE])),
+  jobs: array(object({ company: { type: "string" }, ...seat, start_year: nullable({ type: "integer" }), end_year: nullable({ type: "integer" }), current: { type: "boolean" } })),
+  relocation_cities: array(strings([...CITIES, ELSEWHERE, UNCLEAR])),
   job_search: strings(JOB_SEARCH),
   pay_k: array({ type: "number" }),
   next_roles: array(object(seat)),
@@ -110,6 +140,8 @@ export const READING_SCHEMA = object({
       reason: nullable(strings(REASONS)),
     }),
   ),
+  step_up: array({ type: "string" }),
+  implied_jobs: array({ type: "string" }),
   other: array(object({ kind: strings(OTHER_KINDS), text: { type: "string" } })),
 });
 
@@ -138,7 +170,8 @@ export function compareReading(reading: NoteReading, note: NoteInput): Finding[]
         job.function === fact.function &&
         job.level === fact.level &&
         job.start_year === fact.startYear &&
-        (fact.held === "now" || job.end_year === fact.endYear),
+        job.end_year === fact.endYear &&
+        job.current === (fact.held === "now"),
     );
     if (match === -1) lose("seat", `${fact.level} ${fact.function} at ${fact.company}`);
     else jobs.splice(match, 1);
@@ -185,7 +218,8 @@ export function compareReading(reading: NoteReading, note: NoteInput): Finding[]
   const carries = (detail: NoteReading["company_details"][number], fact: (typeof companyFacts)[number]) =>
     same(detail.company, fact.company) &&
     ((detail.detail === DETAIL_OF[fact.attribute] && same(detail.value, fact.value)) ||
-      (isPublic(fact.value) && isPublic(detail.value) && (detail.detail === "funding stage" || detail.detail === "ownership")));
+      (isPublic(fact.value) && isPublic(detail.value) && (detail.detail === "funding stage" || detail.detail === "ownership")) ||
+      (fact.value === "Series D+" && /\blate\b/i.test(detail.value)));
   for (const fact of companyFacts) {
     if (!reading.company_details.some((detail) => carries(detail, fact))) lose("company detail", `${fact.company} ${fact.attribute} ${fact.value}`);
   }
@@ -211,24 +245,36 @@ export function compareReading(reading: NoteReading, note: NoteInput): Finding[]
   }
   for (const search of searches) add("past search", `${search.level} ${search.function} at ${search.client}, ${search.furthest_stage}${search.reason ? `, ${search.reason}` : ""}`);
 
+  const unclear = [
+    ...[...reading.jobs, ...reading.next_roles, ...reading.past_searches].flatMap((item) => [item.function, item.level]),
+    ...reading.relocation_cities,
+    reading.job_search,
+  ].filter((value) => value === UNCLEAR);
+  if (unclear.length > 0) add("unclear", `${unclear.length} level, function, city or job-search status not clearly one value`);
+
+  // A note may call a job a step up only when it tells of both jobs, the lower one first.
+  const seats = facts.flatMap((fact) => (fact.kind === "seat" ? [fact] : []));
+  const climbs = seats.some((low) => seats.some((high) => high.startYear > low.startYear && LEVELS.indexOf(high.level) > LEVELS.indexOf(low.level)));
+  if (!climbs) for (const words of reading.step_up) add("step up", words);
+  for (const words of reading.implied_jobs) add("implied job", words);
+
   // A hint restates a planned fact when the note plans one of its kind. Numbers and dates count
   // only when the plan does not give them.
   const hintOf: Partial<Record<(typeof OTHER_KINDS)[number], boolean>> = {
     "job search hint": planned("availability"),
-    "moving hint": planned("relocation") || planned("availability"),
+    "moving hint": planned("relocation"),
     "pay hint": planned("pay") || facts.some((fact) => fact.kind === "candidacy" && fact.reason === "compensation"),
     "next role hint": planned("next seat"),
-    promotion: planned("seat") || planned("next seat"),
   };
   const plannedNumbers = facts.flatMap((fact) =>
     fact.kind === "seat" ? [fact.startYear, fact.endYear ?? fact.startYear] : fact.kind === "candidacy" ? [fact.year] : fact.kind === "pay" ? reading.pay_k : [],
   );
-  const plannedPlaces = cities.flatMap((city) => [city, ...CITY_POINTERS[city]].map((name) => name.replace(/^the /, "").toLowerCase()));
-  // The note's small-talk topic is planned colour, so a place, time or number inside it is not a fact.
-  const topicWords = note.smallTalk?.toLowerCase().match(/[a-z]{5,}/g) ?? [];
+  const plannedPlaces = cities.flatMap((city) => cityNames(city).map((name) => name.replace(/^the /, "").toLowerCase()));
+  // The note's topics are planned colour, so a place, time or number inside them is not a fact.
+  const topicWords = [note.smallTalk, note.workTopic].flatMap((topic) => topic?.toLowerCase().match(/[a-z]{4,}/g) ?? []);
   for (const other of reading.other) {
     if (hintOf[other.kind] || other.text.trim() === "") continue;
-    if (other.kind !== "promotion" && !other.kind.endsWith("hint") && topicWords.some((word) => other.text.toLowerCase().includes(word))) continue;
+    if (!other.kind.endsWith("hint") && topicWords.some((word) => other.text.toLowerCase().includes(word))) continue;
     // Readers sometimes repeat the date the note was written on, which is given to them above it.
     if (other.kind === "time" && (other.text.includes(note.writtenOn) || /\bwritten on\b/i.test(other.text))) continue;
     const numbers = (other.text.match(/\d[\d,.]*/g) ?? []).map((number) => Number(number.replace(/,/g, "")));

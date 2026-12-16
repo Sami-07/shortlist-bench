@@ -47,12 +47,12 @@ const goodNotes = (personId: number): Record<string, string> =>
   Object.fromEntries(inputFor(personId).notes.map((note) => [`note_${note.seq}`, faithfulText(note, personId)]));
 
 // What a careful reader takes from a faithful note: exactly its planned facts.
-const nothing: NoteReading = { jobs: [], relocation_cities: [], job_search: "not stated", pay_k: [], next_roles: [], company_details: [], past_searches: [], other: [] };
+const nothing: NoteReading = { jobs: [], relocation_cities: [], job_search: "not stated", pay_k: [], next_roles: [], company_details: [], past_searches: [], step_up: [], implied_jobs: [], other: [] };
 const DETAIL = { stage: "funding stage", ownership: "ownership", revenue: "revenue" } as const;
 function faithfulReading(note: NoteInput): NoteReading {
   const reading = structuredClone(nothing);
   for (const fact of note.facts) {
-    if (fact.kind === "seat") reading.jobs.push({ company: fact.company, function: fact.function, level: fact.level, start_year: fact.startYear, end_year: fact.endYear });
+    if (fact.kind === "seat") reading.jobs.push({ company: fact.company, function: fact.function, level: fact.level, start_year: fact.startYear, end_year: fact.endYear, current: fact.held === "now" });
     if (fact.kind === "relocation") reading.relocation_cities.push(...fact.cities);
     if (fact.kind === "availability") reading.job_search = fact.availability;
     if (fact.kind === "pay") reading.pay_k.push(fact.fromK);
@@ -264,6 +264,15 @@ describe("the notes job", () => {
     expect(hive.writes(8)).toHaveLength(3);
     expect(report.failed).toEqual([]);
     expect((await storedNotes()).every((note) => note.body.endsWith(`p${note.person_id}`))).toBe(true);
+  });
+
+  it("accepts a reply with every note plus an extra key, keeping only the planned notes", async () => {
+    const hive = fakeHive({ 5: [hiveReply(JSON.stringify({ ...goodNotes(5), note_9: words(60) }))] });
+    const report = await run(hive.fetch);
+
+    expect(hive.writes(5)).toHaveLength(1);
+    expect(report.failed).toEqual([]);
+    expect((await storedNotes()).filter((note) => note.person_id === 5).map((note) => note.note_seq)).toEqual(planFor(5).map((note) => note.seq));
   });
 
   it("gives up on a person after four bad replies, reports why, writes nothing for them and does not retry on a rerun", async () => {

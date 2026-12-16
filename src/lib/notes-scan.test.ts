@@ -7,12 +7,14 @@ const note = (facts: FactDetail[]): NoteInput => ({
   seq: 1,
   writtenOn: "2026-05-04",
   kind: "call",
-  recruiter: { name: "Dana Whitlock", style: "terse" },
+  recruiter: { name: "Dana Whitlock", style: "terse", habits: [] },
   facts,
+  workTopic: null,
   smallTalk: null,
-  manner: "calm",
+  manner: "calm and measured",
+  opening: "Open with the person's first name.",
 });
-const scan = (text: string, facts: FactDetail[]) => scanNote(text, note(facts), companies);
+const scan = (text: string, facts: FactDetail[]) => scanNote(text, note(facts), "she", companies);
 const kinds = (findings: ReturnType<typeof scanNote>) => findings.map((finding) => `${finding.problem} ${finding.kind}`);
 
 const plain = { say: "plain" as const, how: "" };
@@ -57,6 +59,47 @@ describe("the word scan", () => {
     expect(kinds(scan(`Back from Lisbon. ${filler}`, [london]))).toEqual(["missing relocation", "added place"]);
     expect(kinds(scan(`Talked about her 2019 garden. ${filler}`, []))).toEqual(["added year"]);
     expect(kinds(scan(`Comp around $320k. ${filler}`, []))).toEqual(["added pay"]);
+    expect(kinds(scan(`Would move to be near family in Santa Monica. ${filler}`, []))).toEqual(["added place"]);
+    expect(kinds(scan(`A useful conversation in fifteen minutes. ${filler}`, []))).toEqual(["added time"]);
+    expect(kinds(scan(`The half hour flew by. ${filler}`, []))).toEqual(["added time"]);
+    expect(kinds(scan(`A really enjoyable hour with her. ${filler}`, []))).toEqual(["added time"]);
+    expect(kinds(scan(`That made for a warm hour. ${filler}`, []))).toEqual(["added time"]);
+    expect(kinds(scan(`Anyone paged at an awkward hour has the context. ${filler}`, []))).toEqual([]);
+    expect(kinds(scan(`Mina builds his own plans. ${filler}`, []))).toEqual(["added pronoun"]);
+  });
+
+  it("finds the writer's instructions or stage directions copied into a note", () => {
+    expect(kinds(scan(`Mentioned in passing while on another subject that she runs reviews weekly. ${filler}`, []))).toEqual(["added leak"]);
+    expect(kinds(scan(`Wants to lead sales next, without naming the title itself. ${filler}`, []))).toEqual(["added leak", "added leak"]);
+    expect(kinds(scan(`Comp: not discussed. ${filler}`, []))).toEqual(["added leak"]);
+    expect(kinds(scan(`Nothing personal. ${filler}`, []))).toEqual(["added leak"]);
+    expect(kinds(scan(`Catch-up, not a search conversation. No company, no title mentioned. ${filler}`, []))).toEqual(["added leak", "added leak", "added leak"]);
+    expect(kinds(scan(`Then, in brackets, said she would not chase it. ${filler}`, []))).toEqual(["added leak"]);
+    expect(kinds(scan(`No work topic today. Every sentence was short and complete. ${filler}`, []))).toEqual(["added leak", "added leak"]);
+    expect(kinds(scan(`Content where she is; semicolon — sharp. Nothing else of note. ${filler}`, []))).toEqual(["added leak", "added leak"]);
+    expect(kinds(scan(`She trusts the ones كانت with a caveat. ${filler}`, []))).toEqual(["added leak"]);
+    expect(kinds(scan(`“Plan the undo” — her words… -> fine, café → résumé £. ${filler}`, []))).toEqual([]);
+    expect(kinds(scan(`Mina, curious. One-word sentence. Typos everywhere, sorry. ${filler}`, []))).toEqual(["added leak", "added leak"]);
+  });
+
+  it("finds wording that frames a level as one the person has not reached", () => {
+    for (const text of [
+      "Wants to make vice president in product.",
+      "Her next step is to senior director, in sales.",
+      "Looking for a first director title in finance.",
+      "Would like to run marketing as its chief one day.",
+      "Ready for the step up to VP.",
+    ]) {
+      expect(kinds(scan(`${text} ${filler}`, [])), text).toEqual(["added promotion"]);
+    }
+    for (const text of [
+      "Wants to run product next as a vice president.",
+      "First call with her; wants to lead sales as a senior director.",
+      "Make no mistake, she knows finance. Wants the top finance job, reporting to the CEO.",
+      "We reached out about a VP role.",
+    ]) {
+      expect(kinds(scan(`${text} ${filler}`, [])), text).toEqual([]);
+    }
   });
 });
 

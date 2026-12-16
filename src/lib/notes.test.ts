@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { BRIEFS } from "./briefs";
 import { generateFirm } from "./firm";
 import { CITIES } from "./facts";
-import { CITY_POINTERS, notesInput, notesPrompt } from "./notes";
+import { cityNames, MANNERS, notesInput, notesPrompt, WORK_TOPICS } from "./notes";
 
 const firm = generateFirm({ seed: 1, size: 40, briefs: BRIEFS });
 
@@ -30,7 +30,21 @@ describe("the notes prompt", () => {
     expect(prompt).toContain("2024");
     expect(prompt).toContain("not looking");
     expect(prompt).toMatch(/Expected pay\. .*(\$2[0-4][05]k|two-[a-z-]+|two hundred|\b2[0-4][05]\b)/);
-    expect(prompt).toContain("Senior Director of Customer Success");
+    expect(prompt).toMatch(/Senior Director of Customer Success|senior director/);
+  });
+
+  it("leaves out an absent work subject or personal topic rather than naming it as none", () => {
+    const prompts = people.map(({ prompt }) => prompt.user);
+    expect(prompts.some((user) => user.includes("Work subject: "))).toBe(true);
+    for (const user of prompts) expect(user).not.toMatch(/none in this note|Write about the work subject/i);
+  });
+
+  it("warns each note off the companies that belong to the person's other notes", () => {
+    const prompt = people[4]?.prompt.user ?? "";
+    const notes = prompt.split("\n\nNote seq ").slice(1);
+    const withCompany = notes.filter((note) => note.includes("Rowanleigh Track") && !note.includes('Do not write "Rowanleigh Track"'));
+    expect(withCompany).toHaveLength(1);
+    expect(notes.filter((note) => note.includes('Do not write "Rowanleigh Track" in this note'))).toHaveLength(notes.length - 1);
   });
 
   it("names no city, company or year that the person's planned notes do not carry", () => {
@@ -78,19 +92,55 @@ describe("how notes word their facts", () => {
     expect(says(other)).not.toEqual(says(again));
   });
 
-  it("gives each note its own small-talk topic or none, and no topic reaches 5% of notes", () => {
+  it("gives about a third of notes small talk, no topic in more than 5% of notes, and never repeats one for a person", () => {
     const topics = new Map<string, number>();
-    for (const note of notes) topics.set(note.smallTalk ?? "none", (topics.get(note.smallTalk ?? "none") ?? 0) + 1);
-    const none = topics.get("none") ?? 0;
-    topics.delete("none");
-    expect(none / notes.length).toBeGreaterThan(0.15);
+    for (const note of notes) if (note.smallTalk) topics.set(note.smallTalk, (topics.get(note.smallTalk) ?? 0) + 1);
+    const talked = [...topics.values()].reduce((sum, count) => sum + count, 0);
+    expect(talked / notes.length).toBeGreaterThan(0.28);
+    expect(talked / notes.length).toBeLessThan(0.39);
     expect(Math.max(...topics.values()) / notes.length).toBeLessThan(0.05);
+  });
+
+  it("gives most notes a work topic fit for the person's function, none in more than 3% of notes, never twice for a person", () => {
+    const topics = new Map<string, number>();
+    for (const person of inputs) {
+      const own = person.notes.flatMap((note) => (note.workTopic ? [note.workTopic] : []));
+      expect(new Set(own).size).toBe(own.length);
+      for (const topic of own) topics.set(topic, (topics.get(topic) ?? 0) + 1);
+      const jobFunction = full.people[person.personId - 1]?.seats.at(-1)?.function ?? "Engineering";
+      for (const topic of own) expect(WORK_TOPICS[jobFunction]).toContain(topic);
+    }
+    const withTopic = [...topics.values()].reduce((sum, count) => sum + count, 0);
+    expect(withTopic / notes.length).toBeGreaterThan(0.8);
+    expect(Math.max(...topics.values()) / notes.length).toBeLessThan(0.03);
+  });
+
+  it("gives each recruiter's notes varied openings and habits", () => {
+    for (const recruiter of new Set(notes.map((note) => note.recruiter.name))) {
+      const own = notes.filter((note) => note.recruiter.name === recruiter);
+      const openings = new Map<string, number>();
+      for (const note of own) openings.set(note.opening, (openings.get(note.opening) ?? 0) + 1);
+      expect(Math.max(...openings.values()) / own.length, recruiter).toBeLessThan(0.4);
+      const habits = new Map<string, number>();
+      for (const note of own) for (const habit of note.recruiter.habits) habits.set(habit, (habits.get(habit) ?? 0) + 1);
+      expect(Math.max(...habits.values()) / own.length, recruiter).toBeLessThan(0.4);
+    }
+  });
+
+  it("describes each manner without a pronoun, which a note would copy as the person's own", () => {
+    for (const manner of MANNERS) expect(manner, manner).not.toMatch(/\b(they|them|their|themselves)\b/i);
+  });
+
+  it("never tells the writer a role is a step up, a first or still to be reached, nor how to say a thing", () => {
+    for (const fact of facts.filter((fact) => fact.kind === "seat" || fact.kind === "next seat")) {
+      expect(fact.how, fact.how).not.toMatch(/\b(up to|first|step|make|another|one day|in passing|another subject|moved into)\b/i);
+    }
   });
 
   it("points at a relocation city by a name that no other city shares", () => {
     for (const city of CITIES) {
-      for (const pointer of CITY_POINTERS[city]) {
-        const others = CITIES.filter((other) => other !== city).flatMap((other) => [other, ...CITY_POINTERS[other]]);
+      for (const pointer of cityNames(city)) {
+        const others = CITIES.filter((other) => other !== city).flatMap(cityNames);
         expect(others.filter((other) => other.toLowerCase().includes(pointer.replace(/^the /, "").toLowerCase())), `${city}: ${pointer}`).toEqual([]);
       }
     }
