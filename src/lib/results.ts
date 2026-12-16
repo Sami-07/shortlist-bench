@@ -13,9 +13,6 @@ const FAMILIES = new Map<number, { name: string; hard: string }>([
   [6, { name: "Company attributes", hard: "Needs company facts the record may lack" }],
 ]);
 
-// The two pipelines that differ only in the model running the criteria check.
-export const MODEL_COMPARISON = { cheaper: "funnel_haiku", dearer: "funnel_sonnet" } as const;
-
 const Finding = z.object({ title: z.string().min(1), body: z.string().min(1) });
 export type Finding = z.infer<typeof Finding>;
 
@@ -30,14 +27,23 @@ export type RecallByDepth = z.infer<typeof RecallByDepth>;
 export type RunExtras = {
   findings: Finding[] | null;
   recallByDepth: { briefId: string; pipeline: string; recallByDepth: RecallByDepth }[];
+  // The two pipelines that differ only in the model running the criteria check, or null.
+  modelComparison: [string, string] | null;
+  // Pipelines whose model calls went through the batch API, so they have no latency to show.
+  batchPipelines: string[];
 };
 
-// Reads what later runs save beside the scores: findings on bench.run, recall by review depth on
-// bench.result. Through to_jsonb a column that no migration has added yet reads as null, so a run
-// without them shows neither view.
+// Reads what later runs save beside the scores. The findings and recall_by_depth columns arrive
+// with the migrations of the tickets that produce their data, so they are read through to_jsonb,
+// where a column that does not exist yet reads as null. The two settings are read straight from
+// the stored JSON because RunSettings drops keys it does not list.
 export async function readRunExtras(site: Kysely<SiteDatabase>, runId: number): Promise<RunExtras> {
-  const { rows: runRows } = await sql<{ findings: unknown }>`
-    select to_jsonb(run) -> 'findings' as findings from bench.run as run where run.id = ${runId}
+  const { rows: runRows } = await sql<{ findings: unknown; model_comparison: unknown; batch_pipelines: unknown }>`
+    select to_jsonb(run) -> 'findings' as findings,
+      run.settings -> 'modelComparison' as model_comparison,
+      run.settings -> 'batchPipelines' as batch_pipelines
+    from bench.run as run
+    where run.id = ${runId}
   `.execute(site);
   const run = runRows[0];
   if (!run) throw new Error(`Run ${runId} does not exist`);
@@ -53,6 +59,8 @@ export async function readRunExtras(site: Kysely<SiteDatabase>, runId: number): 
         ? []
         : [{ briefId: row.brief_id, pipeline: row.pipeline, recallByDepth: RecallByDepth.parse(row.recall_by_depth) }],
     ),
+    modelComparison: z.tuple([z.string(), z.string()]).nullable().parse(run.model_comparison),
+    batchPipelines: z.array(z.string()).nullable().parse(run.batch_pipelines) ?? [],
   };
 }
 
@@ -62,8 +70,9 @@ export type PipelineSummary = {
   recallAt100: number;
   precisionAt10: number;
   precisionAt30: number;
-  medianLatencyMs: number;
-  p95LatencyMs: number;
+  // Null for a pipeline run through the batch API: latency comes only from live calls.
+  medianLatencyMs: number | null;
+  p95LatencyMs: number | null;
   costUsd: number;
 };
 
@@ -92,13 +101,20 @@ export type ResultsView = {
   briefs: { id: string; family: number; sentence: string; answerKeySize: number }[];
   pipelines: PipelineSummary[];
   families: FamilyRow[];
-  comparison: { cheaper: PipelineSummary; dearer: PipelineSummary } | null;
+  comparison: [PipelineSummary, PipelineSummary] | null;
   reviewDepth: ReviewDepthView | null;
   findings: Finding[] | null;
 };
 
 type Result = PublishedRun["results"][number];
 type BriefSettings = PublishedRun["settings"]["briefs"][number];
+
+// Every pipeline must have a result for every scored brief: an average over fewer briefs would mislead.
+function resultFor(run: PublishedRun, pipeline: string, briefId: string): Result {
+  const row = run.results.find((result) => result.briefId === briefId && result.pipeline === pipeline);
+  if (!row) throw new Error(`Run ${run.id} has no result for brief ${briefId} in pipeline ${pipeline}`);
+  return row;
+}
 
 // Turns the published run into what the Results page shows. Only the test briefs are scored when
 // the run has any: dev briefs were tuned on, so they would flatter the result. A run of dev briefs
@@ -109,17 +125,17 @@ export function shapeResults(run: PublishedRun, extras: RunExtras): ResultsView 
   if (scored.length === 0 || run.settings.pipelines.length === 0) {
     throw new Error(`Run ${run.id} has no briefs or no pipelines`);
   }
-  // Every pipeline must have a result for every brief: an average over fewer briefs would mislead.
-  const resultsFor = (pipeline: string, briefs: BriefSettings[]): Result[] =>
-    briefs.map((brief) => {
-      const row = run.results.find((result) => result.briefId === brief.id && result.pipeline === pipeline);
-      if (!row) throw new Error(`Run ${run.id} has no result for brief ${brief.id} in pipeline ${pipeline}`);
-      return row;
-    });
-
-  const pipelines = run.settings.pipelines.map((pipeline) => summarizePipeline(pipeline, resultsFor(pipeline, scored)));
-  const cheaper = pipelines.find((summary) => summary.pipeline === MODEL_COMPARISON.cheaper);
-  const dearer = pipelines.find((summary) => summary.pipeline === MODEL_COMPARISON.dearer);
+  const pipelines = run.settings.pipelines.map((pipeline) =>
+    summarizePipeline(
+      pipeline,
+      scored.map((brief) => resultFor(run, pipeline, brief.id)),
+      extras.batchPipelines.includes(pipeline),
+    ),
+  );
+  // A run limited to some pipelines may lack one of the pair its settings name, and then shows no
+  // comparison.
+  const first = pipelines.find((summary) => summary.pipeline === extras.modelComparison?.[0]);
+  const second = pipelines.find((summary) => summary.pipeline === extras.modelComparison?.[1]);
 
   return {
     runId: run.id,
@@ -131,17 +147,18 @@ export function shapeResults(run: PublishedRun, extras: RunExtras): ResultsView 
       id: brief.id,
       family: brief.family,
       sentence: brief.sentence,
-      answerKeySize: resultsFor(run.settings.pipelines[0], [brief])[0].answerKeySize,
+      // The answer key belongs to the brief, so every pipeline's result holds the same size.
+      answerKeySize: resultFor(run, run.settings.pipelines[0], brief.id).answerKeySize,
     })),
     pipelines,
-    families: familyRows(scored, run.settings.pipelines, resultsFor),
-    comparison: cheaper && dearer ? { cheaper, dearer } : null,
+    families: familyRows(run, scored),
+    comparison: first && second && first !== second ? [first, second] : null,
     reviewDepth: reviewDepth(run.id, scored, extras),
     findings: extras.findings,
   };
 }
 
-function summarizePipeline(pipeline: string, results: Result[]): PipelineSummary {
+function summarizePipeline(pipeline: string, results: Result[], batched: boolean): PipelineSummary {
   const latencies = results.map((result) => result.latencyMs);
   return {
     pipeline,
@@ -149,25 +166,21 @@ function summarizePipeline(pipeline: string, results: Result[]): PipelineSummary
     recallAt100: mean(results.map((result) => result.recallAt100)),
     precisionAt10: mean(results.map((result) => result.precisionAt10)),
     precisionAt30: mean(results.map((result) => result.precisionAt30)),
-    medianLatencyMs: median(latencies),
-    p95LatencyMs: percentile(95, latencies),
+    medianLatencyMs: batched ? null : median(latencies),
+    p95LatencyMs: batched ? null : percentile(95, latencies),
     costUsd: mean(results.map((result) => result.costUsd)),
   };
 }
 
 // One row per family of brief, in family order, with each pipeline's average over its briefs.
-function familyRows(
-  scored: BriefSettings[],
-  pipelines: string[],
-  resultsFor: (pipeline: string, briefs: BriefSettings[]) => Result[],
-): FamilyRow[] {
+function familyRows(run: PublishedRun, scored: BriefSettings[]): FamilyRow[] {
   const families = [...new Set(scored.map((brief) => brief.family))].toSorted((a, b) => a - b);
   return families.map((family) => {
     const known = FAMILIES.get(family);
     if (!known) throw new Error(`Brief family ${family} has no name`);
     const briefs = scored.filter((brief) => brief.family === family);
-    const cells = pipelines.map((pipeline) => {
-      const results = resultsFor(pipeline, briefs);
+    const cells = run.settings.pipelines.map((pipeline) => {
+      const results = briefs.map((brief) => resultFor(run, pipeline, brief.id));
       return {
         pipeline,
         recallAt100: mean(results.map((result) => result.recallAt100)),
@@ -247,5 +260,7 @@ const usdFormat = new Intl.NumberFormat("en-US", {
 });
 export const formatUsd = (amount: number) => (amount === 0 ? "$0" : usdFormat.format(amount));
 
-export const formatLatency = (ms: number) =>
-  ms < 1_000 ? `${Math.round(ms)} ms` : `${(ms / 1_000).toFixed(1)} s`;
+export function formatLatency(ms: number | null): string {
+  if (ms === null) return "Not measured";
+  return ms < 1_000 ? `${Math.round(ms)} ms` : `${(ms / 1_000).toFixed(1)} s`;
+}

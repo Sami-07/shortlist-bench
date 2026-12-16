@@ -273,14 +273,20 @@ Three views appear only when the published run holds their data; a run without i
 
 | View | Shown when | Saved where |
 | --- | --- | --- |
-| Same pipeline, two models | the run has both `funnel_haiku` and `funnel_sonnet` (`MODEL_COMPARISON` in `src/lib/results.ts`) | the usual results |
+| Same pipeline, two models | the run's settings name two of its pipelines as `"modelComparison": ["<pipeline>", "<pipeline>"]` | the `settings` JSON of `bench.run` |
 | Findings | `bench.run.findings` holds 1 to 4 `{ "title", "body" }` objects | a `findings jsonb` column on `bench.run` |
 | Recall by review depth | every scored brief of one pipeline has `bench.result.recall_by_depth` | a `recall_by_depth jsonb` column on `bench.result`: `{ "points": [{ "reviewed", "recall" }], "adaptiveReviewed" }` |
 
+`modelComparison` names the two pipelines that differ only in the model running the criteria check, in the order the
+page shows them. A run that lacks either of them shows no comparison.
+
 `recall_by_depth` holds, for one brief, the recall in the top 100 when the criteria check reviews the top `reviewed`
 people (the same depths on every brief), and how many people adaptive mode reviewed on that brief before it stopped, or
-null. The page averages them and marks the average stopping point. Until a migration adds these columns they read as
-null.
+null. The page averages them and marks the average stopping point. The two columns must use exactly these names: the
+page reads them through `to_jsonb`, so it works before the migrations that add them, and until then they read as null.
+
+Latency comes only from live calls. A run whose settings list pipelines as `"batchPipelines": ["<pipeline>"]`, because
+their model calls went through the batch API, shows their latency as not measured, whatever `latency_ms` holds.
 
 ## Deploying on Vercel
 

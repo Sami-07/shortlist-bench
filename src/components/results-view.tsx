@@ -218,6 +218,10 @@ function PipelineTable({ view }: { view: View }) {
         </Definition>
         <Definition term="Latency">
           end to end for one search on the machine that ran the benchmark, including its round trip to the database.
+          It leaves out time we spend pacing requests to a provider&apos;s rate limit, waiting after requests the
+          provider refused, and recording what each call cost.
+          {view.pipelines.some((pipeline) => pipeline.medianLatencyMs === null) &&
+            " It is not measured for a pipeline whose model calls went through the batch API: only live calls are timed."}
         </Definition>
         <Definition term="Cost per search">what the search&apos;s paid calls cost at list prices, averaged.</Definition>
       </dl>
@@ -283,7 +287,7 @@ function FamilyTable({ view }: { view: View }) {
 }
 
 function ModelComparison({ comparison }: { comparison: NonNullable<View["comparison"]> }) {
-  const { cheaper, dearer } = comparison;
+  const [first, second] = comparison;
   const rows = [
     { name: "Recall in top 100", show: (summary: PipelineSummary) => formatPercent(summary.recallAt100) },
     { name: "Precision in top 10", show: (summary: PipelineSummary) => formatPercent(summary.precisionAt10) },
@@ -294,25 +298,25 @@ function ModelComparison({ comparison }: { comparison: NonNullable<View["compari
   return (
     <Section title="Same pipeline, two models">
       <p className="max-w-2xl leading-7 text-muted-foreground">
-        {cheaper.label} and {dearer.label} are the same pipeline except for the model that checks each person against
-        the brief, so this shows what the cheaper model gives up and what it saves.
+        {first.label} and {second.label} are the same pipeline except for the model that checks each person against
+        the brief, so the differences below come from the model alone.
       </p>
       <TableScroller label="Same pipeline, two models">
         <table className="w-full max-w-xl text-left text-sm">
-          <caption className="sr-only">{cheaper.label} against {dearer.label}</caption>
+          <caption className="sr-only">{first.label} against {second.label}</caption>
           <thead className="border-b text-muted-foreground">
             <tr>
               <th scope="col" className="py-3 pr-4 font-medium">Measure</th>
-              <th scope="col" className={headCell}>{cheaper.label}</th>
-              <th scope="col" className="py-3 text-right font-medium">{dearer.label}</th>
+              <th scope="col" className={headCell}>{first.label}</th>
+              <th scope="col" className="py-3 text-right font-medium">{second.label}</th>
             </tr>
           </thead>
           <tbody className="tabular-nums">
             {rows.map((row) => (
               <tr key={row.name} className="border-b">
                 <th scope="row" className="py-3 pr-4 font-medium">{row.name}</th>
-                <td className={cell}>{row.show(cheaper)}</td>
-                <td className="py-3 text-right">{row.show(dearer)}</td>
+                <td className={cell}>{row.show(first)}</td>
+                <td className="py-3 text-right">{row.show(second)}</td>
               </tr>
             ))}
           </tbody>

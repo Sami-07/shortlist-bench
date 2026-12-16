@@ -1,7 +1,7 @@
 import { sql } from "kysely";
 import { describe, expect, it } from "vitest";
 import type { PublishedRun } from "./bench";
-import { formatLatency, formatPercent, formatUsd, MODEL_COMPARISON, readRunExtras, shapeResults, type RunExtras } from "./results";
+import { formatLatency, formatPercent, formatUsd, readRunExtras, shapeResults, type RunExtras } from "./results";
 import { openTestDatabases } from "./test-database";
 
 type Brief = PublishedRun["settings"]["briefs"][number];
@@ -33,7 +33,7 @@ function runOf(briefs: Brief[], scores: Record<string, Record<string, Score>>): 
   };
 }
 
-const noExtras: RunExtras = { findings: null, recallByDepth: [] };
+const noExtras: RunExtras = { findings: null, recallByDepth: [], modelComparison: null, batchPipelines: [] };
 
 const twoTestBriefs = runOf([brief("T1", "test", 1), brief("T2", "test", 2), brief("D1", "dev", 1)], {
   T1: {
@@ -125,14 +125,25 @@ describe("shapeResults", () => {
     expect(view.findings).toBeNull();
   });
 
-  it("compares the two models when the run has both pipelines that differ only in the model", () => {
+  it("compares the pair the run's settings name, and only when the run has both", () => {
     const score = (costUsd: number): Score => ({ recall: 0.8, p10: 0.5, latencyMs: 4_000, costUsd });
     const run = runOf([brief("T1", "test", 1)], {
-      T1: { [MODEL_COMPARISON.cheaper]: score(0.01), [MODEL_COMPARISON.dearer]: score(0.05) },
+      T1: { keyword: score(0), funnel_a: score(0.01), funnel_b: score(0.05) },
     });
-    const { comparison } = shapeResults(run, noExtras);
-    expect(comparison?.cheaper.costUsd).toBe(0.01);
-    expect(comparison?.dearer.costUsd).toBe(0.05);
+    const compared = (modelComparison: [string, string]) =>
+      shapeResults(run, { ...noExtras, modelComparison }).comparison?.map((summary) => [summary.pipeline, summary.costUsd]);
+    expect(compared(["funnel_b", "funnel_a"])).toEqual([
+      ["funnel_b", 0.05],
+      ["funnel_a", 0.01],
+    ]);
+    expect(compared(["funnel_a", "funnel_c"])).toBeUndefined();
+    expect(compared(["funnel_a", "funnel_a"])).toBeUndefined();
+  });
+
+  it("has no latency for a pipeline whose model calls went through the batch API", () => {
+    const [keyword, vector] = shapeResults(twoTestBriefs, { ...noExtras, batchPipelines: ["vector"] }).pipelines;
+    expect([keyword?.medianLatencyMs, keyword?.p95LatencyMs]).toEqual([150, 200]);
+    expect([vector?.medianLatencyMs, vector?.p95LatencyMs]).toEqual([null, null]);
   });
 
   it("passes the findings through", () => {
@@ -155,7 +166,7 @@ describe("recall by review depth", () => {
   });
 
   it("averages recall at each depth over the scored briefs and marks where adaptive mode stopped on average", () => {
-    const extras = { findings: null, recallByDepth: [depthRow("T1", [0.2, 0.6], 30), depthRow("T2", [0.4, 0.8], 50)] };
+    const extras = { ...noExtras, recallByDepth: [depthRow("T1", [0.2, 0.6], 30), depthRow("T2", [0.4, 0.8], 50)] };
     expect(shapeResults(twoTestBriefs, extras).reviewDepth).toEqual({
       label: "Keyword",
       briefs: 2,
@@ -169,7 +180,7 @@ describe("recall by review depth", () => {
 
   it("ignores the dev briefs' sweep when the test briefs are scored", () => {
     const extras = {
-      findings: null,
+      ...noExtras,
       recallByDepth: [depthRow("T1", [0.2, 0.6], null), depthRow("T2", [0.4, 0.8], null), depthRow("D1", [1, 1], null)],
     };
     expect(shapeResults(twoTestBriefs, extras).reviewDepth?.points).toEqual([
@@ -179,21 +190,21 @@ describe("recall by review depth", () => {
   });
 
   it("refuses a sweep that covers only some of the scored briefs", () => {
-    const extras = { findings: null, recallByDepth: [depthRow("T1", [0.2, 0.6], null)] };
+    const extras = { ...noExtras, recallByDepth: [depthRow("T1", [0.2, 0.6], null)] };
     expect(() => shapeResults(twoTestBriefs, extras)).toThrow("recall by review depth for 1 of its 2 scored briefs");
   });
 
   it("refuses an adaptive stopping point recorded for some briefs only", () => {
-    const extras = { findings: null, recallByDepth: [depthRow("T1", [0.2, 0.6], 30), depthRow("T2", [0.4, 0.8], null)] };
+    const extras = { ...noExtras, recallByDepth: [depthRow("T1", [0.2, 0.6], 30), depthRow("T2", [0.4, 0.8], null)] };
     expect(() => shapeResults(twoTestBriefs, extras)).toThrow("adaptive stopping point for some briefs only");
   });
 });
 
 describe("readRunExtras", () => {
-  const insertRun = async (owner: Awaited<ReturnType<typeof openTestDatabases>>["owner"]) => {
+  const insertRun = async (owner: Awaited<ReturnType<typeof openTestDatabases>>["owner"], settings: object = {}) => {
     const { id } = await owner
       .insertInto("bench.run")
-      .values({ settings: JSON.stringify({}) })
+      .values({ settings: JSON.stringify(settings) })
       .returning("id")
       .executeTakeFirstOrThrow();
     await sql`
@@ -208,7 +219,12 @@ describe("readRunExtras", () => {
     const { owner, site, close } = await openTestDatabases();
     try {
       const id = await insertRun(owner);
-      expect(await readRunExtras(site, id)).toEqual({ findings: null, recallByDepth: [] });
+      expect(await readRunExtras(site, id)).toEqual({
+        findings: null,
+        recallByDepth: [],
+        modelComparison: null,
+        batchPipelines: [],
+      });
     } finally {
       await close();
     }
@@ -217,7 +233,7 @@ describe("readRunExtras", () => {
   it("reads findings and the sweep once a run saves them in the columns the page expects", async () => {
     const { owner, site, close } = await openTestDatabases();
     try {
-      const id = await insertRun(owner);
+      const id = await insertRun(owner, { modelComparison: ["funnel_a", "funnel_b"], batchPipelines: ["funnel_b"] });
       await sql`alter table bench.run add column findings jsonb`.execute(owner);
       await sql`alter table bench.result add column recall_by_depth jsonb`.execute(owner);
       const findings = [{ title: "A finding", body: "What it means." }];
@@ -228,6 +244,8 @@ describe("readRunExtras", () => {
       expect(await readRunExtras(site, id)).toEqual({
         findings,
         recallByDepth: [{ briefId: "T1", pipeline: "keyword", recallByDepth: sweep }],
+        modelComparison: ["funnel_a", "funnel_b"],
+        batchPipelines: ["funnel_b"],
       });
     } finally {
       await close();
@@ -243,9 +261,10 @@ describe("formatting", () => {
     expect(formatUsd(0.01)).toBe("$0.01");
   });
 
-  it("writes latency in milliseconds under a second and seconds above", () => {
+  it("writes latency in milliseconds under a second and seconds above, and says when it was not measured", () => {
     expect(formatLatency(887.4)).toBe("887 ms");
     expect(formatLatency(20_123)).toBe("20.1 s");
+    expect(formatLatency(null)).toBe("Not measured");
   });
 
   it("never rounds a share above 0% down to 0%, or one below 100% up to 100%", () => {
