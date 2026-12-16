@@ -1,4 +1,5 @@
 import { CITIES } from "./facts";
+import { titleVariants } from "./firm-visible";
 import { cityNames, type NoteInput } from "./notes";
 
 // A fact a note states that its plan does not give ("added"), or a planned fact it does not state
@@ -29,7 +30,28 @@ const LEAKS = [
   "nothing else to add", "nothing to flag", "nothing raised", "no title", "no company", "no role", "not a search", "nothing else",
   "not much else", "no other points", "additional matters", "semicolon", "numbered points", "question marks", "exclamation mark",
   "full stop", "apostrophe", "indirect speech", "work topic", "half sentences", "every sentence", "one word again", "in brackets",
+  "named here", "one sentence on it", "inside his account", "inside her account", "names that as", "names it as", "dashes",
+  "the recruiter",
 ];
+
+// Wording that tells how a fact was said, ends a note on itself or the call, or puts a job-search
+// status as staying in a place, which reads wrong beside a move.
+const WORDING = [
+  /\b(?:say|said|says|saying|stated|states|put|puts|gave|gives|told|tells|answered|admitted|mentioned|noted|named|explained|confirmed|owns)\b[^.;!?]{0,20}\bplainly\b/i,
+  /\bplainly (?:said|stated|put)\b/i, /\bno hedging\b/i, /\bwithout hedging\b/i, /\bflat out\b/i, /\bwithout (?:blinking|any fuss|any waffle|(?:any )?hesitation)\b/i, /\bmentioned (?:it |that )?(?:lightly|easily)\b/i, /\bwithout (?:embellishment|ceremony)\b/i, /\bno dance\b/i, /\bput it out there\b/i,
+  /\bsaid (?:it|so|that) (?:straight|flat)\b/i, /\bplain as that\b/i,
+  /\bnothing (?:more|further|else) to (?:add|note)\b/i, /\bthe note ends\b/i, /\bsparse notes?\b/i, /\bno agenda\b/i, /\bfor the file\b/i, /\bjust logging\b/i,
+  /\b(?:not going|(?:want|plans?|intention) to go) anywhere\b/i, /\bstay(?:ing)? put\b/i, /\bover (?:engineering|product|sales|marketing|finance|customer success)\b/i,
+  /\bsettled (?:view|opinion|position)\b/i,
+];
+// The last sentence is about the person: never the note or the recruiter's next step, and never
+// the call unless the sentence is about the person too.
+const ENDING = /\bone to (?:remember|watch|keep)\b|\bf\/u\b|\bfollow(?:ing)?[- ]?ups?\b|\bon the radar\b|\bkeep (?:him|her|them) (?:warm|in mind)\b|\breconnect\w*|\blogging\b|\brecord of\b|\bnotes?\b/i;
+const CALL = /\b(?:call|conv|conversation|chat|catch-up)\b|\b(?:the|this|our|a|an)\s+(?:\w+\s+)?tone\b/i;
+// Field labels such as "Summary:" or "Search status:" make a note read like a filled-in form.
+const LABEL = /(?:^|[.;\n]\s*)(?:summary|impressions?|small talk|search(?: status)?|comp|current(?: role)?|next role|role wanted next|pay expectation)\s*[:;]/gi;
+// English words that are also first names or surnames in the firm, so a lower-case one is no slip.
+const NAME_WORDS = new Set(["Grace", "Ruth", "Park", "Tan"]);
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export const mentions = (text: string, name: string, flags = "i") => new RegExp(`(^|[^A-Za-z])${escape(name)}($|[^A-Za-z])`, flags).test(text);
@@ -48,7 +70,7 @@ export function payFigures(text: string): number[] {
 // Checks one note against its plan with fixed word lists, for what words show reliably however a
 // fact is phrased: company names in full, years, a plain pay figure inside its band, places, and
 // words copied from the writer's instructions. What a fact means is left to the blind reading.
-export function scanNote(text: string, note: NoteInput, pronoun: "she" | "he", allCompanies: string[]): ScanFinding[] {
+export function scanNote(text: string, note: NoteInput, person: { name: string; pronoun: "she" | "he" }, allCompanies: string[]): ScanFinding[] {
   const missing: ScanFinding[] = [];
   const added: ScanFinding[] = [];
   const miss = (kind: string, detail: string) => missing.push({ problem: "missing", kind, detail });
@@ -95,7 +117,56 @@ export function scanNote(text: string, note: NoteInput, pronoun: "she" | "he", a
   const foreign = text.match(/[^\u0000-\u024F\u2000-\u206F\u2190-\u21FF\u20AC]/u);
   if (foreign) add("leak", `the character ${foreign[0]}`);
 
-  const otherPronoun = pronoun === "she" ? /\b(he|him|his|himself)\b/i : /\b(she|her|hers|herself)\b/i;
+  for (const pattern of WORDING) {
+    const found = text.match(pattern);
+    if (found) add("wording", found[0]);
+  }
+  const first = person.name.split(" ")[0] ?? person.name;
+  // A run-on note is one long sentence, so only the end of the last one is looked at.
+  const last = text.trim().split(/(?<=[.!?])\s+|\n+/).at(-1) ?? "";
+  const ending = last.split(/\s+/).slice(-12).join(" ");
+  const aboutPerson = new RegExp(`\\b(?:he|she|him|her|his|hers|they|them|their|${escape(first)})\\b`, "i").test(last);
+  const endsOn = ending.match(ENDING) ?? (aboutPerson ? null : ending.match(CALL));
+  if (endsOn) add("ending", endsOn[0]);
+  if ([...text.matchAll(LABEL)].length >= 2) add("leak", "labelled fields");
+  // The recruiter writes in the first person, never about themselves by name.
+  const recruiter = note.recruiter.name.split(" ")[0] ?? "";
+  if (recruiter !== "" && recruiter !== first && mentions(text, recruiter, "")) add("leak", `the recruiter's name ${recruiter}`);
+
+  // Names of people and companies, and titles, keep their capitals even in a lower-case voice.
+  const titles = note.facts.flatMap((fact) => (fact.kind === "seat" || fact.kind === "candidacy" || fact.kind === "next seat" ? titleVariants(fact.function, fact.level) : []));
+  const nameParts = [person.name, ...person.name.split(" ").filter((part) => !NAME_WORDS.has(part))];
+  for (const proper of [...nameParts, ...plannedCompanies, ...titles]) {
+    for (const match of text.matchAll(new RegExp(`(?<![A-Za-z])${escape(proper)}(?![A-Za-z])`, "gi"))) {
+      const written = match[0];
+      const right = proper === written || (titles.includes(proper) && titles.includes(written));
+      if (!right && !(nameParts.includes(proper) && written[0] === proper[0])) add("case", written);
+    }
+  }
+
+  for (const fact of note.facts) {
+    if (fact.say !== "indirect") continue;
+    const plainWords =
+      fact.kind === "availability"
+          ? /\b(?:settled|looking|actively|open)\b/i
+          : fact.kind === "relocation"
+            ? /\brelocat/i
+            : fact.kind === "candidacy" && fact.reason === null
+              ? /\bplaced\b/i
+              : fact.kind === "company" && fact.attribute === "revenue"
+                ? /\$\s?\d+(?:\.\d+)?\s?(?:-\s?\$?\d+\s?)?[MB]\b/
+                : fact.kind === "company" && fact.attribute === "stage"
+                  ? /\bSeries [A-D]\b|\bpublicly (?:listed|traded)\b/i
+                  : fact.kind === "company"
+                    ? /\b(?:venture|VC|PE|private[- ]equity)[- ]backed\b|\bpublicly (?:listed|traded)\b|\bbootstrapped\b/i
+                    : null;
+    const found = plainWords && text.match(plainWords);
+    if (found) add("plain words", found[0]);
+    // Pay put another way has no "$", "k" or "thousand".
+    if (fact.kind === "pay" && figures.length > 0) add("plain words", figures.map((k) => `${k}k`).join(", "));
+  }
+
+  const otherPronoun = person.pronoun === "she" ? /\b(he|him|his|himself)\b/i : /\b(she|her|hers|herself)\b/i;
   const wrong = text.match(otherPronoun);
   if (wrong) add("pronoun", wrong[0]);
 

@@ -28,7 +28,7 @@ describe("the notes prompt", () => {
     const prompt = people[4]?.prompt.user ?? "";
     expect(prompt).toMatch(/Director of Customer Success.*Rowanleigh Track.*2024/);
     expect(prompt).toContain("2024");
-    expect(prompt).toContain("not looking");
+    expect(prompt).toMatch(/Job search\. Convey that the person (means to stay|has no plans to leave|is too happy)/);
     expect(prompt).toMatch(/Expected pay\. .*(\$2[0-4][05]k|two-[a-z-]+|two hundred|\b2[0-4][05]\b)/);
     expect(prompt).toMatch(/Senior Director of Customer Success|senior director/);
   });
@@ -133,8 +133,31 @@ describe("how notes word their facts", () => {
 
   it("never tells the writer a role is a step up, a first or still to be reached, nor how to say a thing", () => {
     for (const fact of facts.filter((fact) => fact.kind === "seat" || fact.kind === "next seat")) {
-      expect(fact.how, fact.how).not.toMatch(/\b(up to|first|step|make|another|one day|in passing|another subject|moved into)\b/i);
+      expect(fact.how, fact.how).not.toMatch(/\b(up to|first|step|make|another|one day|in passing|another subject|moved into|wants to be)\b/i);
     }
+  });
+
+  it("asks for every pay figure to be named as pay, and never words an instruction or manner in a way a note would copy as how a fact was said", () => {
+    for (const fact of facts.filter((fact) => fact.kind === "pay")) expect(fact.how, fact.how).toContain("names it as the pay the person expects");
+    for (const how of facts.map((fact) => fact.how)) expect(how, how).not.toMatch(/\b(plainly|around|about it|over \w+\.|not going anywhere)\b/i);
+    for (const manner of MANNERS) expect(manner, manner).not.toMatch(/\b(plainly|settl\w*|open|looking|move|leave|over the years|fuss|hedg\w*|soften\w*)\b/i);
+  });
+
+  it("keeps the plain words out of a company detail put another way", () => {
+    const big = generateFirm({ seed: 1, size: 2000, briefs: BRIEFS });
+    const details = big.people.flatMap((person) => notesInput(big, person.id).notes.flatMap((note) => note.facts.filter((fact) => fact.kind === "company" && fact.say === "indirect")));
+    const ownership = details.filter((fact) => fact.kind === "company" && fact.attribute === "ownership");
+    const revenue = details.filter((fact) => fact.kind === "company" && fact.attribute === "revenue");
+    expect(ownership.length).toBeGreaterThan(0);
+    for (const fact of ownership) expect(fact.how).toContain('without the word "backed"');
+    for (const fact of revenue) expect(fact.how).toContain('never as "$" and "M"');
+  });
+
+  it("says a pay figure aloud in a way that cannot be read as a range", () => {
+    const big = generateFirm({ seed: 1, size: 2000, briefs: BRIEFS });
+    const spoken = big.people.flatMap((person) => notesInput(big, person.id).notes.flatMap((note) => note.facts.map((fact) => fact.how)));
+    expect(spoken.filter((how) => /"[a-z]+-ten"/.test(how))).toEqual([]);
+    expect(spoken.some((how) => /"[a-z]+ hundred and ten"/.test(how))).toBe(true);
   });
 
   it("points at a relocation city by a name that no other city shares", () => {

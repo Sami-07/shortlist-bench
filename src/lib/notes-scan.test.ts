@@ -14,7 +14,7 @@ const note = (facts: FactDetail[]): NoteInput => ({
   manner: "calm and measured",
   opening: "Open with the person's first name.",
 });
-const scan = (text: string, facts: FactDetail[]) => scanNote(text, note(facts), "she", companies);
+const scan = (text: string, facts: FactDetail[]) => scanNote(text, note(facts), { name: "Mina Brennan", pronoun: "she" }, companies);
 const kinds = (findings: ReturnType<typeof scanNote>) => findings.map((finding) => `${finding.problem} ${finding.kind}`);
 
 const plain = { say: "plain" as const, how: "" };
@@ -33,7 +33,7 @@ const finalist: FactDetail = {
   ...indirect,
 };
 const london: FactDetail = { kind: "relocation", cities: ["London"], ...indirect };
-const filler = "Lovely chat, warm and funny, keeps bees and talks about them with real joy.";
+const filler = "Warm and funny, keeps bees and talks about them with real joy.";
 
 describe("the word scan", () => {
   it("passes a note that carries its companies, years, pay and city in words it can see", () => {
@@ -100,6 +100,79 @@ describe("the word scan", () => {
     ]) {
       expect(kinds(scan(`${text} ${filler}`, [])), text).toEqual([]);
     }
+  });
+});
+
+describe("the word scan's wording rules", () => {
+  it("finds a note that says how a fact was said", () => {
+    for (const text of ["Wants VP Sales next, said it plainly.", "Expects $275k, no hedging.", "Settled and not looking, said flat out.", "Gave $275k without blinking.", "Bootstrapped, she mentioned that plainly.", "Settled, said it straight.", "Settled, plain as that.", "Happy to say so plainly.", "Expects 225, gave that without any hesitation.", "Venture-backed, a detail she mentioned lightly.", "645, put it out there early, no dance around it.", "Expects 610, which he mentioned easily enough.", "Expects 590, and stated it without embellishment."]) {
+      expect(kinds(scan(`${text} ${filler}`, [])), text).toContain("added wording");
+    }
+    expect(kinds(scan(`She plainly enjoys the work. ${filler}`, []))).toEqual([]);
+  });
+
+  it("finds a note that ends on itself or the call rather than the person", () => {
+    for (const text of ["Nothing more to add.", "The note ends there.", "Sparse notes.", "No agenda behind the call.", "Noted for the file.", "Nothing further to note.", "Just logging it."]) {
+      expect(kinds(scan(`${filler} ${text}`, [])), text).toContain("added wording");
+    }
+  });
+
+  it("finds a note whose last sentence is about the call, the note or the recruiter", () => {
+    for (const text of ["Lovely chat all the same!", "No f/u needed right now, prob one to keep on the radar.", "Very happy to have reconnected.", "I took a detailed record of what she said.", "An instructive conversation, in all.", "The tone throughout was formal and composed.", "She was gd on the call, def one to remember.", "Easy, generous conversation!"]) {
+      expect(kinds(scan(`${filler} ${text}`, [])), text).toContain("added ending");
+    }
+    expect(kinds(scan(`The call ran long. ${filler}`, []))).toEqual([]);
+    expect(kinds(scan(`${filler} She spent much of our chat praising her team.`, []))).toEqual([]);
+    expect(kinds(scan(`${filler} She was straightforward about the limits of her own knowledge, which I take as a sign of confidence.`, []))).toEqual([]);
+  });
+
+  it("finds instructions copied into a note, and a word kept for facts used as colour", () => {
+    for (const text of ["No current employer named here.", "Collects jazz records - a small thing, one sentence on it.", "That title sat naturally inside his account of the work.", "Expects four-fifteen and names that as his salary.", "Dashes everywhere in how she thinks.", "She finished several of the recruiter's sentences."]) {
+      expect(kinds(scan(`${filler} ${text} ${filler}`, [])), text).toContain("added leak");
+    }
+    expect(kinds(scan(`On spending she holds a settled view. ${filler}`, []))).toContain("added wording");
+  });
+
+  it("finds a note where the recruiter writes about themselves by name", () => {
+    const byTom = { ...note([]), recruiter: { name: "Tom Okafor-Hale", style: "", habits: [] } };
+    const mina = { name: "Mina Brennan", pronoun: "she" } as const;
+    expect(kinds(scanNote(`Mina asked what the point was before Tom could finish the question. ${filler}`, byTom, mina, companies))).toContain("added leak");
+    expect(kinds(scanNote(`Mina asked what the point was before I could finish the question. ${filler}`, byTom, mina, companies))).toEqual([]);
+  });
+
+  it("finds facts written as labelled fields", () => {
+    expect(kinds(scan(`Summary: call with Mina.\nImpression: sharp. ${filler}`, []))).toContain("added leak");
+    expect(kinds(scan(`${filler} Next role: a VP job. Search: settled and not looking.`, []))).toContain("added leak");
+    expect(kinds(scan(`Personal: sings in a choir. ${filler}`, []))).toEqual([]);
+  });
+
+  it("finds a wanted role put as over a function", () => {
+    expect(kinds(scan(`Wants to be vice president next, over engineering. ${filler}`, []))).toContain("added wording");
+  });
+
+  it("finds a job-search phrase about place", () => {
+    expect(kinds(scan(`Not going anywhere, she says. ${filler}`, []))).toContain("added wording");
+    expect(kinds(scan(`Staying put for now. ${filler}`, []))).toContain("added wording");
+    expect(kinds(scan(`He has no plans to go anywhere. ${filler}`, []))).toContain("added wording");
+    expect(kinds(scan(`She asked whether the search was going anywhere useful. ${filler}`, []))).toEqual([]);
+  });
+
+  it("finds a person's name, a company or a title written in lower case", () => {
+    expect(kinds(scan(`mina expects $275k as her pay. ${filler}`, [pay]))).toEqual(["added case"]);
+    expect(kinds(scan(`Mina brennan expects $275k as her pay. ${filler}`, [pay]))).toEqual(["added case"]);
+    expect(kinds(scan(`Joined kestrelmead labs in 2021, Head of Engineering there. ${filler}`, [seat]))).toEqual(["added case"]);
+    expect(kinds(scan(`Joined Kestrelmead Labs in 2021, head of engineering there. ${filler}`, [seat]))).toEqual(["added case"]);
+    expect(kinds(scan(`Mina joined Kestrelmead Labs in 2021, Head of Engineering there. ${filler}`, [seat]))).toEqual([]);
+  });
+
+  it("finds a fact worded another way that is also given in its plain words", () => {
+    const revenue: FactDetail = { kind: "company", company: "Kestrelmead Labs", attribute: "revenue", value: "over $500M", worksThere: true, ...indirect };
+    expect(kinds(scan(`Kestrelmead Labs does more than half a billion a year in sales. ${filler}`, [revenue]))).toEqual([]);
+    expect(kinds(scan(`Kestrelmead Labs does more than half a billion a year in sales, over $500M in revenue. ${filler}`, [revenue]))).toEqual(["added plain words"]);
+    expect(kinds(scan(`Her pay, two-eighty, and that is $280k. ${filler}`, [{ ...pay, say: "indirect" }]))).toEqual(["added plain words"]);
+    const settled: FactDetail = { kind: "availability", availability: "settled", ...indirect };
+    expect(kinds(scan(`Too happy in her job to think of leaving. ${filler}`, [settled]))).toEqual([]);
+    expect(kinds(scan(`Too happy in her job to think of leaving, so settled. ${filler}`, [settled]))).toEqual(["added plain words"]);
   });
 });
 

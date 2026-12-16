@@ -139,7 +139,7 @@ export function notesInput(firm: Firm, personId: number): NotesInput {
       const openings = [
         ...OPENINGS,
         ...(workTopic ? ["Open with the work topic."] : []),
-        ...(facts.length > 0 ? ["Open with the first fact."] : []),
+        ...(facts.length > 0 ? [OPEN_WITH_FACT] : []),
         ...(talk ? ["Open with the personal topic."] : []),
       ];
       return {
@@ -212,10 +212,10 @@ export const MANNERS = [
   "listened to the whole question before saying anything", "turned each point into a short list", "gave the credit to colleagues whenever praised",
   "disagreed politely with a point and explained why", "spoke softly and chose each word with care", "sketched a framework before giving an opinion",
   "kept the tone formal and said thank you twice", "got visibly excited about a small detail", "cut a long question short to get to the point",
-  "admitted plainly not knowing something", "made a self-deprecating joke early on", "asked for a question to be put more precisely",
-  "summed up a long answer in one neat line", "answered a question with a question before settling on a view", "stayed calm when pushed on a weak point",
-  "brought every answer back to the customer", "gave a blunt opinion without softening it", "chatted easily and wandered off topic now and then",
-  "explained a complicated point in one plain sentence", "spoke warmly about people hired or coached over the years", "checked the question was understood before answering",
+  "readily admitted not knowing something", "made a self-deprecating joke early on", "asked for a question to be put more precisely",
+  "summed up a long answer in one neat line", "answered a question with a question before giving a view", "stayed calm when pushed on a weak point",
+  "brought every answer back to the customer", "gave blunt opinions", "chatted easily and wandered off topic now and then",
+  "explained a complicated point in one plain sentence", "spoke warmly about people hired or coached", "checked the question was understood before answering",
 ] as const;
 
 // A subject from the person's own work for a note to talk about: what they think or how they do
@@ -286,6 +286,7 @@ const OPENINGS = [
   "Open with an impression of the person, shown through what they did.",
   "Open with the person's first name.",
 ];
+const OPEN_WITH_FACT = "Open with the first of this note's own facts.";
 const HABITS_PER_NOTE = 2;
 
 const PLAIN_SHARE = 1 / 3;
@@ -367,7 +368,7 @@ function waysToSay(fact: FactData, payK: number): { plain: string; indirect: str
       const job = `${title} (or any title from the list for it) at ${fact.company}`;
       if (fact.held === "before") {
         return {
-          plain: `Say plainly the person was ${job}, from ${fact.startYear} to ${fact.endYear}.`,
+          plain: `Write that the person was ${job}, from ${fact.startYear} to ${fact.endYear}.`,
           indirect: [
             `Tell it as part of the person's career story: the title, the company and both years. ${own}`,
             `Put the title, the company and both years inside a longer sentence that is mainly about the work topic or the person. ${own}`,
@@ -376,7 +377,7 @@ function waysToSay(fact: FactData, payK: number): { plain: string; indirect: str
       }
       if (fact.newMove) {
         return {
-          plain: `Say plainly the person has a new job: ${title} at ${fact.company}, since ${fact.startYear}.`,
+          plain: `Write that the person has a new job: ${title} at ${fact.company}, since ${fact.startYear}.`,
           indirect: [
             `Convey the job change without the word "moved": the person is now ${job}, since ${fact.startYear}. ${own}`,
             `Convey that ${fact.company} hired the person as ${title} in ${fact.startYear}. ${own}`,
@@ -385,7 +386,7 @@ function waysToSay(fact: FactData, payK: number): { plain: string; indirect: str
         };
       }
       return {
-        plain: `Say plainly the person is ${job}, since ${fact.startYear}.`,
+        plain: `Write that the person is ${job}, since ${fact.startYear}.`,
         indirect: [
           `Say that the person joined ${fact.company} as ${title} (or any title from the list for it) in ${fact.startYear} and holds that title now. ${own}`,
           `Put the title, the company and the year inside a longer sentence that is mainly about the work topic or the person. ${own}`,
@@ -393,7 +394,7 @@ function waysToSay(fact: FactData, payK: number): { plain: string; indirect: str
       };
     }
     case "relocation":
-      return { plain: `Name each city and say plainly the person would relocate there.`, indirect: fact.cities.flatMap(cityWays) };
+      return { plain: `Name each city and write that the person would relocate there.`, indirect: fact.cities.flatMap(cityWays) };
     case "availability": {
       const avoid = {
         settled: 'Do not use "settled", "looking" or "open".',
@@ -402,15 +403,15 @@ function waysToSay(fact: FactData, payK: number): { plain: string; indirect: str
       }[fact.availability];
       return {
         settled: {
-          plain: `Say plainly the person is settled and not looking.`,
+          plain: `Write that the person is settled and not looking.`,
           indirect: [
-            `Convey that the person is not going anywhere. ${avoid} ${own}`,
+            `Convey that the person means to stay in the current job and is not weighing other roles. ${avoid} ${own}`,
             `Convey that the person has no plans to leave the current job and would turn down any approach for now. ${avoid} ${own}`,
             `Convey that the person is too happy in the current job to think about leaving. ${avoid} ${own}`,
           ],
         },
         open: {
-          plain: `Say plainly the person is open to the right role, and is not job hunting.`,
+          plain: `Write that the person is open to the right role, and is not job hunting.`,
           indirect: [
             `Convey that the person would take a call if the right thing came up, but is not hunting. ${avoid} ${own}`,
             `Convey that the person would listen to something exceptional, but is not chasing anything. ${avoid} ${own}`,
@@ -418,7 +419,7 @@ function waysToSay(fact: FactData, payK: number): { plain: string; indirect: str
           ],
         },
         "actively looking": {
-          plain: `Say plainly the person is actively looking.`,
+          plain: `Write that the person is actively looking.`,
           indirect: [
             `Convey that the person is already interviewing with other companies. ${avoid} ${own}`,
             `Convey that the person has told their boss they are leaving and wants the next job lined up. ${avoid} ${own}`,
@@ -427,14 +428,16 @@ function waysToSay(fact: FactData, payK: number): { plain: string; indirect: str
         },
       }[fact.availability];
     }
-    case "pay":
+    case "pay": {
+      const named = "in a sentence that names it as the pay the person expects (their pay, salary, comp or package)";
       return {
-        plain: `Give the person's expected pay as exactly ${money(payK)}, written with "$" and "k", never "around" or "about" it.`,
+        plain: `Give the pay the person expects as the one figure ${money(payK)}, written with "$" and "k", ${named}.`,
         indirect: [
-          `Give the person's number exactly, the way people say it aloud, in words, without "$", "k" or "thousand": "${spokenThousands(payK)}".`,
-          `Give the person's number as just "${payK}", without "$", "k" or "thousand", never "around" or "about" it.`,
+          `Give the pay the person expects the way people say it aloud, in words, without "$", "k" or "thousand": "${spokenThousands(payK)}", ${named}.`,
+          `Give the pay the person expects as just "${payK}", without "$", "k" or "thousand", ${named}.`,
         ],
       };
+    }
     case "next seat": {
       // Half of all people want the level they already hold, so a wording must be true from any
       // level and must not reveal the person's current one.
@@ -446,12 +449,12 @@ function waysToSay(fact: FactData, payK: number): { plain: string; indirect: str
           `Without writing the title or its letters, say that the person wants to run all of ${area} at a company next, reporting to the CEO. ${own}`,
         ],
         SVP: [
-          `Without writing the title, say in a sentence that the role the person wants next is senior vice president, over ${area}. ${own}`,
+          `Without writing the title, say in a sentence that the next role the person wants is a senior vice president's job in charge of ${area}. ${own}`,
           `Without writing the title, say that the person wants to lead ${area} next as a senior vice president. ${own}`,
         ],
         VP: [
           `Without writing the title, say that the person wants to run ${area} next as a vice president. ${own}`,
-          `Without writing the title, say in a sentence that the role the person wants next is vice president, over ${area}. ${own}`,
+          `Without writing the title, say in a sentence that the next role the person wants is a vice president's job in charge of ${area}. ${own}`,
         ],
         "Senior Director": [
           `Without writing the title, say that the person wants to lead ${area} next as a senior director. ${own}`,
@@ -462,27 +465,27 @@ function waysToSay(fact: FactData, payK: number): { plain: string; indirect: str
           `Without writing the title, say that the role the person wants next is at director level, in ${area}. ${own}`,
         ],
       };
-      return { plain: `Say plainly the person wants this role next, named with one of the titles listed.`, indirect: indirect[fact.level] };
+      return { plain: `Write that the person wants this role next, named with one of the titles listed.`, indirect: indirect[fact.level] };
     }
     case "company": {
       const words = DETAIL_WORDS[fact.value] ?? (fact.attribute === "revenue" ? `"${fact.value} in revenue"` : `"${fact.value}"`);
       return {
         plain: `Write the company's full name with ${words}.`,
-        indirect: [`Write the company's full name and convey that ${DETAIL_INDIRECT[fact.value] ?? fact.value}. ${own}`],
+        indirect: [`Write the company's full name and convey that ${DETAIL_INDIRECT[fact.value] ?? fact.value}${fact.attribute === "revenue" ? `, with the amounts in words, never as "$" and "M"` : fact.attribute === "ownership" ? `, without the word "backed"` : ""}. ${own}`],
       };
     }
     case "candidacy": {
-      const keep = "Keep the role's title, our client's full name and the year.";
+      const keep = "Keep the role's title, our client's full name and the year, and make clear the person was a candidate in a search our firm ran for that client.";
       if (fact.reason === null) {
         return {
-          plain: `Say plainly we placed the person in that role. ${keep}`,
+          plain: `Write that we placed the person in that role. ${keep}`,
           indirect: STAGE_INDIRECT.placed.map((stage) => `Convey that ${stage}, without the word "placed". ${keep} ${own}`),
         };
       }
       const why = fact.reason;
       const reasonWords = quoted(REASON_PHRASES[why].filter((phrase) => phrase !== "wouldn't relocate"));
       return {
-        plain: `Say plainly how far the person got, with ${quoted(STAGE_PHRASES[fact.stage])}, and that the person was not placed, with ${reasonWords}. Mention no later stage. ${keep}`,
+        plain: `Write how far the person got, with ${quoted(STAGE_PHRASES[fact.stage])}, and that the person was not placed, with ${reasonWords}. Mention no later stage. ${keep}`,
         indirect: STAGE_INDIRECT[fact.stage].flatMap((stage) =>
           REASON_INDIRECT[why].map(
             (reason) => `Convey that ${stage}, and that ${reason}. Do not write "not placed" or the stage's own name. ${keep} ${own}`,
@@ -515,14 +518,15 @@ function cityWays(city: City): string[] {
 
 const ONES = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
 const TENS = ["", "ten", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
-// 275 as "two-seventy-five", 280 as "two-eighty", 300 as "three hundred".
+// 275 as "two-seventy-five", 280 as "two-eighty", 300 as "three hundred". 610 is "six hundred and
+// ten", since "six-ten" was read as six to ten hundred.
 function spokenThousands(k: number): string {
   const hundreds = ONES[Math.floor(k / 100)] ?? "";
   const rest = k % 100;
   if (rest === 0) return `${hundreds} hundred`;
   const tens = TENS[Math.floor(rest / 10)] ?? "";
   const ones = ONES[rest % 10] ?? "";
-  if (rest < 10) return `${hundreds} hundred and ${ones}`;
+  if (rest <= 10) return `${hundreds} hundred and ${rest === 10 ? "ten" : ones}`;
   if (rest === 15) return `${hundreds}-fifteen`;
   return `${hundreds}-${tens}${ones ? `-${ones}` : ""}`;
 }
@@ -580,8 +584,15 @@ export function describeFact(fact: FactData, pronoun: "she" | "he"): string {
   }
 }
 
-// The fact as data, for the writer. How to word it follows on the same line.
-function factData(fact: FactData): string {
+// The fact as data, for the writer. How to word it follows on the same line. A fact to be put in
+// other words gets no plain words here for a company detail, a job search or a placement,
+// since notes copied them beside the other words.
+function factData(fact: FactDetail): string {
+  if (fact.say === "indirect") {
+    if (fact.kind === "company") return `Company detail: "${fact.company}" (where the person ${fact.worksThere ? "works" : "worked before"}).`;
+    if (fact.kind === "availability") return "Job search.";
+    if (fact.kind === "candidacy" && fact.reason === null) return `Past search with our firm, in ${fact.year}: the ${quoted(titleVariants(fact.function, fact.level))} search for our client "${fact.company}".`;
+  }
   const titles = (jobFunction: JobFunction, level: Level) => quoted(titleVariants(jobFunction, level));
   switch (fact.kind) {
     case "seat":
@@ -619,20 +630,24 @@ Reply with json only: one object with a key per note, named by its seq, in the o
 {"note_1": "...", "note_2": "..."}
 
 How to write each note:
-- 50 to 130 words. Never under 40 or over 150.
+- As long as its length line says. Never under 40 or over 150 words.
 - Write it as that recruiter: their voice and this note's two habits. The habits are things to do in the writing, never to mention: no remark about typos, punctuation marks, sentences, points or the note itself, and no naming of a semicolon, dash, bracket or question mark. The six recruiters must read as six different people, and one recruiter's notes must not read like copies of each other.
 - Begin as the opening line says. Never begin with "Spoke with", "Call with", "Had a", "What a", "Quick call", "Conv" or "Summary".
 - When the note has a work subject, most of the note is about it: two or three sentences on what the person thinks about it or how they do it, as they told the recruiter. Invent a view or a habit that fits, in general terms only. It names no company, client, customer, team size, level, title, number, date, place, funding or revenue, no result of a search or a hire, nothing about whom the person manages or how senior they are, and nothing about leaving, staying or wanting another job.
 - Tell what the person did, as given in their manner, in the recruiter's own words; it is how the note shows what they are like.
 - Bring in no role, opening, mandate, search or process beyond the facts given: the person does not ask about one, and the recruiter does not discuss one or plan to put them forward.
 - With no personal topic, write nothing personal at all; with one, keep it to a sentence. Never bring in any other personal subject: no pets, family, food, weather, holidays, laughing or jokes, unless that is the topic.
-- Put each fact in the recruiter's own words, inside natural sentences, following its wording instruction. An instruction tells you what to convey, not what to write: never copy its words into the note, and never write about the way a fact is said. A fact worded another way is said only that way: never add the plain words as well, such as "so she is actively looking" or "so, VP Sales".
+- Put each fact in the recruiter's own words, inside natural sentences, following its wording instruction. An instruction tells you what to convey, not what to write: never copy its words into the note. A fact worded another way is said only that way: never add the plain words as well, such as "so she is actively looking", "so, VP Sales" or "half a billion a year in sales, over $500M in revenue".
+- Never describe how a fact was said or given: no "said it plainly", "no hedging", "said flat out", "without blinking" or "without any fuss". Give the fact and move on.
+- Pay is always named as the pay the person expects, in words such as pay, salary, comp or package: a figure called only "her number", "a figure" or "the numbers" is not enough.
+- A past search is one our firm ran for a client, with the person as a candidate. Make that clear: it must never read as if the person ran the search.
 - Write it as of its date: things as they stood that day, nothing that happened later. Do not write the date itself.
 - Use the person's first name or the pronouns given, never the other ones; the full name at most once.
-- End when the content ends: no closing line about following up, keeping in touch, keeping the person in mind, filing the note or what the recruiter will do next.
-- Never write a line, label or sentence about something the note does not cover or the person did not say, such as "Comp: not discussed", "Nothing personal", "No other matters arose", "Nothing else came up", "No title mentioned", "Not a search conversation" or "said nothing about a move".
+- The last sentence is about the person, their work or their plans as given. Never end on the note itself, the call, what was or was not said, or what the recruiter will do: no "nothing more to add", "the note ends there", "noted for the file", "no agenda behind the call", following up, keeping in touch or keeping the person in mind.
+- Never write a line, label or sentence about something the note does not cover or the person did not say, such as a topic that did not come up. A note with no work subject and no personal topic is short: the facts, what the person did, and the recruiter's impression of them.
 - Never begin a note with the person's title or employer, and never write them in it, unless that note's facts give them.
-- Typos, abbreviations and half sentences are fine where the voice calls for them, but never in names, titles, numbers or the words that carry a fact. Never abbreviate a title or a company name. Names of people and companies, and titles, keep their capital letters even in a lowercase voice.
+- Typos, abbreviations and half sentences are fine where the voice calls for them, but never in the words that give a fact, and never in names, titles or numbers. A typo never makes another real word, and punctuation is never doubled. Never abbreviate a title or a company name. Names of people and companies, and titles, keep their capital letters even in a lowercase voice.
+- Every sentence must be understandable English. Shorthand is fine, but never drop the words that carry the meaning, cut a sentence off, or refer to something the note does not say, such as "same view as before".
 
 Carry every fact given for a note, so that a careful reader of that note alone takes it in exactly one way: the same company, title level, function, years, city, job-search status, pay band, stage and reason. Each note carries only its own facts: a fact given for another note of the same person must not appear in it, nor be denied or hinted at. Company names are always written in full, exactly as given. Years are written as numbers. A pay figure stays inside its range.
 
@@ -650,7 +665,7 @@ Never add a fact of these kinds unless that note's facts give it, not even as a 
 - searches, interviews, shortlists, offers, placements, rejections or withdrawals, with our firm or anyone else
 - any other number
 
-Keep the words "open", "actively", "looking", "settled", "relocate", "move", "leave", "interviewing" and "offer" for the facts that need them. Never use them in colour: not "an open conversation", "open about it", "looking well", "settled in", "moving on to another topic".`;
+Keep the words "open", "actively", "looking", "settled", "relocate", "move", "leave", "interviewing" and "offer" for the facts that need them. Never use them in colour: not "an open conversation", "open about it", "looking well", "settled in", "moving on to another topic". Job-search words are about the job, never about place: no "not going anywhere" or "staying put".`;
 
 const companiesOf = (notes: NoteInput[]) => [...new Set(notes.flatMap((note) => note.facts.flatMap((fact) => ("company" in fact ? [fact.company] : []))))];
 
@@ -665,22 +680,27 @@ export function notesPrompt(input: NotesInput): { system: string; user: string }
       `Date: ${note.writtenOn}`,
       `Kind: ${kind}`,
       `Recruiter: ${note.recruiter.name}. Voice: ${note.recruiter.style}. Habits in this note: ${note.recruiter.habits.join("; ")}.`,
-      `Opening: ${note.opening}`,
+      // Lowercase voices wrote the person's name in lowercase at the start of a sentence.
+      ...([note.recruiter.style, ...note.recruiter.habits].some((text) => text.includes("lowercase"))
+        ? [`Even at the start of a sentence, write "${first}" with its capital letter, as in "${first} said", never "${first.toLowerCase()} said".`]
+        : []),
       `${first}'s manner: ${note.manner}.`,
       // An absent subject or topic gets no line: a "none" line was copied into notes as "no work topic today".
       ...(note.workTopic ? [`Work subject: ${note.workTopic}.`] : []),
       ...(note.smallTalk ? [`Personal topic: ${note.smallTalk}.`] : []),
-      "Length: 50 to 130 words, whatever the voice.",
+      `Length: ${note.workTopic || note.smallTalk ? "50 to 130" : "50 to 90"} words, whatever the voice.`,
       "Facts this note must carry, and no others:",
       ...facts,
       ...companiesOf(input.notes.filter((other) => other.seq !== note.seq))
         .filter((company) => !companiesOf([note]).includes(company))
         .map((company) => `Do not write "${company}" in this note: it belongs to another note.`),
+      // After the facts, so "the first of this note's facts" is read as one of them.
+      `Opening: ${note.opening}`,
     ].join("\n");
   });
   const keys = input.notes.map((note) => `note_${note.seq}`).join(", ");
   const user = [
-    `Person: ${input.name} (${pronouns}), first name ${first}.`,
+    `Person: ${input.name} (${pronouns}), first name ${first}. Write "${first}" with its capital letter every time, even in a lowercase voice: never "${first.toLowerCase()}".`,
     `Write ${input.notes.length} notes.`,
     ...notes,
     `Reply with one json object holding all ${input.notes.length} notes, one string each, with exactly these keys and no others: ${keys}.`,
@@ -713,7 +733,7 @@ const EXAMPLE_FACTS: FactData[] = [
 ];
 export const PROMPT_VERSION = createHash("sha256")
   .update(SYSTEM_PROMPT)
-  .update(JSON.stringify([SMALL_TALK, MANNERS, CITY_POINTERS, RELATIONS, WORK_TOPICS, OPENINGS, RECRUITERS]))
+  .update(JSON.stringify([SMALL_TALK, MANNERS, CITY_POINTERS, RELATIONS, WORK_TOPICS, OPENINGS, OPEN_WITH_FACT, RECRUITERS]))
   .update(
     notesPrompt({
       personId: 0,
@@ -724,7 +744,7 @@ export const PROMPT_VERSION = createHash("sha256")
           seq: 1,
           writtenOn: "2020-01-01",
           kind: "call",
-          recruiter: { name: "Example", style: "example", habits: [] },
+          recruiter: { name: "Example", style: "example in lowercase", habits: [] },
           workTopic: null,
           smallTalk: null,
           manner: "example",
