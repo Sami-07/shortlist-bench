@@ -174,7 +174,10 @@ export function scanNote(text: string, note: NoteInput, person: { name: string; 
   const wrong = text
     .split(/[.;!?\n]/)
     .flatMap((sentence) => [...sentence.matchAll(otherPronoun)].map((match) => ({ sentence, match })))
-    .find(({ sentence, match }) => !(moves && match[0].toLowerCase() === relative.pronoun && relative.word.test(sentence.slice(0, match.index))));
+    .find(({ sentence, match }) => {
+      const before = sentence.slice(0, match.index);
+      return !(moves && match[0].toLowerCase() === relative.pronoun && /\bnear\s+$/i.test(before) && relative.word.test(before));
+    });
   if (wrong) add("pronoun", wrong.match[0]);
 
   for (const length of text.match(/\b(?:\d+|ten|fifteen|twenty|thirty|forty|forty-five|sixty)[ -]min(?:ute)?s?\b|\b(?:half|an|one|two|whole|full|a (?:[a-z]+ )?[a-z]+)(?: an)?[ -]hour\b/gi) ?? []) {
