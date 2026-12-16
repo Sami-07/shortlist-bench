@@ -98,6 +98,11 @@ markdown), [pricing](https://deploy.com/pricing). Checked on 2026-12-15 against 
   `deepseek-ai/deepseek-v4.1-flash-1017`; the `-1214` version appears only on the pricing page.
 - `response_format: {"type": "json_object"}` was accepted and returned valid JSON. The docs do not mention it.
 - With `reasoning_effort: "none"` the call used 0 reasoning tokens.
+- With `reasoning_effort: "high"` the usage reports `completion_tokens_details.reasoning_tokens`, and on all ten calls
+  of the judge check's trial (2026-12-17) it was below `completion_tokens`: thinking is counted, and so billed, inside
+  the output tokens. Those calls thought for 455 to 5,632 tokens, 1,695 on average, and took 3.2 to 27.5 seconds.
+- `finish_reason` is `stop` for a whole reply and `length` for one cut off at the token cap, as in the OpenAI format.
+  The judge check also reads `content_filter` as a refusal, the OpenAI format's value; no call has returned it.
 - The non-streaming response's usage object:
   `{"prompt_tokens":42,"completion_tokens":6,"total_tokens":48,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":0}}`.
   The docs show only `prompt_tokens`, `completion_tokens` and `total_tokens`, in the final streamed chunk.
@@ -107,8 +112,8 @@ markdown), [pricing](https://deploy.com/pricing). Checked on 2026-12-15 against 
 - Whether `prompt_tokens` includes `cached_tokens`. The ledger assumes it does, as in the OpenAI format, and prices
   `prompt_tokens - cached_tokens` at the input rate. If Hive counts them separately, the ledger under-counts by $0.10
   per million cached tokens.
-- Whether reasoning tokens count inside `completion_tokens` and `max_completion_tokens`. With thinking off there are
-  none.
+- Whether `max_completion_tokens` caps thinking tokens too. The judge check sends both it and `max_thinking_tokens`, and
+  reserves for the two added together.
 - **Spend limit on the provider side:** billing is pay-as-you-go against Organization Credit, and no user-set spending
   limit is documented. The $30 cap is enforced by the code-side ledger.
 
