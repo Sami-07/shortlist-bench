@@ -278,7 +278,10 @@ describe("the benchmark harness", () => {
     };
     const checkers = { full_funnel_haiku: checker, full_funnel_sonnet: { ...checker, settings: CHECK_SETTINGS.sonnet } };
 
-    const runId = await runBenchmark({ owner, pipeline, voyage, parse, checkers, hidden: fixture }, limited);
+    const logged: string[] = [];
+    const runId = await runBenchmark({ owner, pipeline, voyage, parse, checkers, hidden: fixture }, limited, (line) => logged.push(line));
+    // Each full funnel passed Lars Jensen and failed Mei Tanaka, who both work at fintechs.
+    expect(logged.at(-1)).toMatch(/^Agreement with the hidden facts over the run: .+ 50\.0% \(1 of 2 verdicts\), .+ 50\.0% \(1 of 2 verdicts\)\.$/);
     // Had it stopped, it could not be carried on with the Haiku funnel checking on Sonnet.
     await owner.updateTable("bench.run").set({ status: "failed" }).where("id", "=", runId).execute();
     const otherModel = { ...checkers, full_funnel_haiku: { ...checker, settings: CHECK_SETTINGS.sonnet } };

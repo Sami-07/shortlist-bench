@@ -317,6 +317,24 @@ async function runSearches({ owner, pipeline, voyage, parse, checkers, hidden }:
         if (result.detail && truth) log(`  ${checkSummary(result.detail, truth)}`);
       }
     }
+
+    // The run's agreement with the hidden facts, per full funnel, over every search it saved,
+    // including those saved before a stop.
+    const judged = await owner.selectFrom("bench.result").select(["pipeline", "detail", "criteria_truth"]).where("run_id", "=", id).execute();
+    const byPipeline = new Map<string, { agree: number; scored: number }>();
+    for (const row of judged) {
+      if (row.detail === null || row.criteria_truth === null) continue;
+      const total = byPipeline.get(row.pipeline) ?? { agree: 0, scored: 0 };
+      for (const field of factAgreement(SearchDetail.parse(row.detail), CriteriaTruth.parse(row.criteria_truth))) {
+        total.agree += field.agree;
+        total.scored += field.scored;
+      }
+      byPipeline.set(row.pipeline, total);
+    }
+    if (byPipeline.size > 0) {
+      const totals = [...byPipeline].map(([name, total]) => `${pipelineLabel(name)} ${total.scored === 0 ? "nothing scored" : `${percent(total.agree / total.scored)} (${total.agree} of ${total.scored} verdicts)`}`);
+      log(`Agreement with the hidden facts over the run: ${totals.join(", ")}.`);
+    }
   } catch (error) {
     await owner
       .updateTable("bench.run")
