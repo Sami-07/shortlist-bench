@@ -55,10 +55,10 @@ copy the Secret Key. Hive has no free endpoint for checking a key, so `pnpm chec
 | `pnpm keys log [--label L] [--limit N]` | Prints the latest live searches, newest first (default 50): time, key label, outcome, latency as the benchmark measures it and the page shows it, how long the visitor waited, cost and the query |
 | `pnpm examples --budget D [--voyage-tier free\|1]` | Runs D1, D3, D5, D7, D8 and D9 through the full funnel on Haiku and stores them as the Search page's examples, replacing the stored set only if every search succeeds. `D` is the most the `examples` ledger job may spend in total, across all its runs |
 | `pnpm bench:misses <run id>` | Works out again who each search of a finished run missed, with one reason each and the evidence from the visible record, and replaces that run's misses only. `pnpm bench` does this at the end of every run; this is for runs saved before, or after the reasons change. It refuses if the chunks or embeddings changed since the run. Free: no model calls |
-| `pnpm judge --plan` | Prints the judge check's calls and pairs, and how true and false pairs balance by field and by where the evidence sits. Free: no model calls |
-| `pnpm judge --judge haiku\|sonnet\|deepseek --budget D [--trial N]` | Runs one judge of the judge check on every pair, or with `--trial` on the first N calls of a fixed shuffle, and prints its accuracy, false-pass and false-fail rates with 95% intervals, split by field and by where the evidence sits, its tokens, cost and projected full cost, and for DeepSeek its latency. `D` is the most its ledger job (`judge-<judge>` or `judge-trial-<judge>`) may spend in total. Safe to stop and run again |
-| `pnpm judge --store` | Compares the three judges' full runs pair by pair and stores them in `bench.judge_check` for the site (needs migration 0014) |
-| `pnpm judge:overlap` | Checks that the judge check's own searches are not the dev or test briefs under other words, printing only the ids of its own searches. Free: no model calls |
+| `pnpm judge --plan` | Prints the judge check's calls and pairs, how true and false pairs balance by field and by where the evidence sits, and what the ledger reserves for each judge: all of a batch before it starts, each DeepSeek call as it starts. Free: no model calls |
+| `pnpm judge --judge haiku\|sonnet\|deepseek --budget D [--trial N]` | Runs one judge of the judge check on every pair, or with `--trial` on the first N calls of a fixed shuffle, and prints its accuracy, false-pass and false-fail rates with 95% intervals, split by field and by where the evidence sits, its tokens, cost and projected full cost, and for DeepSeek its latency. `D` is the most its ledger job (`judge-<judge>`, or `judge-trial-<judge>-<N>` for a trial of N calls) may spend in total. Safe to stop and run again |
+| `pnpm judge --store` | Compares the three judges' full runs on the same pairs and stores them in `bench.judge_check` for the site (needs migration 0014) |
+| `pnpm judge:overlap` | Compares the judge check's own searches in code with every dev and test brief (below), printing only the ids of its own searches. Free: no model calls |
 
 ## Spend limits
 
@@ -538,38 +538,65 @@ the ledger has settled.
 
 How often each model is right when it judges a person against a criterion whose truth is known, apart from any
 search. Three judges see the same pairs with the criteria check's own prompt: Haiku and Sonnet through the batch API
-with the pipelines' settings (`CHECK_SETTINGS`), and DeepSeek V4.1 Flash on Hive, live, thinking at high effort. It is
-an extra row beside the pipelines, not a seventh pipeline, and it does not replace Haiku in live search. **DeepSeek V4.1
-Flash also wrote the notes it reads here.** Truth comes from the hidden facts, not from the notes, so the score is not
-circular, but the model may find its own wording easier to read.
+with the criteria check's settings (`CHECK_SETTINGS`: adaptive thinking at medium effort), and DeepSeek V4.1 Flash on
+Hive, live, thinking at high effort. It is an extra row beside the pipelines, not a seventh pipeline, and it does not
+replace Haiku in live search. Its results never change the criteria check's prompt or settings.
+
+What it means: it is measured only on records that hold the answer, with people chosen because they meet or miss one
+criterion, so it is likely higher than in a real search, and it is not the Results page's criteria-check accuracy. Two
+more things qualify it. **DeepSeek V4.1 Flash also wrote the notes the judges read**, so it may find its own wording
+easier to read; truth comes from the hidden facts, not the notes, so the scoring is not circular. And the criteria
+check's prompt was written from Haiku's own mistakes on the dev briefs, which may favour Haiku. Each stored judge
+carries these sentences and its thinking or effort setting (`meaning`, `caveats`, `thinking`), so any page that shows
+the result can print them.
 
 **Searches.** Fourteen searches of its own (`src/lib/judge-searches.ts`), written as ready-made criteria, three
-must-haves each, covering every field but `other` three times and all six families, with values no dev brief or prompt
-example uses. Nothing in them comes from a test brief or was tuned on one. `pnpm judge:overlap` compares them in code with
-every dev and test brief (the people they match, the people their job criteria match, and each non-job condition) and
-prints only the ids of its own searches that come close; three that did were replaced.
+must-haves each, covering every field but `other` three times and all six families. Each sentence says exactly what its
+criteria accept: a job criterion with no years is met by any job the person held, so the sentence says "has worked",
+and "heads of product" is VP or SVP. Two checks keep them apart from the dev and test briefs. `pnpm judge:overlap`
+checks in code that no search shares a rule part with a brief (its relocation, availability, pay, job wanted next or
+past search condition is never a brief's), and that neither the people a search matches nor the people its job criteria
+match overlap a brief's by half or more. A reader who can see the briefs also compared each search with them by
+meaning.
 
 **Pairs.** A pair is one person and one criterion; one call judges a person against all three criteria of a search.
 For each criterion, `drawJudgeCases` takes two people who fail only that criterion (near-misses) and two who meet only
-it, so each field is as often true as false: 164 calls and 492 pairs, 248 true and 244 false (`pnpm judge --plan`). The
-people are a fixed shuffle by the firm's seed. Truth is `criteriaTruth` on the hidden facts; a person whose truth on a
-criterion cannot be told is never drawn, nor one whose visible record cannot show it (`recordShows`): a job criterion
-needs every job they held in the profile or a stored note, a true company detail needs the CRM record or a stored note to
-give it, and a true relocation, availability, pay or job wanted next needs a stored note planned to carry it. Each
-pair is labelled with where its evidence sits (`evidencePlace`): notes, the profile, or a past-search line.
+it, so each field is about as often true as false: 163 calls and 489 pairs, 246 true and 243 false (`pnpm judge
+--plan`). The people are a fixed shuffle by the firm's seed. Truth is `criteriaTruth` on the hidden facts; a person
+whose truth on a criterion cannot be told is never drawn, nor one whose visible record cannot show it (`recordShows`):
+a job criterion needs every job they held in the profile or a stored note, a true company detail needs the CRM record or
+a stored note to give it, and a true relocation, availability, pay or job wanted next needs a stored note planned to
+carry it. Each pair is labelled with where its evidence sits (`evidencePlace`): notes, the profile, or a past-search
+line.
 
 **Scores.** For each judge, overall, by field and by where the evidence sits: accuracy, false passes over the false
-pairs and false fails over the true ones, each with a Wilson 95% interval, and the calls refused, cut off or unreadable,
-whose pairs count as not judged. A pass whose quote is not in the record is a fail, as in the criteria check. Two judges
-are compared pair by pair with McNemar's exact test, on the pairs both judged; a difference is called real when p < 0.05.
-Cost comes from the ledger; latency, live calls only, so DeepSeek's alone. `pnpm judge --store` saves one row per judge
-in `bench.judge_check` (migration 0014), which the site's login can read. Batch results and every Hive call are kept in
-`.checks/judge/`, so a run stopped and started again pays for nothing twice.
+pairs and false fails over the true ones. The verdict scored is the one the judge gave: a pass whose quote is not in the
+record still counts as a pass, and such unproven passes are counted for each judge. A call refused, cut off or
+unreadable gives its pairs no verdict, and a pair with no verdict is wrong: it counts against accuracy and stays in the
+pairs the error rates are taken over, but is neither a false pass nor a false fail, so 1 - accuracy is false passes,
+false fails and pairs with no verdict over all pairs. How many there were is stored.
 
-**Trial (2026-12-17).** Haiku on 10 calls cost $0.0019, Sonnet on 3 $0.0072, DeepSeek on 10 $0.0073. Projected for
-all 164 calls: Haiku about $0.03, Sonnet about $0.39, DeepSeek about $0.12, with a median DeepSeek call of 5.8 seconds
-(90th percentile 15.2) and about two minutes for all its calls. A batch of 10 took about seven minutes. Budgets must
-cover each batch's reserved maximum, about $0.30 for Haiku and $4.33 for Sonnet, though both spend far less.
+The three pairs of one call are one reply about one person, so they are not independent. Each rate's 95% interval is
+Wilson's, taken at the number of independent pairs the pairs are worth if every call's pairs went the same way:
+(m1 + m2 + ...)^2 / (m1^2 + m2^2 + ...) for calls giving m1, m2, ... pairs, which is the number of calls when each
+gives the same number, and every pair in a split by field, where each call gives one. Such an interval is never too
+narrow, though it can be wider than needed. Two judges are compared on the same pairs by the difference in their
+accuracy and an exact sign test over calls: the judge that got more of a call's pairs right takes the call, ties say
+nothing, and the p value is the chance of calls splitting at least that unevenly if the judges were equally good. No
+difference is labelled real or not.
+
+Cost comes from the ledger; latency, live calls only, so DeepSeek's alone. `pnpm judge --store` saves one row per judge
+in `bench.judge_check` (migration 0014), which the site's login can read. A batch's state and results and every Hive
+call are kept in `.checks/judge/<job>/`. Run again with the same arguments, a judge waits on its saved batch instead
+of making another, and reads every answered Hive call instead of paying for it again; only a Hive call that got no
+answer, such as one in flight when the run was killed, is made again. Each trial size is its own ledger job and
+folder, so a trial of another size pays for its own calls and its cost is not mixed with another's.
+
+**Trial (2026-12-17), before five searches were replaced.** Haiku on 10 calls cost $0.0019, Sonnet on 3 $0.0072,
+DeepSeek on 10 $0.0073. Projected for all 163 calls: Haiku about $0.03, Sonnet about $0.39, DeepSeek about $0.12, with
+a median DeepSeek call of 5.8 seconds (90th percentile 15.2) and about two minutes for all its calls. A batch of 10 took
+about seven minutes. The ledger reserves each batch's most before it starts, $0.30 for Haiku and $4.33 for Sonnet, so
+their budgets must cover that, though both spend far less.
 
 ## Deploying on Vercel
 
