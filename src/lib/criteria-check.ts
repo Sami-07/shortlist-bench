@@ -1,0 +1,299 @@
+import type { Kysely } from "kysely";
+import { z } from "zod";
+import type { Database } from "./db";
+import { FIRM_YEAR } from "./facts";
+import type { Criterion } from "./funnel-criteria";
+import { ANTHROPIC_VERSION, postWithRetry } from "./http";
+import { anthropicCostUsd, type AnthropicModel } from "./prices";
+import type { CheckOutcome, CriterionResult } from "./search-detail";
+import { paidCall, type Job, type ProviderCall } from "./spend";
+import { matchQuote } from "./quote";
+import { renderRecord, type VisibleRecord } from "./visible-record";
+
+// The criteria check: a model reads one person's visible record and says, for each criterion,
+// pass or fail with a quote from the record. Live calls and the batch API send the same request
+// (checkRequest) and read the reply the same way (readCheckReply).
+
+// The model, effort and thinking a check runs with. A run saves them with its settings.
+export const CheckSettings = z.object({
+  model: z.enum(["claude-haiku-5-5", "claude-sonnet-5-5"]),
+  effort: z.enum(["low", "medium", "high"]),
+  // adaptive lets the model think first; between_tools, on Sonnet 5.5 only, turns thinking off.
+  thinking: z.enum(["adaptive", "between_tools"]),
+  // Thinking counts toward this.
+  maxTokens: z.number(),
+});
+export type CheckSettings = z.infer<typeof CheckSettings>;
+
+export const CHECK_SETTINGS = {
+  haiku: { model: "claude-haiku-5-5", effort: "medium", thinking: "adaptive", maxTokens: 8_000 },
+  sonnet: { model: "claude-sonnet-5-5", effort: "medium", thinking: "adaptive", maxTokens: 8_000 },
+} as const satisfies Record<string, CheckSettings>;
+
+const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
+// Structured outputs add a system prompt of their own, of unpublished size, to every request.
+const SCHEMA_PROMPT_ALLOWANCE = 2_000;
+const CALL_TIMEOUT_MS = 120_000;
+const MAX_RETRIES = 6;
+// Live checks of one search run this many at a time, far inside the account's per-minute limits;
+// a 429 is waited out with backoff.
+const CONCURRENCY = 16;
+
+const INSTRUCTIONS = `You check one person in an executive search firm's own candidate database against a recruiter's search. The search has been split into numbered criteria. You read the person's visible record and decide, for each criterion, whether the record shows that the person meets it. The current year is ${FIRM_YEAR}.
+
+The record comes in parts, each under a label in square brackets:
+- [profile]: the CRM's headline, location and work history. Each job gives its title, company, the company's details as the CRM records them, and its years; "present" means the job had not ended when the profile was last updated. Profiles go stale: a newer job can be missing.
+- [note N]: a recruiter's note or call summary, with the date it was written. Notes are informal and put facts in their own words.
+- [past search N]: one entry from the firm's own past searches: the role and the client company the search was for, its year, how far the person got (contacted, screened, interviewed, shortlisted, finalist or placed) and, if they were not placed, why.
+- [company N]: the CRM's record of a company named in a note or past search: its industry, funding stage, ownership, revenue, head count and headquarters. A detail the record leaves out is unknown.
+
+Judge as a careful recruiter would:
+- A newer note beats an older note and the profile. When a note gives a job the profile does not have, such as "new job: ... since 2024", that is the person's current job, and the profile's last job ended when it began. Use the company records to learn about a company a note names.
+- The criteria about years, function, level, industry, funding stage, ownership, revenue, head count and headquarters all describe one job. Judge them together against one job: the job that meets every one of them marked must-have, or, if no job does, the job that comes closest. Someone who was a VP in one job and worked in fintech in another is not a VP at a fintech.
+- years: a job meets a range of years when it was held at any time within it, even in part; a job from 2021 to 2024 meets "2019-2022". "current" means the job the person holds now.
+- Job titles come in many forms. Read them as a recruiter does: "VP, Eng" is a VP of Engineering, "Head of" a function is a VP, "Sr." is Senior, and a chief officer such as a CTO or CFO is C-level.
+- A company detail meets a criterion only when the company's record states it.
+- past_search: reaching a stage includes going further, so a finalist was also interviewed. Not placed means the person was not placed in that same search. The role a past search was for describes that search, not the person's own job.
+- Any other criterion, such as where the person would move, how actively they are looking, their expected pay or the job they want next, is judged on what the notes say about the person, read for its meaning rather than its exact words.
+- A criterion passes only when the record shows it. When the record says nothing about it, it fails.
+
+For every criterion, by its number, give the label of the part you relied on, such as "note 2", and a quote copied exactly from that part: from a few words to one sentence, continuous, with nothing left out, changed or added. For a pass, quote the words that show it. For a fail, quote what goes against it, or leave the source and the quote empty when the record says nothing about it.`;
+
+const CHECK_SCHEMA = {
+  type: "object",
+  properties: {
+    checks: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          criterion: { type: "integer" },
+          source: { type: "string" },
+          quote: { type: "string" },
+          pass: { type: "boolean" },
+        },
+        required: ["criterion", "source", "quote", "pass"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["checks"],
+  additionalProperties: false,
+};
+
+const FIELD_NAMES: Record<Criterion["field"], string> = {
+  years: "years",
+  function: "function",
+  level: "level",
+  industry: "industry",
+  funding_stage: "funding stage",
+  ownership: "ownership",
+  revenue: "revenue",
+  headcount: "head count",
+  headquarters: "headquarters",
+  relocation: "would move to",
+  availability: "availability",
+  pay: "expected pay",
+  next_role: "job wanted next",
+  past_search: "past_search",
+  other: "other",
+};
+
+// The search and its numbered criteria. It is the same for everyone a search checks, so it is
+// cached after the instructions, which are the same for every search.
+function criteriaText(query: string, criteria: Criterion[]): string {
+  const lines = criteria.map(
+    (criterion, i) => `${i + 1}. ${FIELD_NAMES[criterion.field]}: ${criterion.value.join(" or ")} (${criterion.mustHave ? "must-have" : "preferred"})`,
+  );
+  return `The search: ${JSON.stringify(query)}\n\nIts criteria:\n${lines.join("\n")}`;
+}
+
+export type CheckRequest = ReturnType<typeof checkRequest>;
+
+// The request for one person, the same for a live call and the batch API. The instructions and the
+// criteria each end in a cache breakpoint, so only the person's record is read at the full price.
+export function checkRequest(settings: CheckSettings, query: string, criteria: Criterion[], record: VisibleRecord) {
+  return {
+    model: settings.model,
+    max_tokens: settings.maxTokens,
+    thinking: { type: settings.thinking },
+    output_config: { effort: settings.effort, format: { type: "json_schema", schema: CHECK_SCHEMA } },
+    system: [
+      { type: "text", text: INSTRUCTIONS, cache_control: { type: "ephemeral" } },
+      { type: "text", text: criteriaText(query, criteria), cache_control: { type: "ephemeral" } },
+    ],
+    messages: [{ role: "user", content: renderRecord(record) }],
+  };
+}
+
+// The most a request can cost. A token is never shorter than one byte, so the request's bytes
+// bound its input tokens, priced as cache writes, the dearest input.
+export function maxCheckCostUsd(settings: CheckSettings, request: CheckRequest, mode: "standard" | "batch"): number {
+  const inputBound = Buffer.byteLength(JSON.stringify(request), "utf8") + SCHEMA_PROMPT_ALLOWANCE;
+  return anthropicCostUsd(settings.model, { input_tokens: 0, cache_creation_input_tokens: inputBound, output_tokens: settings.maxTokens }, mode);
+}
+
+export const MessageReply = z.object({
+  content: z.array(z.object({ type: z.string(), text: z.string().optional() })),
+  stop_reason: z.string().nullable(),
+  stop_details: z.object({ category: z.string().nullish(), explanation: z.string().nullish() }).nullish(),
+  usage: z.object({
+    input_tokens: z.number(),
+    output_tokens: z.number(),
+    cache_creation_input_tokens: z.number().nullish(),
+    cache_read_input_tokens: z.number().nullish(),
+  }),
+});
+export type MessageReply = z.infer<typeof MessageReply>;
+
+const CheckReply = z.object({
+  checks: z.array(z.object({ criterion: z.number(), source: z.string(), quote: z.string(), pass: z.boolean() })),
+});
+
+export type PersonCheck = { personId: number; outcome: CheckOutcome; problem: string | null; results: CriterionResult[] };
+
+// Reads the model's reply about one person. A refusal, a reply cut off at its token limit, or one
+// that does not judge every criterion exactly once is reported and passes nothing. A pass whose
+// quote is not in the record becomes a fail marked unproven.
+export function readCheckReply(message: MessageReply, criteria: Criterion[], record: VisibleRecord): PersonCheck {
+  const failed = (outcome: CheckOutcome, problem: string): PersonCheck => ({ personId: record.personId, outcome, problem, results: [] });
+  if (message.stop_reason === "refusal") {
+    const details = message.stop_details;
+    return failed("refused", `refused${details?.category ? ` (${details.category})` : ""}${details?.explanation ? `: ${details.explanation}` : ""}`);
+  }
+  if (message.stop_reason === "max_tokens") return failed("cut_off", "the reply reached its token limit");
+  if (message.stop_reason !== "end_turn") return failed("failed", `the model stopped with ${message.stop_reason ?? "no reason"}`);
+  const reply = CheckReply.safeParse(safeJson(message.content.find((block) => block.type === "text")?.text ?? ""));
+  if (!reply.success) return failed("failed", "the reply is not a list of checks");
+
+  const results: CriterionResult[] = [];
+  for (const [i] of criteria.entries()) {
+    const answers = reply.data.checks.filter((check) => check.criterion === i + 1);
+    const answer = answers[0];
+    if (!answer || answers.length > 1) return failed("failed", `the reply judges criterion ${i + 1} ${answers.length} times`);
+    const quote = answer.quote.trim() === "" ? null : answer.quote.trim();
+    const match = quote === null ? null : matchQuote(quote, record.parts, answer.source.trim());
+    const part = record.parts.find((candidate) => candidate.id === match?.partId) ?? null;
+    results.push({ pass: answer.pass && part !== null, quote, source: part?.evidence ?? null, unproven: answer.pass && part === null });
+  }
+  if (reply.data.checks.length !== criteria.length) return failed("failed", `the reply has ${reply.data.checks.length} checks for ${criteria.length} criteria`);
+  return { personId: record.personId, outcome: "checked", problem: null, results };
+}
+
+export type CheckRun = { checks: PersonCheck[]; calls: ProviderCall[]; latencyMs: number };
+export type CriteriaChecker = {
+  settings: CheckSettings;
+  // Checks each person, returning a check for every one in the order given.
+  check: (query: string, criteria: Criterion[], records: VisibleRecord[]) => Promise<CheckRun>;
+};
+export type LiveCheckerDeps = {
+  fetch: typeof globalThis.fetch;
+  apiKey: string;
+  ledger: Kysely<Database>;
+  job: Job;
+  settings: CheckSettings;
+  clock?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+};
+
+// A call that got no usable answer about one person; the search goes on without them.
+class CheckFailed extends Error {}
+
+// Checks people with live calls, several at a time. One person's failure is reported in their
+// check; anything else, such as the budget or the spend ledger, stops new calls, lets those in
+// flight finish, and is thrown. Latency is the slowest worker's, each less what its own calls'
+// latency leaves out (see ProviderCall), since a worker's calls run one after another.
+export function liveChecker(deps: LiveCheckerDeps): CriteriaChecker {
+  const clock = deps.clock ?? (() => performance.now());
+  return {
+    settings: deps.settings,
+    async check(query, criteria, records) {
+      const checks = new Map<number, PersonCheck>();
+      const calls: ProviderCall[] = [];
+      let stoppedBy: unknown = null;
+      let next = 0;
+      const worker = async () => {
+        const started = clock();
+        let excludedMs = 0;
+        while (stoppedBy === null) {
+          const record = records[next++];
+          if (!record) break;
+          try {
+            const { check, call } = await checkOne(deps, query, criteria, record);
+            checks.set(record.personId, check);
+            calls.push(call);
+            excludedMs += call.excludedMs;
+          } catch (error) {
+            if (error instanceof CheckFailed) checks.set(record.personId, { personId: record.personId, outcome: "failed", problem: error.message, results: [] });
+            else stoppedBy ??= error;
+          }
+        }
+        return clock() - started - excludedMs;
+      };
+      const workerLatencies = await Promise.all(Array.from({ length: Math.min(CONCURRENCY, records.length) }, worker));
+      if (stoppedBy !== null) throw stoppedBy;
+      return {
+        checks: records.map((record) => checks.get(record.personId) ?? { personId: record.personId, outcome: "failed", problem: "not checked", results: [] }),
+        calls,
+        latencyMs: Math.max(0, ...workerLatencies),
+      };
+    },
+  };
+}
+
+async function checkOne(deps: LiveCheckerDeps, query: string, criteria: Criterion[], record: VisibleRecord): Promise<{ check: PersonCheck; call: ProviderCall }> {
+  const { settings } = deps;
+  const request = checkRequest(settings, query, criteria, record);
+  const body = JSON.stringify(request);
+  const ledgerSpec = { provider: "anthropic" as const, model: settings.model, maxCostUsd: maxCheckCostUsd(settings, request, "standard") };
+  const started = performance.now();
+  // A call that fails throws inside the paid call, so it stays counted at its maximum cost.
+  const { message, latencyMs, costUsd } = await paidCall(deps.ledger, deps.job, ledgerSpec, async () => {
+    const posted = performance.now();
+    const headers = { "x-api-key": deps.apiKey, "anthropic-version": ANTHROPIC_VERSION };
+    const response = await postWithRetry(deps.fetch, ANTHROPIC_URL, headers, body, {
+      retries: MAX_RETRIES,
+      retryOn: (status) => status === 429 || status >= 500,
+      timeoutMs: CALL_TIMEOUT_MS,
+      sleep: deps.sleep,
+    }).catch((error: unknown) => {
+      throw new CheckFailed(`no answer: ${error instanceof Error ? error.message : String(error)}`);
+    });
+    const latencyMs = performance.now() - posted - response.rateLimitedMs;
+    if (response.status !== 200) throw new CheckFailed(`the API answered HTTP ${response.status}: ${response.text.slice(0, 300)}`);
+    const parsed = MessageReply.safeParse(safeJson(response.text));
+    if (!parsed.success) throw new CheckFailed("the API's response is not a message");
+    const costUsd = anthropicCostUsd(settings.model, parsed.data.usage, "standard");
+    return { value: { message: parsed.data, latencyMs, costUsd }, costUsd };
+  });
+  return {
+    check: readCheckReply(message, criteria, record),
+    call: { ...usageCall(settings.model, message.usage, costUsd, latencyMs), excludedMs: performance.now() - started - latencyMs },
+  };
+}
+
+// A call's tokens and cost as the search reports them, with its cache reads and writes, which
+// show whether the cached instructions were used.
+export function usageCall(model: AnthropicModel, usage: MessageReply["usage"], costUsd: number, latencyMs: number): ProviderCall {
+  const cacheReadTokens = usage.cache_read_input_tokens ?? 0;
+  const cacheWriteTokens = usage.cache_creation_input_tokens ?? 0;
+  return {
+    provider: "anthropic",
+    model,
+    inputTokens: usage.input_tokens + cacheReadTokens + cacheWriteTokens,
+    outputTokens: usage.output_tokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    costUsd,
+    latencyMs,
+    excludedMs: 0,
+  };
+}
+
+function safeJson(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}

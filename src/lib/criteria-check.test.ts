@@ -1,0 +1,162 @@
+import type { Kysely } from "kysely";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { CHECK_SETTINGS, checkRequest, liveChecker, readCheckReply, type MessageReply } from "./criteria-check";
+import type { Database } from "./db";
+import type { Criterion } from "./funnel-criteria";
+import { BudgetExceededError } from "./spend";
+import { openTestDatabase } from "./test-database";
+import type { VisibleRecord } from "./visible-record";
+
+const criteria: Criterion[] = [
+  { kind: "structured", field: "level", value: ["VP"], mustHave: true },
+  { kind: "structured", field: "industry", value: ["logistics"], mustHave: true },
+  { kind: "semantic", field: "relocation", value: ["Singapore"], mustHave: false },
+];
+const record = (personId: number): VisibleRecord => ({
+  personId,
+  name: `Person ${personId}`,
+  parts: [
+    { id: "profile", evidence: { kind: "profile" }, heading: "the CRM's profile", text: "Work history:\nSVP Sales, Ferro Freight (logistics), 2020 to present" },
+    { id: "note 1", evidence: { kind: "note", date: "2025-03-02" }, heading: "a note", text: "Would “happily   move” to Singapore." },
+  ],
+});
+type Check = { criterion: number; source: string; quote: string; pass: boolean };
+const message = (checks: Check[], stopReason = "end_turn"): MessageReply => ({
+  content: [
+    { type: "thinking", text: undefined },
+    { type: "text", text: JSON.stringify({ checks }) },
+  ],
+  stop_reason: stopReason,
+  usage: { input_tokens: 900, output_tokens: 300, cache_creation_input_tokens: 0, cache_read_input_tokens: 1400 },
+});
+
+describe("reading the model's checks of one person", () => {
+  it("keeps a pass only when its quote is in the record, allowing spacing and quotation-mark differences", () => {
+    const check = readCheckReply(
+      message([
+        { criterion: 1, source: "profile", quote: "VP Sales, Ferro Freight", pass: true },
+        { criterion: 2, source: "profile", quote: "Ferro Freight (logistics)", pass: true },
+        { criterion: 3, source: "note 1", quote: 'Would "happily move" to Singapore.', pass: true },
+      ]),
+      criteria,
+      record(7),
+    );
+
+    expect(check).toEqual({
+      personId: 7,
+      outcome: "checked",
+      problem: null,
+      results: [
+        // "VP Sales" only appears inside "SVP Sales", so the quote is not in the record.
+        { pass: false, quote: "VP Sales, Ferro Freight", source: null, unproven: true },
+        { pass: true, quote: "Ferro Freight (logistics)", source: { kind: "profile" }, unproven: false },
+        { pass: true, quote: 'Would "happily move" to Singapore.', source: { kind: "note", date: "2025-03-02" }, unproven: false },
+      ],
+    });
+  });
+
+  it("keeps a fail as it is, with or without a quote", () => {
+    const check = readCheckReply(
+      message([
+        { criterion: 1, source: "profile", quote: "SVP Sales", pass: false },
+        { criterion: 2, source: "", quote: "", pass: false },
+        { criterion: 3, source: "note 1", quote: "a quote the record lacks", pass: false },
+      ]),
+      criteria,
+      record(7),
+    );
+
+    expect(check.results).toEqual([
+      { pass: false, quote: "SVP Sales", source: { kind: "profile" }, unproven: false },
+      { pass: false, quote: null, source: null, unproven: false },
+      { pass: false, quote: "a quote the record lacks", source: null, unproven: false },
+    ]);
+  });
+
+  it("passes nothing for a refusal, a reply cut off at its limit, or one that does not judge every criterion once", () => {
+    const all = (pass: boolean): Check[] => [1, 2, 3].map((criterion) => ({ criterion, source: "profile", quote: "SVP Sales", pass }));
+    const refusal: MessageReply = { ...message([]), content: [], stop_reason: "refusal", stop_details: { category: "cyber", explanation: null } };
+
+    expect(readCheckReply(refusal, criteria, record(7))).toEqual({ personId: 7, outcome: "refused", problem: "refused (cyber)", results: [] });
+    expect(readCheckReply(message(all(true), "max_tokens"), criteria, record(7))).toMatchObject({ outcome: "cut_off", results: [] });
+    expect(readCheckReply(message(all(true).slice(0, 2)), criteria, record(7))).toMatchObject({ outcome: "failed", results: [] });
+    expect(readCheckReply(message([...all(true), { criterion: 3, source: "", quote: "", pass: false }]), criteria, record(7))).toMatchObject({
+      outcome: "failed",
+      problem: "the reply judges criterion 3 2 times",
+    });
+    expect(readCheckReply({ ...message([]), content: [{ type: "text", text: "not json" }] }, criteria, record(7))).toMatchObject({ outcome: "failed" });
+  });
+});
+
+describe("the check's request", () => {
+  it("caches the instructions and the search's criteria, and sends only the person's record after them", () => {
+    const first = checkRequest(CHECK_SETTINGS.haiku, "VPs at logistics companies", criteria, record(1));
+    const second = checkRequest(CHECK_SETTINGS.haiku, "VPs at logistics companies", criteria, record(2));
+
+    expect(first.system).toEqual(second.system);
+    expect(first.output_config).toEqual(second.output_config);
+    expect(first.system.map((block) => block.cache_control)).toEqual([{ type: "ephemeral" }, { type: "ephemeral" }]);
+    expect(first.system[1]?.text).toContain('1. level: VP (must-have)\n2. industry: logistics (must-have)\n3. would move to: Singapore (preferred)');
+    expect(first.messages).toEqual([{ role: "user", content: expect.stringContaining("[note 1] a note\nWould “happily   move” to Singapore.") }]);
+    expect(first).not.toHaveProperty("temperature");
+  });
+});
+
+describe("the live checker", () => {
+  let ledger: Kysely<Database>;
+  beforeEach(async () => {
+    ledger = await openTestDatabase();
+  });
+  afterEach(async () => {
+    await ledger.destroy();
+  });
+
+  const allPass = JSON.stringify({ checks: [1, 2, 3].map((criterion) => ({ criterion, source: "profile", quote: "Ferro Freight (logistics)", pass: true })) });
+  const ok = () =>
+    new Response(
+      JSON.stringify({
+        content: [{ type: "text", text: allPass }],
+        stop_reason: "end_turn",
+        usage: { input_tokens: 900, output_tokens: 300, cache_creation_input_tokens: 0, cache_read_input_tokens: 1400 },
+      }),
+      { status: 200 },
+    );
+
+  it("checks people several at a time, reports a person whose call failed, and pays for each call in the ledger", async () => {
+    let inFlight = 0;
+    let most = 0;
+    const fetch: typeof globalThis.fetch = async (_input, init) => {
+      inFlight++;
+      most = Math.max(most, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight--;
+      return String(init?.body).includes("Person 3") ? new Response("bad request", { status: 400 }) : ok();
+    };
+    const job = { name: "check-test", budgetUsd: 1, log: () => {} };
+    const checker = liveChecker({ fetch, apiKey: "k", ledger, job, settings: CHECK_SETTINGS.haiku });
+
+    const run = await checker.check("VPs at logistics companies", criteria, [1, 2, 3, 4, 5].map(record));
+
+    expect(run.checks.map((check) => [check.personId, check.outcome])).toEqual([
+      [1, "checked"],
+      [2, "checked"],
+      [3, "failed"],
+      [4, "checked"],
+      [5, "checked"],
+    ]);
+    expect(run.checks[2]?.problem).toBe("the API answered HTTP 400: bad request");
+    expect(most).toBe(5);
+    expect(run.calls).toHaveLength(4);
+    expect(run.calls[0]).toMatchObject({ inputTokens: 2300, outputTokens: 300, cacheReadTokens: 1400, cacheWriteTokens: 0 });
+    expect(run.calls[0]?.costUsd).toBeCloseTo((900 * 0.1 + 1400 * 0.01 + 300 * 0.5) / 1e6, 12);
+    const spend = await ledger.selectFrom("spend").select("cost_usd").where("job", "=", "check-test").execute();
+    expect(spend).toHaveLength(5);
+  });
+
+  it("stops the search when the budget runs out, rather than reporting people as failed", async () => {
+    const job = { name: "check-test", budgetUsd: 0.001, log: () => {} };
+    const checker = liveChecker({ fetch: async () => ok(), apiKey: "k", ledger, job, settings: CHECK_SETTINGS.haiku });
+
+    await expect(checker.check("VPs at logistics companies", criteria, [1, 2].map(record))).rejects.toThrow(BudgetExceededError);
+  });
+});
