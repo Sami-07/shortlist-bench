@@ -1,7 +1,7 @@
 import { PGlite, type Transaction } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite-pgvector";
 import { Kysely, PGliteDialect, PostgresAdapter, type CompiledQuery, type Dialect, type Driver } from "kysely";
-import { migrateToLatest, type Database, type PipelineDatabase, type SiteDatabase } from "./db";
+import { migrateToLatest, type Database, type LiveDatabase, type PipelineDatabase, type SiteDatabase } from "./db";
 
 // In-process Postgres with pgvector for tests, so they make no network calls.
 // Pass a directory to keep the data on disk and reopen it later, as a restart would.
@@ -68,13 +68,14 @@ export async function openCuttableTestDatabase(): Promise<{ db: Kysely<Database>
   return { db, cut: (when, count = 1) => cuts.push(...Array.from({ length: count }, () => when)), cutsLeft: () => cuts.length };
 }
 
-// The owner connection plus the pipeline and site connections. PGlite has a single session, so
-// each pipeline or site query runs in its own transaction as that role (set local role), which
-// gives it exactly the privileges of the real bench_pipeline or bench_site login.
+// The owner connection plus the pipeline, site and live search connections. PGlite has a single
+// session, so each of their queries runs in its own transaction as that role (set local role),
+// which gives it exactly the privileges of the real bench_pipeline, bench_site or bench_live login.
 export async function openTestDatabases(): Promise<{
   owner: Kysely<Database>;
   pipeline: Kysely<PipelineDatabase>;
   site: Kysely<SiteDatabase>;
+  live: Kysely<LiveDatabase>;
   close: () => Promise<void>;
 }> {
   const pglite = await PGlite.create({ extensions: { vector } });
@@ -91,7 +92,7 @@ export async function openTestDatabases(): Promise<{
     },
   });
   await migrateToLatest(owner);
-  const asRole = <DB>(role: "bench_pipeline" | "bench_site") => {
+  const asRole = <DB>(role: "bench_pipeline" | "bench_site" | "bench_live") => {
     const inRole = <T>(run: (tx: Transaction) => Promise<T>) =>
       pglite.transaction(async (tx) => {
         await tx.exec(`set local role ${role}`);
@@ -118,6 +119,7 @@ export async function openTestDatabases(): Promise<{
     owner,
     pipeline: asRole<PipelineDatabase>("bench_pipeline"),
     site: asRole<SiteDatabase>("bench_site"),
+    live: asRole<LiveDatabase>("bench_live"),
     close: () => owner.destroy(),
   };
 }

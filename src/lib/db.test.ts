@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { migrateToLatest, type Database } from "./db";
 import { openTestDatabases } from "./test-database";
 
-const RESERVE_SPEND = "reserve_spend('anthropic', 'job', 'model', 0.01, 15, 1)";
+const RESERVE_SPEND = "reserve_spend('anthropic', 'job', 'model', 0.01, 15, 1, null)";
 
 describe("database permissions", () => {
   it("gives Supabase's Data API roles no access to anything this project creates", async () => {
@@ -28,6 +28,9 @@ describe("database permissions", () => {
         "select * from spend",
         "insert into spend (provider, job, model, reserved_usd) values ('anthropic', 'x', 'y', 1)",
         `select * from ${RESERVE_SPEND}`,
+        "select settle_spend(1, 0)",
+        "select * from live.access_key",
+        "select * from live.start_search('\\x00', 'query')",
         "select * from kysely_migration",
         "select * from hidden.seat",
         "select * from visible.person",
@@ -59,6 +62,23 @@ describe("database permissions", () => {
 
     for (const table of ["bench.run", "bench.result", "public.spend"]) {
       await expect(sql`select * from ${sql.table(table)}`.execute(pipeline), table).rejects.toMatchObject({ code: "42501" });
+    }
+    await close();
+  });
+
+  it("does not let live search read or write any table: not hidden facts, the visible record, stored runs, the spend ledger or the keys", async () => {
+    const { live, close } = await openTestDatabases();
+
+    for (const table of ["hidden.seat", "visible.person", "visible.chunk", "bench.run", "bench.example", "public.spend", "live.access_key", "live.search"]) {
+      await expect(sql`select * from ${sql.table(table)}`.execute(live), table).rejects.toMatchObject({ code: "42501" });
+    }
+    for (const statement of [
+      sql`insert into live.access_key (label, key_hash) values ('mine', '\\x00')`,
+      sql`update live.access_key set active = true`,
+      sql`update live.search set cost_usd = 0`,
+      sql`update spend set cost_usd = 0`,
+    ]) {
+      await expect(statement.execute(live)).rejects.toMatchObject({ code: "42501" });
     }
     await close();
   });

@@ -91,6 +91,44 @@ describe("paidCall", () => {
     expect(await spentUsd(db, "deepseek")).toBeCloseTo(0.3, 10);
   });
 
+  it("holds a job with a budget for the day to it, counting only what it spent since midnight UTC", async () => {
+    const live = { ...job("live-search", 5), dayBudgetUsd: 0.5 };
+    const call = { provider: "anthropic", model: "claude-haiku-5-5", maxCostUsd: 0.3 } as const;
+    await paidCall(db, live, call, costs(0.3));
+    await db.updateTable("spend").set({ created_at: new Date(Date.now() - 24 * 60 * 60 * 1000) }).execute();
+    await paidCall(db, live, call, costs(0.3));
+
+    const next = paidCall(db, live, call, costs(0.3));
+
+    await expect(next).rejects.toThrow(BudgetExceededError);
+    await expect(next).rejects.toThrow("job live-search has $0.200000 left of its $0.50 budget for today (UTC)");
+  });
+
+  it("makes no new call once the job is told to stop, and reserves nothing for it", async () => {
+    const stop = new AbortController();
+    const live = { ...job("live-search", 5), signal: stop.signal };
+    const call = { provider: "anthropic", model: "claude-haiku-5-5", maxCostUsd: 0.3 } as const;
+    await paidCall(db, live, call, costs(0.1));
+    stop.abort();
+
+    await expect(paidCall(db, live, call, costs(0.1))).rejects.toMatchObject({ name: "AbortError" });
+    expect(await spentUsd(db, "anthropic")).toBeCloseTo(0.1, 10);
+  });
+
+  it("tells the job what each call adds to its count: its maximum while in flight, then its cost", async () => {
+    const counted: number[] = [];
+    const live = { ...job("live-search", 5), count: (usd: number) => counted.push(usd) };
+    const call = { provider: "anthropic", model: "claude-haiku-5-5", maxCostUsd: 0.3 } as const;
+    await paidCall(db, live, call, costs(0.1));
+    const failing = paidCall(db, live, call, async () => {
+      throw new Error("socket hang up");
+    });
+    await expect(failing).rejects.toThrow("socket hang up");
+
+    expect(counted.reduce((sum, usd) => sum + usd, 0)).toBeCloseTo(0.4, 10);
+    expect(await spentUsd(db, "anthropic")).toBeCloseTo(0.4, 10);
+  });
+
   it("keeps a failed call counted at its maximum, since the provider may have billed it", async () => {
     const call = { provider: "anthropic", model: "claude-haiku-5-5", maxCostUsd: 0.03 } as const;
     const failing = paidCall(db, job("parse", 1), call, async () => {

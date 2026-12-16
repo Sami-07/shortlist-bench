@@ -28,8 +28,16 @@ export const PROVIDER_CAP_USD: Partial<Record<PaidProvider, number>> = { anthrop
 
 export type Job = {
   name: string;
+  // The most the job may spend in all, and, if set, in one UTC day.
   budgetUsd: number;
+  dayBudgetUsd?: number;
   log: (line: string) => void;
+  // Once aborted, the job reserves no more calls, so it starts no new paid call. Calls already
+  // in flight finish and are settled.
+  signal?: AbortSignal;
+  // Told each change to what the job counts in the ledger: a reservation's maximum when it is made,
+  // then the difference when it is settled at its cost. One never settled stays at its maximum.
+  count?: (usd: number) => void;
   // Skips the spend line after each call, and the two queries it takes, for a job that reports
   // its spend itself.
   quiet?: boolean;
@@ -68,40 +76,42 @@ export async function paidCall<T>(
 // The first half of paidCall, for a call that outlives the process that made it, such as a batch:
 // it reserves maxCostUsd and returns the reservation's id, to settle later with settleSpend.
 export async function reserveSpend(db: Kysely<Database>, job: Job, call: PaidCallSpec): Promise<number> {
+  job.signal?.throwIfAborted();
   const cap = PROVIDER_CAP_USD[call.provider] ?? null;
+  const dayBudget = job.dayBudgetUsd ?? null;
   const { rows } = await retryOnLostConnection(
-    () => sql<{ reservation_id: number | null; provider_spent_usd: number; job_spent_usd: number }>`
-      select * from reserve_spend(${call.provider}, ${job.name}, ${call.model}, ${call.maxCostUsd}, ${cap}, ${job.budgetUsd})
+    () => sql<{ reservation_id: number | null; provider_spent_usd: number; job_spent_usd: number; job_spent_today_usd: number }>`
+      select * from reserve_spend(${call.provider}, ${job.name}, ${call.model}, ${call.maxCostUsd}, ${cap}, ${job.budgetUsd}, ${dayBudget})
     `.execute(db),
     job.sleep,
   );
   const reservation = rows[0];
   if (!reservation) throw new Error("reserve_spend returned no row");
   if (reservation.reservation_id === null) {
-    const jobLeft = job.budgetUsd - reservation.job_spent_usd;
     const reason =
       cap !== null && reservation.provider_spent_usd + call.maxCostUsd > cap
         ? `${call.provider} has ${usd(cap - reservation.provider_spent_usd)} left of its ${budget(cap)} cap`
-        : `job ${job.name} has ${usd(jobLeft)} left of its ${budget(job.budgetUsd)} budget`;
+        : reservation.job_spent_usd + call.maxCostUsd > job.budgetUsd || dayBudget === null
+          ? `job ${job.name} has ${usd(job.budgetUsd - reservation.job_spent_usd)} left of its ${budget(job.budgetUsd)} budget`
+          : `job ${job.name} has ${usd(dayBudget - reservation.job_spent_today_usd)} left of its ${budget(dayBudget)} budget for today (UTC)`;
     throw new BudgetExceededError(
       `Stopped before a ${call.model} call that could cost up to ${usd(call.maxCostUsd)}: ${reason}`,
     );
   }
+  job.count?.(call.maxCostUsd);
   return reservation.reservation_id;
 }
 
 // Replaces a reservation with the call's actual cost and prints the job's running total.
 export async function settleSpend(db: Kysely<Database>, job: Job, call: PaidCallSpec, reservationId: number, costUsd: number): Promise<void> {
   try {
-    await retryOnLostConnection(
-      () => db.updateTable("spend").set({ cost_usd: costUsd, settled_at: new Date() }).where("id", "=", reservationId).execute(),
-      job.sleep,
-    );
+    await retryOnLostConnection(() => sql`select settle_spend(${reservationId}, ${costUsd})`.execute(db), job.sleep);
   } catch (error) {
     throw new Error(`A ${call.model} call was made but its cost could not be recorded in the spend ledger; it stays counted at its maximum`, {
       cause: error,
     });
   }
+  job.count?.(costUsd - call.maxCostUsd);
   if (costUsd > call.maxCostUsd) {
     throw new Error(
       `${call.model} cost ${usd(costUsd)} but only ${usd(call.maxCostUsd)} was reserved: ` +

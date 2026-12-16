@@ -126,11 +126,46 @@ interface BenchTables {
   };
 }
 
-// What each login can see. The database enforces it: see migration 0003_firm.
+// Live search's access keys and its log of searches. Only the owner reads these tables; the live
+// search login reaches them through functions (migration 0012_live_search).
+interface LiveTables {
+  // key_hash is the SHA-256 of the key; the key itself is never stored.
+  "live.access_key": {
+    id: Generated<number>;
+    label: string;
+    key_hash: Buffer;
+    active: Generated<boolean>;
+    daily_limit: Generated<number>;
+    at_once_limit: Generated<number>;
+    created_at: Generated<Date>;
+  };
+  // outcome is null while the search runs, and stays null if the function running it was killed.
+  "live.search": {
+    id: Generated<number>;
+    key_id: number;
+    query: string;
+    started_at: Generated<Date>;
+    finished_at: Date | null;
+    outcome: LiveSearchOutcome | null;
+    latency_ms: number | null;
+    cost_usd: number | null;
+  };
+}
+
+// done: it ran to the end. failed: a provider or the database failed. budget: live search's
+// spending limit stopped it. stopped: the visitor left, or it ran out of time. The last two are
+// refusals before it began, logged so the owner sees them, and count toward no limit.
+export const LIVE_SEARCH_OUTCOMES = ["done", "failed", "budget", "stopped", "over_daily_limit", "too_many_at_once"] as const;
+export type LiveSearchOutcome = (typeof LIVE_SEARCH_OUTCOMES)[number];
+
+// What each login can see. The database enforces it: see migrations 0003_firm and 0012_live_search.
 export type PipelineDatabase = VisibleTables;
 export type SiteDatabase = BenchTables;
+// The live search login can read no table at all, only call live search's and the spend ledger's
+// functions. It has the owner's type only because the spend ledger's code takes that type.
+export type LiveDatabase = Database;
 
-export interface Database extends HiddenTables, VisibleTables, BenchTables {
+export interface Database extends HiddenTables, VisibleTables, BenchTables, LiveTables {
   spend: {
     id: Generated<number>;
     provider: string;
@@ -720,6 +755,173 @@ const migrations: Record<string, Migration> = {
           foreign key (run_id, brief_id, pipeline) references bench.result
         )`.execute(db);
       await sql`grant select on bench.miss to bench_site`.execute(db);
+    },
+  },
+  // Live search: access keys, a log of searches, and a login, bench_live, for the website to use
+  // them with. bench_live can read no table. It can only call the functions below, which run with
+  // their owner's rights and do one narrow thing each, so even its password could not list keys,
+  // read the log, or change what the ledger has counted. Searching itself goes through
+  // bench_pipeline, as for every pipeline.
+  "0012_live_search": {
+    async up(db) {
+      await sql`
+        do $$
+        begin
+          if not exists (select from pg_roles where rolname = 'bench_live') then
+            create role bench_live nologin;
+          end if;
+        end
+        $$`.execute(db);
+      await sql`create schema live`.execute(db);
+      await sql`
+        create table live.access_key (
+          id integer generated always as identity primary key,
+          label text not null unique,
+          key_hash bytea not null unique,
+          active boolean not null default true,
+          daily_limit integer not null default 40,
+          at_once_limit integer not null default 2,
+          created_at timestamptz not null default now()
+        )`.execute(db);
+      await sql`
+        create table live.search (
+          id integer generated always as identity primary key,
+          key_id integer not null references live.access_key,
+          query text not null,
+          started_at timestamptz not null default now(),
+          finished_at timestamptz,
+          outcome text check (outcome in (${sql.join(LIVE_SEARCH_OUTCOMES.map((outcome) => sql.lit(outcome)))})),
+          latency_ms double precision,
+          cost_usd double precision
+        )`.execute(db);
+      await sql`create index search_key_started on live.search (key_id, started_at)`.execute(db);
+
+      await sql`
+        create function live.key_works(p_key_hash bytea) returns boolean
+        language sql stable security definer set search_path = '' as $$
+          select exists (select from live.access_key where key_hash = p_key_hash and active)
+        $$`.execute(db);
+
+      // Checks the key and its limits and logs the search in one step, before anything is spent.
+      // Locking the key's row makes searches of one key that start at the same moment take turns,
+      // so they cannot both see room under a limit. A refusal names no reason when the key is
+      // unknown or revoked, so the two cannot be told apart. The day is counted in UTC. A search
+      // still unfinished after five minutes, longer than the site lets a search run, no longer
+      // counts as running: the function running it was killed before it could log its end.
+      await sql`
+        create function live.start_search(p_key_hash bytea, p_query text)
+        returns table (search_id integer, label text, refusal text)
+        language plpgsql security definer set search_path = '' as $$
+        declare
+          v_key live.access_key;
+          v_today integer;
+          v_running integer;
+          v_refusal text;
+          v_id integer;
+        begin
+          select * into v_key from live.access_key as k where k.key_hash = p_key_hash for update;
+          if not found or not v_key.active then
+            return query select null::integer, null::text, 'refused'::text;
+            return;
+          end if;
+          select
+            count(*) filter (where s.started_at >= (date_trunc('day', now() at time zone 'UTC') at time zone 'UTC')),
+            count(*) filter (where s.outcome is null and s.started_at > now() - interval '5 minutes')
+          into v_today, v_running
+          from live.search as s
+          where s.key_id = v_key.id and s.outcome is distinct from 'over_daily_limit' and s.outcome is distinct from 'too_many_at_once';
+          if v_today >= v_key.daily_limit then
+            v_refusal := 'over_daily_limit';
+          elsif v_running >= v_key.at_once_limit then
+            v_refusal := 'too_many_at_once';
+          end if;
+          insert into live.search (key_id, query, outcome, finished_at)
+            values (v_key.id, p_query, v_refusal, case when v_refusal is null then null else now() end)
+            returning id into v_id;
+          return query select v_id, v_key.label, v_refusal;
+        end
+        $$`.execute(db);
+
+      // Logs how a running search ended. Each search ends once.
+      await sql`
+        create function live.finish_search(p_search_id integer, p_outcome text, p_latency_ms double precision, p_cost_usd double precision)
+        returns void
+        language plpgsql security definer set search_path = '' as $$
+        begin
+          update live.search
+            set outcome = p_outcome, finished_at = now(), latency_ms = p_latency_ms, cost_usd = p_cost_usd
+            where id = p_search_id and outcome is null;
+          if not found then
+            raise exception 'Search % is not running', p_search_id;
+          end if;
+        end
+        $$`.execute(db);
+
+      // The spend ledger gains a budget per UTC day for a job, which live search uses beside its
+      // budget for all time, and settling becomes a function too. Both run with their owner's
+      // rights so bench_live can use the ledger without any right on its table. A reservation is
+      // settled once: settling it again at the same cost, as a retry after a lost reply does,
+      // changes nothing, and any other change is refused.
+      await sql`drop function reserve_spend(text, text, text, double precision, double precision, double precision)`.execute(db);
+      await sql`
+        create function reserve_spend(
+          p_provider text,
+          p_job text,
+          p_model text,
+          p_max_cost_usd double precision,
+          p_provider_cap_usd double precision,
+          p_job_budget_usd double precision,
+          p_job_day_budget_usd double precision
+        ) returns table (
+          reservation_id integer, provider_spent_usd double precision, job_spent_usd double precision, job_spent_today_usd double precision
+        )
+        language plpgsql security definer set search_path = '' as $$
+        declare
+          v_provider_spent double precision;
+          v_job_spent double precision;
+          v_job_spent_today double precision;
+          v_id integer;
+        begin
+          perform pg_advisory_xact_lock(hashtext('reserve_spend'));
+          select coalesce(sum(coalesce(s.cost_usd, s.reserved_usd)), 0) into v_provider_spent
+            from public.spend s where s.provider = p_provider;
+          select coalesce(sum(coalesce(s.cost_usd, s.reserved_usd)), 0),
+              coalesce(sum(coalesce(s.cost_usd, s.reserved_usd)) filter (
+                where s.created_at >= (date_trunc('day', now() at time zone 'UTC') at time zone 'UTC')), 0)
+            into v_job_spent, v_job_spent_today
+            from public.spend s where s.job = p_job;
+          if (p_provider_cap_usd is null or v_provider_spent + p_max_cost_usd <= p_provider_cap_usd)
+             and v_job_spent + p_max_cost_usd <= p_job_budget_usd
+             and (p_job_day_budget_usd is null or v_job_spent_today + p_max_cost_usd <= p_job_day_budget_usd) then
+            insert into public.spend (provider, job, model, reserved_usd)
+              values (p_provider, p_job, p_model, p_max_cost_usd)
+              returning id into v_id;
+          end if;
+          return query select v_id, v_provider_spent, v_job_spent, v_job_spent_today;
+        end
+        $$`.execute(db);
+      await sql`
+        create function settle_spend(p_reservation_id integer, p_cost_usd double precision) returns void
+        language plpgsql security definer set search_path = '' as $$
+        begin
+          update public.spend set cost_usd = p_cost_usd, settled_at = now()
+            where id = p_reservation_id and (settled_at is null or cost_usd = p_cost_usd);
+          if not found then
+            raise exception 'Reservation % does not exist or was settled at another cost', p_reservation_id;
+          end if;
+        end
+        $$`.execute(db);
+
+      // 0002 made new functions executable by nobody until granted, Supabase's API roles included.
+      await sql`grant usage on schema live to bench_live`.execute(db);
+      await sql`grant execute on function live.key_works(bytea) to bench_live`.execute(db);
+      await sql`grant execute on function live.start_search(bytea, text) to bench_live`.execute(db);
+      await sql`
+        grant execute on function live.finish_search(integer, text, double precision, double precision) to bench_live`.execute(db);
+      await sql`
+        grant execute on function reserve_spend(text, text, text, double precision, double precision, double precision, double precision)
+        to bench_live`.execute(db);
+      await sql`grant execute on function settle_spend(integer, double precision) to bench_live`.execute(db);
     },
   },
 };
