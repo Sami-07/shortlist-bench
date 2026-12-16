@@ -30,9 +30,14 @@ export const CheckSettings = z
   });
 export type CheckSettings = z.infer<typeof CheckSettings>;
 
+// maxTokens is the most a reply may use, and what the spend ledger reserves for it. Measured in
+// December 2026: Haiku's longest of about 1,000 replies was 2,643 tokens, Sonnet's longest of 79
+// was 692 (Sonnet rarely thinks here, but has fewer replies measured, so a wider margin). The
+// slowest output seen, about 170 tokens a second on Haiku and 94 on Sonnet, writes either limit
+// in about 30 seconds, well inside the request timeout.
 export const CHECK_SETTINGS = {
-  haiku: { model: "claude-haiku-5-5", effort: "medium", thinking: "adaptive", maxTokens: 8_000 },
-  sonnet: { model: "claude-sonnet-5-5", effort: "medium", thinking: "adaptive", maxTokens: 8_000 },
+  haiku: { model: "claude-haiku-5-5", effort: "medium", thinking: "adaptive", maxTokens: 5_000 },
+  sonnet: { model: "claude-sonnet-5-5", effort: "medium", thinking: "adaptive", maxTokens: 3_000 },
 } as const satisfies Record<string, CheckSettings>;
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
