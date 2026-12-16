@@ -55,6 +55,7 @@ try {
     `Embedded ${report.embedded} texts, ${report.tokens} tokens, ${usd(report.costUsd)} at list price; ` +
       `the embed job has spent ${usd(await jobSpentUsd(db, job.name))} in all.`,
   );
+  if (personIds === null) console.log(`Deleted ${report.removed} embeddings of texts no chunk holds any more.`);
 } finally {
   await db.destroy();
 }

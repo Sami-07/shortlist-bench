@@ -83,4 +83,18 @@ describe("embedding chunks", () => {
     expect(report.embedded).toBe(0);
     expect(result.people[0]?.personId).toBe(1);
   });
+
+  it("deletes, once everyone is embedded, the embeddings of texts no chunk holds any more", async () => {
+    await owner.insertInto("visible.chunk").values({ person_id: 1, kind: "note", note_seq: 1, body: "Amara Okafor · VP Sales · note · 2026\nOpen to Lisbon." }).execute();
+    const voyage = voyageClient({ fetch: fakeVoyage().fetch, apiKey: "k", ledger: owner, job, tier: "1" });
+    await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
+    await owner.deleteFrom("visible.chunk").where("kind", "=", "note").execute();
+    const stored = async () => (await owner.selectFrom("visible.chunk_embedding").select("body_hash").execute()).length;
+
+    expect(await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: [1] })).toMatchObject({ removed: 0 });
+    expect(await stored()).toBe(5);
+
+    expect(await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null })).toMatchObject({ embedded: 0, removed: 1 });
+    expect(await stored()).toBe(4);
+  });
 });

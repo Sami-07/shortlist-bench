@@ -4,12 +4,13 @@ import { voyageCostUsd } from "./prices";
 import { usd } from "./spend";
 import { EMBEDDING_MODEL, estimateTokens, VOYAGE_TIERS, type Voyage } from "./voyage";
 
-export type EmbedReport = { embedded: number; alreadyEmbedded: number; tokens: number; costUsd: number };
+export type EmbedReport = { embedded: number; alreadyEmbedded: number; tokens: number; costUsd: number; removed: number };
 
 // Embeds the text of every chunk of these people (null: everyone) that has no embedding yet, and
 // stores each by the SHA-256 of its text, a batch at a time. Safe to stop and run again: a
 // finished batch is never paid for twice, and the same text under any chunk id shares one
-// embedding, so chunks the notes job stores again under new ids keep theirs.
+// embedding, so chunks the notes job stores again under new ids keep theirs. Embedding everyone
+// then deletes the embeddings of texts no chunk holds any more, which Vector would still score.
 export async function embedChunks(
   { db, voyage, log }: { db: Kysely<Database>; voyage: Voyage; log: (line: string) => void },
   { personIds }: { personIds: number[] | null },
@@ -27,7 +28,7 @@ export async function embedChunks(
     `.execute(db),
   );
   const pending = rows.filter((row) => !row.embedded);
-  const report: EmbedReport = { embedded: 0, alreadyEmbedded: rows.length - pending.length, tokens: 0, costUsd: 0 };
+  const report: EmbedReport = { embedded: 0, alreadyEmbedded: rows.length - pending.length, tokens: 0, costUsd: 0, removed: 0 };
 
   const batches = voyage.embeddingBatches(pending, (row) => row.body);
   const planned = pending.reduce((sum, row) => sum + estimateTokens(row.body), 0);
@@ -65,6 +66,18 @@ export async function embedChunks(
       `Batch ${i + 1} of ${batches.length}: ${batch.length} texts, ${call.inputTokens} tokens, ${usd(call.costUsd)}; ` +
         `${report.embedded} of ${pending.length} done, ${report.tokens} tokens and ${usd(report.costUsd)} so far`,
     );
+  }
+
+  if (personIds === null) {
+    const { numDeletedRows } = await retryOnLostConnection(() =>
+      db
+        .deleteFrom("visible.chunk_embedding as embedding")
+        .where(({ not, exists, selectFrom }) =>
+          not(exists(selectFrom("visible.chunk_search as chunk").whereRef("chunk.body_hash", "=", "embedding.body_hash"))),
+        )
+        .executeTakeFirst(),
+    );
+    report.removed = Number(numDeletedRows);
   }
   return report;
 }
