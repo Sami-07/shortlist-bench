@@ -186,6 +186,52 @@ Sources: [pricing](https://docs.voyageai.com/docs/pricing),
   15 million tokens, under 8% of the 200 million.
 - The ledger records Voyage at list price so cost-per-search numbers are honest, but Voyage has no cap in code.
 
+**Checked again on 2026-12-16, with live calls.** Sources as above, plus
+[rate limits (MongoDB-hosted Voyage docs)](https://www.mongodb.com/docs/voyageai/management/rate-limits/).
+
+- **This account has no payment method, so it is limited to 3 requests and 10,000 tokens a minute.** The docs give
+  no figure for that case; every API response carries an `x-api-warning` header saying so, and a fourth request within
+  the same minute got HTTP 429. The same header says the free tokens still apply after a payment method is added.
+  Usage Tier 1 (a payment method added) allows 2,000 requests a minute for both models, 8M tokens a minute for
+  `voyage-4` and 2M for `rerank-3`. No rate-limit headers are returned. The code paces itself to the tier it is told
+  (`--voyage-tier free` or `1`, default `free`), one pacer for both models, and waits out a 429 with backoff.
+- **Embeddings come back at unit length** (measured norm 1.0000 at 512 dimensions; the docs do not say), so cosine
+  similarity and dot product agree. A reply is `{object, data: [{object, embedding, index, text}], model, usage:
+  {total_tokens}}`. Two one-word queries were reported as 0 tokens; the ledger records what Voyage reports.
+- **Tokens per byte, measured on this firm's chunks:** 3.06 bytes a token for profile chunks (years, names, dots),
+  4.0 for past-search lines and 4.27 for notes. Requests are planned at 3 bytes a token so they stay under a limit;
+  the ledger reserves one token per byte, plus 8 per input, as the most a call can cost.
+- `rerank-3`'s limits (32,000-token context, 8,000-token query, 1,000 documents, 600,000 tokens a request) are on the
+  reranker page; the reranker API reference listed only `rerank-2.5` and older on this date. A reply is `{object,
+  data: [{relevance_score, index}] (best first), model, usage: {total_tokens}}`.
+- **The full index needs a payment method.** The firm's chunk text is about 41 MB (20,000 profile chunks of 412 bytes
+  on average, 3,713 past-search lines of 152 and 60,555 notes of 533), about 10.5 million tokens at the measured mix:
+  about $0.63 at list price, billed $0 inside the 200 million free tokens. At 10,000 tokens a minute that takes about
+  17.5 hours; at Tier 1, about 6 minutes of pacing plus request time. Hybrid + rerank sends Voyage about 70,000 tokens
+  a search (100 people's whole records), so on the free tier a single search waits about 7 minutes for the limit.
+
+## Vectors in the database
+
+**`halfvec(512)`: 512 dimensions of `voyage-4`, stored as 16-bit floats.** The second measurement of database size
+(the 63 MB firm, scaled to 84,300 chunks with notes stored once) puts the whole database at about 325 MB at 512
+dimensions, inside Supabase's free 500 MB, so the 104 MB that 256 dimensions would save is not needed, and their
+unmeasured cost in quality is not paid. `halfvec` takes `2 x 512 + 8` = 1,032 bytes a vector against 2,056 for
+32-bit `vector`, and pgvector indexes it with HNSW and `halfvec_cosine_ops`
+([pgvector](https://github.com/pgvector/pgvector)).
+
+**Embeddings are keyed by their text, not by chunk.** `visible.chunk_embedding` holds one row per distinct chunk
+text: the SHA-256 of the text as UTF-8, and its vector. A search joins chunks to it on
+`sha256(convert_to(body, 'UTF8'))`. The notes job deletes and stores again a person's notes, and at its end every note
+chunk under new ids; a note whose text did not change keeps its embedding with no new call, and a rewritten note
+simply has none until `pnpm embed` runs again. A text no chunk holds any more keeps its row. Next to keeping the
+vector in `visible.chunk`, this costs about 33 bytes a row for the hash and a 5 MB primary key at 84,300 texts, and
+it leaves `visible.chunk` unaltered.
+
+**Not built yet, for the full index:** the HNSW index on `chunk_embedding`, which pgvector advises building after the
+data is loaded, and an index on `sha256(convert_to(body, 'UTF8'))` over `visible.chunk`, without which a search over
+the whole firm hashes every chunk's text. On the 200-person sample the search is exact over about 900 chunks. Both
+are left to the full index, where their build time and the search's latency can be measured.
+
 ## Supabase
 
 Sources: [pricing](https://supabase.com/pricing),

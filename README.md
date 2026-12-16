@@ -14,7 +14,8 @@ pnpm db:migrate                     # brings the database schema up to date
 pnpm db:logins                      # creates the pipeline and site logins and writes their URLs to .env.local
 pnpm check                          # tests every provider and reports each as working or failing
 pnpm generate --size 200            # writes a fictional firm of 200 people and its answer keys
-pnpm bench                          # runs every brief through every pipeline and saves a scored run
+pnpm embed --sample --budget 0.05   # embeds the sample's chunks with Voyage
+pnpm bench --budget 0.10            # runs every brief through every pipeline and saves a scored run
 pnpm bench:publish <run id>         # makes that run the one the site shows
 ```
 
@@ -41,7 +42,8 @@ copy the Secret Key. Hive has no free endpoint for checking a key, so `pnpm chec
 | `pnpm notes (--sample \| --all \| --people 3,5,8) --budget D [--rewrite]` | Writes the planned recruiter notes with DeepSeek V4.1 Flash on Hive, checks each person's notes with a word scan and a blind reading by the same model, writes again any that fail, and stores them as chunks. `D` is the most the notes job may spend in total. Safe to stop and run again (see below) |
 | `pnpm notes:eval --budget D [--haiku]` | Measures how many known errors the blind reading and the word scan catch, and how many right notes they reject, on a fixed set of notes. `D` is the most this job may spend in total. With `--haiku` it measures the Haiku spot check instead, on the notes with a wrong, lost or added fact and the right ones, and `D` is the most the spot check may spend in total |
 | `pnpm notes:check (--sample \| --people 3,5,8) --budget D --spot N --out page.html [--picks picks.json]` | Checks stored notes with the word scan and, on a fixed random N of them, the Haiku spot check, reports how often people were written again and why, measures tokens and cost, and writes a page for reading them |
-| `pnpm bench` | Runs every brief through every pipeline, scores each against its answer key and saves the run with its settings, results, latency and cost |
+| `pnpm embed (--sample \| --all \| --people 3,5,8) --budget D [--voyage-tier free\|1]` | Embeds with Voyage every chunk text of those people that has no embedding yet, after printing the projected tokens, cost and time. `D` is the most the embed job may spend in total, at list price. Safe to stop and run again |
+| `pnpm bench [--set dev\|test] [--family N] [--pipeline keyword,vector,hybrid,hybrid_rerank] [--sample] [--budget D] [--voyage-tier free\|1]` | Runs the chosen briefs (default all) through the chosen pipelines (default all), scores each against its answer key and saves the run with its settings, results, latency, token usage and cost. `--sample` searches only the 200 people of the notes sample. `D`, the most the bench may spend in total, is needed when a pipeline calls Voyage |
 | `pnpm bench:publish <run id>` | Makes a finished run the published run, the only one the Results page shows |
 
 ## Spend limits
@@ -219,13 +221,41 @@ visible details, one chunk per past-search line, and one chunk per written note.
 match almost nobody; `ts_rank` then ranks people who match more of the words, more often, first. A person scores their
 best chunk plus 10% for each other matching chunk. The full-text index is on an expression, so the text is stored once.
 
-**Pipeline interface.** Every pipeline is called through `search()` in `src/lib/pipelines.ts`: a pipeline name, a query
-and a limit in; ranked people, latency and usage out.
+**Vector pipeline.** Every chunk is embedded once with Voyage's `voyage-4` at 512 dimensions and stored as a 16-bit
+`halfvec`, keyed by the SHA-256 of its text, so a chunk stored again under a new id, as the notes job does, keeps its
+embedding (the size and the key are explained in [docs/providers.md](docs/providers.md)). A search embeds the
+recruiter's sentence as a query and scores every chunk by cosine similarity. People are scored the way Keyword scores
+them: their best chunk, plus 10% for each other chunk that matches, where a chunk matches when its similarity is at
+least `MATCH_SIMILARITY` in `src/lib/pipelines.ts`, set on the dev set. `pnpm embed` is resumable: it embeds only texts
+with no embedding yet, a batch at a time, so a stopped run carries on and a second run pays nothing.
+
+**Hybrid pipeline.** Keyword's and Vector's rankings of people fused with reciprocal rank fusion in one database
+function: each person scores 1 / (60 + rank) in each of the two rankings, over each one's top 200, and the sums are
+ranked. Rank fusion needs no tuning between the two very different scores; 60 is the constant from the paper that
+introduced it.
+
+**Hybrid + rerank pipeline.** Hybrid's top 100 people, reordered by Voyage's `rerank-3` reading each person's whole
+visible record (every chunk of theirs: profile, past searches, then notes) against the sentence. Reordering inside the
+top 100 cannot change recall in the top 100; it can only move answer-key people into the top 10 and top 30.
+
+Search runs as functions in the `visible` schema (`keyword_people`, `vector_people`, `hybrid_people`), each granted to
+the pipeline login by name and running with its rights, so they read the visible record and nothing else.
+
+**Pipeline interface.** Every pipeline is called through `search()` in `src/lib/pipelines.ts`: a pipeline name, a query,
+a limit and optionally the people to search in, plus a Voyage client for the pipelines that need one; ranked people,
+latency and usage out. Usage lists every paid call with its tokens, cost and time, and each goes through the spend
+ledger.
 
 **Scores.** Recall in the top 100 is the share of the answer key in a pipeline's top 100. Precision in the top 10 and
 top 30 is the share of those places held by answer-key people; a shorter list counts its empty places as misses.
-Latency is end to end on the machine running the benchmark, after the connection is open. A run stores its settings
-(code commit, firm seed and size, briefs, pipelines), every brief's scores, latency, cost and ranking. Only a finished
+Latency is end to end on the machine running the benchmark, after the connection is open, less any time spent waiting
+for Voyage's rate limit, which depends on the account's tier and not on the pipeline. A run stores its settings (code
+commit, firm seed and size, the people searched, briefs, pipelines), every brief's scores, latency, cost, each paid
+call's tokens, cost and time, and the ranking. A run with `--sample` searches only the 200 people of the notes sample
+in every pipeline, scores against the part of each answer key among them, saves their ids as `people` in its settings,
+and refuses a brief with nobody from its answer key among them. The sample holds at least 6 matches and 4 planted
+near-misses of every dev brief out of only 200 people, so its scores are far easier than the full firm's and are for
+comparing pipelines only. Only a finished
 run can be published, and the database allows at most one published run.
 
 **Results page.** It reads the published run on every request through the `bench_site` login, so a newly published run
