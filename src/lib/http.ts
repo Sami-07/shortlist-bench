@@ -15,6 +15,14 @@ export type RetryOptions = {
 
 export const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+// What Node's fetch throws when a request got no answer: a TimeoutError from AbortSignal.timeout(),
+// "fetch failed" when the connection could not be made or dropped before the reply, and
+// "terminated" when it dropped during the reply.
+export function isLostRequest(error: unknown): boolean {
+  if (error instanceof DOMException) return error.name === "TimeoutError";
+  return error instanceof TypeError && (error.message === "fetch failed" || error.message === "terminated");
+}
+
 // POSTs a JSON body, waiting and trying again on the statuses `retryOn` accepts, as long as the
 // provider's retry-after (capped) or an exponential backoff says. Returns the last status and body,
 // and rateLimitedMs: the time spent on attempts refused with 429 and the waits after them.

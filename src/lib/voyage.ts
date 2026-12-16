@@ -1,7 +1,7 @@
 import type { Kysely } from "kysely";
 import { z } from "zod";
 import type { Database } from "./db";
-import { postWithRetry, wait } from "./http";
+import { isLostRequest, postWithRetry, wait } from "./http";
 import { voyageCostUsd, type VoyageModel } from "./prices";
 import { paidCall, type Job, type ProviderCall } from "./spend";
 
@@ -34,6 +34,8 @@ const REQUEST_SHARE_OF_MINUTE = 0.9;
 // plus this much per input for anything Voyage adds.
 const TOKENS_ADDED_PER_INPUT = 8;
 const REQUEST_TIMEOUT_MS = 60_000;
+// A request that times out or loses its connection is sent again, up to this many times in all.
+const REQUEST_ATTEMPTS = 3;
 const MINUTE_MS = 60_000;
 // Voyage's minute need not line up with ours, so a wait for the window runs this much longer.
 const WINDOW_MARGIN_MS = 1_000;
@@ -100,36 +102,54 @@ export function voyageClient({ fetch, apiKey, ledger, job, tier, sleep = wait, n
     plan: { estimatedTokens: number; maxTokens: number },
   ): Promise<{ value: T; call: ProviderCall }> => {
     const started = now();
-    const entry = await pace(plan.estimatedTokens);
-    const { value, latencyMs } = await paidCall(ledger, job, { provider: "voyage", model, maxCostUsd: voyageCostUsd(model, plan.maxTokens) }, async () => {
-      const posted = now();
-      const response = await postWithRetry(fetch, `https://api.voyageai.com/v1/${path}`, { authorization: `Bearer ${apiKey}` }, JSON.stringify(body), {
-        retries: 6,
-        retryOn: (status) => status === 429 || status >= 500,
-        timeoutMs: REQUEST_TIMEOUT_MS,
-        sleep,
-        now,
-      });
-      // The provider's time only: what it refused with 429 is our rate limit, not the pipeline.
-      const latencyMs = now() - posted - response.rateLimitedMs;
-      if (response.status !== 200) throw new Error(`Voyage ${model} answered HTTP ${response.status}: ${response.text.slice(0, 300)}`);
-      const parsed = schema.parse(JSON.parse(response.text));
-      return { value: { value: parsed, latencyMs }, costUsd: voyageCostUsd(model, parsed.usage.total_tokens) };
-    });
-    const tokens = value.usage.total_tokens;
-    entry.tokens = tokens;
-    return {
-      value,
-      call: {
-        provider: "voyage",
-        model,
-        inputTokens: tokens,
-        outputTokens: 0,
-        costUsd: voyageCostUsd(model, tokens),
-        latencyMs,
-        excludedMs: now() - started - latencyMs,
-      },
-    };
+    // The provider's time on attempts that got no answer. It stays in latency: the provider lost it.
+    let lostMs = 0;
+    for (let attempt = 1; ; attempt++) {
+      const entry = await pace(plan.estimatedTokens);
+      let posted = now();
+      const send = async () => {
+        posted = now();
+        const response = await postWithRetry(fetch, `https://api.voyageai.com/v1/${path}`, { authorization: `Bearer ${apiKey}` }, JSON.stringify(body), {
+          retries: 6,
+          retryOn: (status) => status === 429 || status >= 500,
+          timeoutMs: REQUEST_TIMEOUT_MS,
+          sleep,
+          now,
+        });
+        // The provider's time only: what it refused with 429 is our rate limit, not the pipeline.
+        const latencyMs = now() - posted - response.rateLimitedMs;
+        if (response.status !== 200) throw new Error(`Voyage ${model} answered HTTP ${response.status}: ${response.text.slice(0, 300)}`);
+        const parsed = schema.parse(JSON.parse(response.text));
+        return { value: { value: parsed, latencyMs }, costUsd: voyageCostUsd(model, parsed.usage.total_tokens) };
+      };
+
+      // Each attempt is a paid call of its own, so one that got no answer, which Voyage may still
+      // have billed, stays counted in the ledger at its maximum.
+      let answer: { value: T; latencyMs: number };
+      try {
+        answer = await paidCall(ledger, job, { provider: "voyage", model, maxCostUsd: voyageCostUsd(model, plan.maxTokens) }, send);
+      } catch (error) {
+        if (attempt === REQUEST_ATTEMPTS || !isLostRequest(error)) throw error;
+        lostMs += now() - posted;
+        continue;
+      }
+
+      const tokens = answer.value.usage.total_tokens;
+      entry.tokens = tokens;
+      const latencyMs = lostMs + answer.latencyMs;
+      return {
+        value: answer.value,
+        call: {
+          provider: "voyage",
+          model,
+          inputTokens: tokens,
+          outputTokens: 0,
+          costUsd: voyageCostUsd(model, tokens),
+          latencyMs,
+          excludedMs: now() - started - latencyMs,
+        },
+      };
+    }
   };
 
   // Greedy groups in the order given, each within a request's input count and planned tokens.

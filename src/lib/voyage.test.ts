@@ -62,6 +62,50 @@ describe("the Voyage client", () => {
     expect(calls[3]?.tookMs).toBeGreaterThan(60_000);
   });
 
+  // What Node's fetch throws, as observed on Node 22: an AbortSignal.timeout() that fires, and a
+  // connection dropped before or during the reply.
+  const timedOut = () => new DOMException("The operation was aborted due to timeout", "TimeoutError");
+  const dropped = () => new TypeError("fetch failed");
+
+  it("sends a request again when it times out or its connection drops, keeping the time lost in latency", async () => {
+    const fake = fakeVoyage();
+    let clock = 0;
+    const failures = [timedOut, dropped];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const failure = failures.shift();
+      clock += failure ? 60_000 : 200;
+      if (failure) throw failure();
+      return fake.fetch(input, init);
+    };
+    const voyage = voyageClient({ fetch, apiKey: "k", ledger, job, tier: "1", now: () => clock, sleep: async (ms) => void (clock += ms) });
+
+    const { embeddings, call } = await voyage.embed(["one"], "query");
+
+    expect(embeddings).toHaveLength(1);
+    expect(call.latencyMs).toBe(60_000 + 60_000 + 200);
+    // Each attempt is reserved on its own; Voyage may have billed one that never answered, so
+    // the two lost ones stay counted at their maximum.
+    const spend = await ledger.selectFrom("spend").select(["cost_usd", "reserved_usd"]).orderBy("id").execute();
+    expect(spend.map((row) => row.cost_usd)).toEqual([null, null, call.costUsd]);
+  });
+
+  it("gives up on a request that times out three times, and does not repeat other failures", async () => {
+    let requests = 0;
+    const alwaysTimesOut: typeof globalThis.fetch = async () => {
+      requests++;
+      throw timedOut();
+    };
+    const slow = voyageClient({ fetch: alwaysTimesOut, apiKey: "k", ledger, job, tier: "1" });
+    await expect(slow.embed(["one"], "query")).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(requests).toBe(3);
+
+    requests = 0;
+    const refuses: typeof globalThis.fetch = async () => (requests++, new Response("bad request", { status: 400 }));
+    const refused = voyageClient({ fetch: refuses, apiKey: "k", ledger, job, tier: "1" });
+    await expect(refused.embed(["one"], "query")).rejects.toThrow("HTTP 400");
+    expect(requests).toBe(1);
+  });
+
   it("scores a rerank too large for one free-tier request over several, each document keeping its own score", async () => {
     const fake = fakeVoyage();
     const voyage = voyageClient({ fetch: fake.fetch, apiKey: "k", ledger, job, ...freeTier() });
