@@ -18,7 +18,7 @@ export default function Home() {
         <h2 className="font-medium text-foreground">About the data</h2>
         <p className="mt-2">
           The firm, its people, its companies and its past searches are all invented. The briefs were drafted with an
-          LLM and reviewed by the owner. Who truly matches each brief is decided by code, from facts about each person
+          LLM and reviewed by the author. Who truly matches each brief is decided by code, from facts about each person
           that the search pipelines are never allowed to read.
         </p>
       </section>

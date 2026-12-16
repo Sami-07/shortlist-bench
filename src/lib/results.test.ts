@@ -1,7 +1,7 @@
 import { sql } from "kysely";
 import { describe, expect, it } from "vitest";
 import type { PublishedRun } from "./bench";
-import { formatLatency, formatUsd, MODEL_COMPARISON, readRunExtras, shapeResults, type RunExtras } from "./results";
+import { formatLatency, formatPercent, formatUsd, MODEL_COMPARISON, readRunExtras, shapeResults, type RunExtras } from "./results";
 import { openTestDatabases } from "./test-database";
 
 type Brief = PublishedRun["settings"]["briefs"][number];
@@ -101,7 +101,7 @@ describe("shapeResults", () => {
       },
       {
         family: 2,
-        name: "Only in notes",
+        name: "Evidence only in notes",
         hard: "Relocation, pay or the next role are never on the profile",
         briefs: 1,
         cells: [
@@ -246,5 +246,9 @@ describe("formatting", () => {
   it("writes latency in milliseconds under a second and seconds above", () => {
     expect(formatLatency(887.4)).toBe("887 ms");
     expect(formatLatency(20_123)).toBe("20.1 s");
+  });
+
+  it("never rounds a share above 0% down to 0%, or one below 100% up to 100%", () => {
+    expect([0, 0.004, 0.25, 0.996, 1].map(formatPercent)).toEqual(["0%", "<1%", "25%", ">99%", "100%"]);
   });
 });

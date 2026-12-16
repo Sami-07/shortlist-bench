@@ -6,11 +6,11 @@ import { pipelineLabel } from "./pipelines";
 
 const FAMILIES = new Map<number, { name: string; hard: string }>([
   [1, { name: "Past seat in a time window", hard: "They hold a different job today" }],
-  [2, { name: "Only in notes", hard: "Relocation, pay or the next role are never on the profile" }],
+  [2, { name: "Evidence only in notes", hard: "Relocation, pay or the next role are never on the profile" }],
   [3, { name: "History with our firm", hard: "Needs the firm's past-search records" }],
-  [4, { name: "Current seat", hard: "Some profiles miss the newest job" }],
+  [4, { name: "Stale profile", hard: "Some profiles miss the newest job" }],
   [5, { name: "Title variants", hard: "The same seat is written many ways" }],
-  [6, { name: "Company details", hard: "Needs company facts the record may lack" }],
+  [6, { name: "Company attributes", hard: "Needs company facts the record may lack" }],
 ]);
 
 // The two pipelines that differ only in the model running the criteria check.
@@ -232,7 +232,13 @@ function percentile(p: number, values: number[]): number {
   return sorted[Math.max(0, Math.ceil((p / 100) * sorted.length) - 1)];
 }
 
-export const formatPercent = (share: number) => `${Math.round(share * 100)}%`;
+// A share above 0% never shows as 0%, and one below 100% never as 100%.
+export function formatPercent(share: number): string {
+  const percent = Math.round(share * 100);
+  if (percent === 0 && share > 0) return "<1%";
+  if (percent === 100 && share < 1) return ">99%";
+  return `${percent}%`;
+}
 
 const usdFormat = new Intl.NumberFormat("en-US", {
   style: "currency",

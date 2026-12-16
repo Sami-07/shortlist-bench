@@ -124,7 +124,8 @@ function RunCaveats({ view }: { view: View }) {
         <p>
           It searched only {view.sampledPeople.toLocaleString("en-US")} of the firm&apos;s{" "}
           {view.firmPeople.toLocaleString("en-US")} people, a sample picked to hold matches for every practice brief,
-          so its scores are far easier than the full firm&apos;s and only compare the pipelines with each other.
+          so its scores are far easier than the full firm&apos;s and only compare the pipelines with each other. Each
+          brief&apos;s answer key counts only the people in the sample.
         </p>
       )}
       {view.sampledPeople === null && view.firmPeople < FULL_FIRM_PEOPLE && (
@@ -134,7 +135,10 @@ function RunCaveats({ view }: { view: View }) {
         </p>
       )}
       {view.set === "dev" && (
-        <p>It was scored on the practice briefs used for tuning, not on the test briefs kept back for results.</p>
+        <p>
+          It was scored on the practice briefs, the dev set used for tuning, not on the test briefs kept back for
+          results.
+        </p>
       )}
     </div>
   );
@@ -335,7 +339,7 @@ function BriefList({ view }: { view: View }) {
               {brief.sentence}
             </span>
             <span className="shrink-0 text-muted-foreground tabular-nums">
-              {brief.answerKeySize} people in the answer key
+              {brief.answerKeySize} people in the answer key{view.sampledPeople === null ? "" : " within the sample"}
             </span>
           </li>
         ))}

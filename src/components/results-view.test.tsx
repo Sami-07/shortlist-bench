@@ -86,7 +86,8 @@ describe("the Results page", () => {
   it("says when the run searched only a sample, or was scored on practice briefs", () => {
     const html = renderToStaticMarkup(<ResultsView view={{ ...base, sampledPeople: 200, set: "dev" }} />);
     expect(html).toContain("It searched only 200 of the firm&#x27;s");
-    expect(html).toContain("scored on the practice briefs used for tuning");
+    expect(html).toContain("answer key counts only the people in the sample");
+    expect(html).toContain("practice briefs, the dev set used for tuning");
   });
 
   it("has a diagram row for every pipeline the harness can run", () => {
