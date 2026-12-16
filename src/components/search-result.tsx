@@ -81,7 +81,7 @@ export function RankedPeople({ criteria, checked, people }: { criteria: Criterio
     <>
       <p className="text-muted-foreground">
         {checked.length} {checked.length === 1 ? "person" : "people"} checked, {passing} {passing === 1 ? "meets" : "meet"}{" "}
-        every must-have. The first {people.length} are shown.
+        every must-have.{people.length < checked.length && ` The first ${people.length} are shown.`}
       </p>
       <ol className="mt-6 space-y-6">
         {people.map((person) => {
@@ -171,7 +171,7 @@ function Evidence({ answer }: { answer: CriterionResult }) {
 function PersonRecord({ person, results }: { person: ShownPerson; results: CriterionResult[] }) {
   const marks = quoteMarks(person, results);
   return (
-    <section aria-label={`Full record of ${person.name}`} className="mt-4 space-y-4">
+    <section aria-label={`Full record of ${person.name}`} className="mt-4 space-y-4 rounded-md bg-muted/60 p-4">
       <h5 className="sr-only">Full record of {person.name}</h5>
       {person.parts.map((part) => (
         <div key={part.id}>

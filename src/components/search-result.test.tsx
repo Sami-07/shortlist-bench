@@ -109,10 +109,11 @@ describe("the ranked people", () => {
     expect(shown).toContain("Lars Jensen VP Sales at Company 9 Could not be checked The reply reached its token limit.");
   });
 
-  it("count the people checked and those who meet every must-have", () => {
-    const shown = render([checked(7, 1, { passesMustHaves: true }), checked(9, 2, {}), checked(11, 3, {})]);
-
-    expect(shown).toContain("3 people checked, 1 meets every must-have. The first 2 are shown.");
+  it("count the people checked and those who meet every must-have, and say when only some are shown", () => {
+    expect(render([checked(7, 1, { passesMustHaves: true }), checked(9, 2, {}), checked(11, 3, {})])).toContain(
+      "3 people checked, 1 meets every must-have. The first 2 are shown.",
+    );
+    expect(render([checked(7, 1, {}), checked(9, 2, {})])).toContain("2 people checked, 0 meet every must-have. 1 ");
   });
 
   it("let each person be opened to read their full record", () => {

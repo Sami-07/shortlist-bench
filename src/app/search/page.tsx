@@ -44,7 +44,7 @@ function SearchBox() {
           name="query"
           disabled
           aria-describedby="live-search-note"
-          placeholder="Describe the people you are looking for"
+          placeholder="Who are you looking for?"
           className="min-w-0 flex-1 rounded-md border bg-muted px-3 py-2 text-sm disabled:cursor-not-allowed"
         />
         <button type="submit" disabled className="rounded-md border px-4 py-2 text-sm font-medium text-muted-foreground disabled:cursor-not-allowed">
