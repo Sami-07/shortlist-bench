@@ -16,8 +16,8 @@ const usage =
   "  --all      everyone in the firm\n" +
   "  --budget   the most the notes job may spend in total, across all its runs\n" +
   "  --rewrite  also write again the chosen people whose notes came from an older prompt, or no longer pass the word scan\n" +
-  "  --failed   give the chosen people who used up their ten writes without being accepted ten more, once, after\n" +
-  "             checking their saved writes again with the current checks";
+  "  --failed   give the chosen people who used up their latest round of ten writes without being accepted one\n" +
+  "             more round of ten, after checking their saved writes again with the current checks";
 const { values } = parseArgs({
   options: {
     sample: { type: "boolean", default: false },
@@ -71,7 +71,7 @@ try {
   }
   for (const failure of report.failed) console.log(`FAILED person ${failure.personId}: ${failure.problems.join("; ")}`);
   const retryable = report.failed.filter((failure) => failure.retryable).map((failure) => failure.personId);
-  if (retryable.length > 0) console.log(`Run the same command with --failed to give the ${retryable.length} people who used up their first ten writes ten more, once: ${retryable.join(", ")}.`);
+  if (retryable.length > 0) console.log(`Run the same command with --failed to give the ${retryable.length} people who used up their latest ten writes another round of ten: ${retryable.join(", ")}.`);
   if (report.stale.length > 0) {
     console.log(`${report.stale.length} people have notes written from facts that have since changed: ${report.stale.join(", ")}. Run with --rewrite to write them again.`);
   }

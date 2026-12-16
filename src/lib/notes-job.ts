@@ -82,7 +82,7 @@ export type NotesJobReport = {
   rebuilt: number[];
   unchanged: number;
   // People never accepted, and people skipped because their saved record cannot be used;
-  // retryable when retryFailed can still give them a second round.
+  // retryable when they used up their latest round, so retryFailed can give them another.
   failed: { personId: number; problems: string[]; retryable: boolean }[];
   // People whose stored notes were written from other facts: their plan changed since.
   stale: number[];
@@ -112,8 +112,8 @@ const Attempt = HiveCall.extend({
   problems: z.array(z.string()).optional(),
   // What the first check found, kept when retryFailed checks the write again.
   firstProblems: z.array(z.string()).optional(),
-  // Unset for the first round of writes, 2 for the round retryFailed gives.
-  round: z.literal(2).optional(),
+  // Unset for the first round of writes, then 2, 3 and so on for each round retryFailed gives.
+  round: z.number().int().min(2).optional(),
 });
 export type Attempt = z.infer<typeof Attempt>;
 const RawRecord = z.object({ personId: z.number(), attempts: z.array(Attempt) });
@@ -446,14 +446,16 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
         await retryOnLostConnection(() => saveNotes(db, firm, personId, notes.notes), sleep);
         report.written.push(personId);
       };
-      const firstRound = record.attempts.filter((attempt) => current(attempt) && attempt.round === undefined);
-      const secondRoundStarted = record.attempts.some((attempt) => attempt.promptVersion === PROMPT_VERSION && attempt.inputHash === inputHash && attempt.round === 2);
-      const round: Attempt["round"] = options.retryFailed && firstRound.length >= MAX_ATTEMPTS ? 2 : undefined;
-      // The checks may have changed since the first round, so its rejected writes are checked again,
-      // newest first, before the second round starts: a reading already saved is used, and one is
+      const roundOf = (attempt: Attempt) => attempt.round ?? 1;
+      const tries = record.attempts.filter(current);
+      const latest = Math.max(1, ...tries.map(roundOf));
+      const usedUp = tries.filter((attempt) => roundOf(attempt) === latest).length >= MAX_ATTEMPTS;
+      const round = options.retryFailed && usedUp ? latest + 1 : latest;
+      // The checks may have changed since the earlier rounds, so their rejected writes are checked
+      // again, newest first, before a new round starts: a reading already saved is used, and one is
       // paid for only when the word scan now passes.
-      if (round === 2 && !secondRoundStarted) {
-        for (const attempt of firstRound.reverse()) {
+      if (round > latest) {
+        for (const attempt of tries.reverse()) {
           if (attempt.problems?.length === 0) continue;
           const written = readReply(attempt, input);
           const scanned = written.ok ? scan(input, written.notes) : written.problems;
@@ -468,7 +470,7 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
         // A write paid for but not yet checked, when an earlier run stopped, is checked first.
         let attempt = record.attempts.find((entry) => current(entry) && entry.problems === undefined);
         if (!attempt) {
-          if (record.attempts.filter((entry) => current(entry) && entry.round === round).length >= MAX_ATTEMPTS) break;
+          if (record.attempts.filter((entry) => current(entry) && roundOf(entry) === round).length >= MAX_ATTEMPTS) break;
           // A rewrite of accepted notes is told what the current word scan finds in them.
           const last = record.attempts.filter(current).at(-1);
           // The correction follows the whole first-write prompt, so a rewrite shares its cached
@@ -477,7 +479,7 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
           attempt = await callHive(
             record,
             record.attempts,
-            () => ({ startedAt: new Date(now()).toISOString(), promptVersion: PROMPT_VERSION, inputHash, ...(round ? { round } : {}) }),
+            () => ({ startedAt: new Date(now()).toISOString(), promptVersion: PROMPT_VERSION, inputHash, ...(round > 1 ? { round } : {}) }),
             { system: prompt.system, user: prompt.user + correction(input, last === good ? rescanned : (last?.problems ?? [])) },
             MAX_REPLY_TOKENS,
           );
@@ -489,7 +491,7 @@ export async function runNotesJob(deps: NotesJobDeps, options: NotesJobOptions):
       report.failed.push({
         personId,
         problems: record.attempts.filter(current).map((attempt) => (attempt.problems ?? []).join("; ")),
-        retryable: round === undefined && !secondRoundStarted,
+        retryable: true,
       });
     };
 

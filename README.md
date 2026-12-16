@@ -39,7 +39,7 @@ copy the Secret Key. Hive has no free endpoint for checking a key, so `pnpm chec
 | `pnpm db:migrate` | Brings the database schema up to date |
 | `pnpm db:logins` | Gives the `bench_pipeline` and `bench_site` roles a login with a random password and writes `PIPELINE_DATABASE_URL` and `SITE_DATABASE_URL` to `.env.local`, without printing them. A login whose variable is already set is only checked |
 | `pnpm generate --size N [--seed S]` | Replaces the fictional firm in the database with N people from seed S (default 1), and stores each brief's answer key |
-| `pnpm notes (--sample \| --all \| --people 3,5,8) --budget D [--rewrite] [--failed]` | Writes the planned recruiter notes with DeepSeek V4.1 Flash on Hive, checks each person's notes with a word scan and a blind reading by the same model, writes again any that fail, and stores them as chunks. `D` is the most the notes job may spend in total. `--failed` gives the chosen people who used up their ten writes ten more, once (see below). Safe to stop and run again (see below) |
+| `pnpm notes (--sample \| --all \| --people 3,5,8) --budget D [--rewrite] [--failed]` | Writes the planned recruiter notes with DeepSeek V4.1 Flash on Hive, checks each person's notes with a word scan and a blind reading by the same model, writes again any that fail, and stores them as chunks. `D` is the most the notes job may spend in total. `--failed` gives the chosen people who used up their latest round of ten writes one more round (see below). Safe to stop and run again (see below) |
 | `pnpm notes:eval --budget D [--haiku]` | Measures how many known errors the blind reading and the word scan catch, and how many right notes they reject, on a fixed set of notes. `D` is the most this job may spend in total. With `--haiku` it measures the Haiku spot check instead, on the notes with a wrong, lost or added fact and the right ones, and `D` is the most the spot check may spend in total |
 | `pnpm notes:check (--sample \| --people 3,5,8) --budget D --spot N --out page.html [--picks picks.json]` | Checks stored notes with the word scan and, on a fixed random N of them, the Haiku spot check, reports how often people were written again and why, measures tokens and cost, and writes a page for reading them |
 | `pnpm notes:check --all --budget D --spot N --out flagged.txt` | Checks every stored note with the word scan and a fixed random N of them with the Haiku spot check, prints how many people have all their planned notes, the scan's findings and the share the spot check flags, and lists every flagged note with its facts and the reason in `flagged.txt`. Counts no tokens and draws no page |
@@ -152,13 +152,13 @@ message names the file and says it is safe to delete only if no notes job is run
 prompt, or that no longer pass the current word scan, stay until `--rewrite` asks for them again; notes whose facts
 have changed are reported and never kept silently.
 
-A person whose ten writes all fail is reported and left without notes; a rerun does not pay for them again. With
-`--failed`, each such person among those chosen first has their saved writes checked again with the current checks,
-newest first: one that passes is accepted at no cost, or for the price of its reading when it never had one. What the
-first check found is kept beside the new result. If none passes they get one more round of ten writes, marked as round
-2 in their raw file, each told what was wrong with the write before. Nobody else is written again, and once a second
-round has started the first round is never checked again, so a second round that fails is final: running `--failed`
-again pays nothing for them. Stopping and rerunning carries on the same round.
+A person whose ten writes all fail is reported and left without notes; a rerun does not pay for them again. Each run
+with `--failed` gives each such person among those chosen one more round: first their saved writes from every
+earlier round are checked again with the current checks, newest first, and one that passes is accepted at no cost, or
+for the price of its reading when it never had one. What the first check found is kept beside the new result. If none
+passes they get ten more writes, marked as round 2, 3 and so on in their raw file, each told what was wrong with the
+write before. Nobody else is written again. Stopping and rerunning carries on an unfinished round rather than starting
+another, and only a round that is used up lets the next `--failed` start a new one.
 
 Notes cost money, so `pnpm generate` keeps them: it replaces every other table the generator owns but leaves note
 chunks and the people they belong to, and refuses to run if the new firm would make any stored note wrong (another

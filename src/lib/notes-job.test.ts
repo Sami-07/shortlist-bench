@@ -313,7 +313,7 @@ describe("the notes job", () => {
     expect(again.calls).toHaveLength(0);
   });
 
-  it("with retryFailed, gives a person who used up their writes ten more, once, and leaves everyone else alone", async () => {
+  it("with retryFailed, gives a person whose latest round is used up one more round of ten each time, numbered 2, 3, and leaves everyone else alone", async () => {
     const wrong = () => hiveReply(readings(5, addsAFact));
     expect((await run(fakeHive({}, { 5: Array.from({ length: 10 }, wrong) }).fetch)).failed.map((failure) => failure.personId)).toEqual([5]);
 
@@ -322,12 +322,37 @@ describe("the notes job", () => {
     expect(second.writes(5)).toHaveLength(10);
     expect(second.reads(5)).toHaveLength(10);
     expect(second.calls.every((call) => call.personId === 5)).toBe(true);
-    expect(report.failed.map((failure) => failure.personId)).toEqual([5]);
+    expect(report.failed.map((failure) => [failure.personId, failure.retryable])).toEqual([[5, true]]);
     expect(report.failed[0]?.problems).toHaveLength(20);
 
-    const third = fakeHive();
-    await runNotesJob(deps(third.fetch), { personIds: people, rewrite: false, retryFailed: true, requestsPerSecond: 1000 });
-    expect(third.calls).toHaveLength(0);
+    const third = fakeHive({}, { 5: Array.from({ length: 10 }, wrong) });
+    const again = await runNotesJob(deps(third.fetch), { personIds: people, rewrite: false, retryFailed: true, requestsPerSecond: 1000 });
+    expect(third.writes(5)).toHaveLength(10);
+    expect(third.calls.every((call) => call.personId === 5)).toBe(true);
+    expect(again.failed[0]?.problems).toHaveLength(30);
+    expect((await readRecord(rawDir, 5))?.attempts.map((attempt) => attempt.round ?? 1)).toEqual([...Array(10).fill(1), ...Array(10).fill(2), ...Array(10).fill(3)]);
+
+    const fourth = fakeHive();
+    await run(fourth.fetch);
+    expect(fourth.calls).toHaveLength(0);
+  });
+
+  it("with retryFailed, checks the writes of every earlier round again before the next round starts", async () => {
+    const wrong = () => hiveReply(readings(5, addsAFact));
+    await run(fakeHive({}, { 5: Array.from({ length: 10 }, wrong) }).fetch);
+    await runNotesJob(deps(fakeHive({}, { 5: Array.from({ length: 10 }, wrong) }).fetch), { personIds: people, rewrite: false, retryFailed: true, requestsPerSecond: 1000 });
+    // An older check rejected a first-round write for a reason the current checks no longer find.
+    const record = await readRecord(rawDir, 5);
+    const sixth = record?.attempts[5];
+    if (!record || !sixth?.readings?.[0]?.reply) throw new Error("person 5 has no sixth write");
+    sixth.readings[0].reply.body = await hiveReply(readings(5)).text();
+    sixth.problems = ["note 1: added company: Ashbury Solutions"];
+    await writeFile(join(rawDir, "00005.json"), JSON.stringify(record));
+
+    const again = fakeHive();
+    const report = await runNotesJob(deps(again.fetch), { personIds: people, rewrite: false, retryFailed: true, requestsPerSecond: 1000 });
+    expect(again.calls).toHaveLength(0);
+    expect(report.written).toEqual([5]);
   });
 
   it("with retryFailed, accepts at no cost a saved write that the current checks pass, and writes again only if none does", async () => {
@@ -349,27 +374,23 @@ describe("the notes job", () => {
     expect((await storedNotes()).filter((note) => note.person_id === 5)).toHaveLength(planFor(5).length);
   });
 
-  it("with retryFailed, keeps the first round's problems of each write it checks again, and pays nothing once a second round exists", async () => {
+  it("with retryFailed, keeps the first round's problems of each write it checks again, and carries on a stopped round instead of starting another", async () => {
     const wrong = () => hiveReply(readings(5, addsAFact));
+    const good = () => hiveReply(JSON.stringify(goodNotes(5)));
     const first = await run(fakeHive({}, { 5: Array.from({ length: 10 }, wrong) }).fetch);
     expect(first.failed.map((failure) => [failure.personId, failure.retryable])).toEqual([[5, true]]);
     const before = await readRecord(rawDir, 5);
-    const second = await runNotesJob(deps(fakeHive({}, { 5: Array.from({ length: 20 }, wrong) }).fetch), { personIds: people, rewrite: false, retryFailed: true, requestsPerSecond: 1000 });
-    expect(second.failed.map((failure) => [failure.personId, failure.retryable])).toEqual([[5, false]]);
+    const stopped = fakeHive({ 5: [good(), good(), good(), good(), new Response("no credit", { status: 405 })] }, { 5: Array.from({ length: 4 }, wrong) });
+    const second = await runNotesJob(deps(stopped.fetch), { personIds: [5], rewrite: false, retryFailed: true, requestsPerSecond: 1000 });
+    expect(second.stopped?.message).toContain("out of credit");
     const after = await readRecord(rawDir, 5);
     expect(after?.attempts.slice(0, 10).map((attempt) => attempt.firstProblems)).toEqual(before?.attempts.map((attempt) => attempt.problems));
 
-    // A first-round write an older word scan rejected, never read back, would need a paid reading.
-    const record = await readRecord(rawDir, 5);
-    const fourth = record?.attempts[3];
-    if (!record || !fourth) throw new Error("person 5 has no fourth write");
-    fourth.readings = [];
-    fourth.problems = ["note 1: added company: Ashbury Solutions"];
-    await writeFile(join(rawDir, "00005.json"), JSON.stringify(record));
-    const third = fakeHive();
-    const report = await runNotesJob(deps(third.fetch), { personIds: people, rewrite: false, retryFailed: true, requestsPerSecond: 1000 });
-    expect(third.calls).toHaveLength(0);
+    const resumed = fakeHive({}, { 5: Array.from({ length: 10 }, wrong) });
+    const report = await runNotesJob(deps(resumed.fetch), { personIds: [5], rewrite: false, retryFailed: true, requestsPerSecond: 1000 });
+    expect(resumed.writes(5)).toHaveLength(6);
     expect(report.failed.map((failure) => failure.personId)).toEqual([5]);
+    expect((await readRecord(rawDir, 5))?.attempts.filter((attempt) => attempt.reply?.status === 200).map((attempt) => attempt.round ?? 1)).toEqual([...Array(10).fill(1), ...Array(10).fill(2)]);
   });
 
   it("with rewrite and retryFailed, never takes acceptance away from a write it accepted", async () => {
