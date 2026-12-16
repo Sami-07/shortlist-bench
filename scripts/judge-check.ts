@@ -194,7 +194,7 @@ try {
         }
       };
       await Promise.all(Array.from({ length: HIVE_CONCURRENCY }, worker));
-      if (hive.stopped) throw hive.stopped;
+      if (hive.stopped) quit(`Stopped: ${hive.stopped.message}\nEvery answered call is saved in ${FOLDER}/${jobName}/; run the same command again to go on.`);
     }
 
     const pairs: JudgedPair[] = chosen.flatMap((judgeCase) => {

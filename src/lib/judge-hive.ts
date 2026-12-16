@@ -9,10 +9,11 @@ import { renderRecord, type VisibleRecord } from "./visible-record";
 // prompt asks for json in words and json mode is on; the reply is then read exactly as the criteria
 // check reads Claude's, so a pass still needs its quote in the record.
 
-// Room for the answer; Hive does not say whether thinking counts inside it, so it is kept above
-// the thinking cap plus a long answer.
-export const JUDGE_HIVE_MAX_TOKENS = 8_000;
-export const JUDGE_HIVE_THINKING: HiveThinking = { effort: "high", maxTokens: 6_000 };
+// Hive reports thinking inside completion_tokens, so the output cap leaves a long answer room
+// above the thinking cap. The thinking cap is twice the most a trial call thought (5,632 tokens),
+// so it seldom cuts high effort short.
+export const JUDGE_HIVE_MAX_TOKENS = 16_000;
+export const JUDGE_HIVE_THINKING: HiveThinking = { effort: "high", maxTokens: 12_000 };
 
 const REPLY_FORMAT =
   'Reply with only a json object of this form, with one entry for each criterion: {"checks": [{"criterion": 1, "source": "note 2", "quote": "words copied from that part", "pass": true}]}';
