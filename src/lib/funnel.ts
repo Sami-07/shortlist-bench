@@ -63,16 +63,17 @@ export async function funnel(
 ): Promise<FunnelResult> {
   const { query, people } = request;
 
-  // Steps 1 and 2 run as two branches at the same time, and neither waits for the other.
+  // 1. Parse the query and 2. search the two lanes, in two branches at the same time: one parses
+  // the query and searches the structured lane with its criteria, the other embeds the query and
+  // searches the notes lane with it. Neither waits for the other.
   const [structuredBranch, notesBranch] = await Promise.allSettled([
-    // 1. Parse the query into criteria, then search the structured lane with them.
     timed(deps.clock, async (calls) => {
       const { criteria, call } = await deps.parse(query);
       calls.push(call);
       return { criteria, found: await structuredLane(db, criteria, people, settings) };
     }),
-    // 2. Embed the query, then search the notes lane: Hybrid over every chunk for the whole query,
-    // with no filter, so it finds people whose work history is stale or incomplete.
+    // The notes lane is Hybrid over every chunk for the whole query, with no filter, so it finds
+    // people whose work history is stale or incomplete.
     timed(deps.clock, async (calls) => {
       const { embeddings, call } = await deps.voyage.embed([query], "query");
       calls.push(call);
@@ -93,8 +94,8 @@ export async function funnel(
 
     // 4. Rerank the top of the pool; the rest of the pool follows in merged order.
     const top = pool.slice(0, settings.rerankDepth).map((person) => ({ person_id: person.personId }));
-    const reranked = await rerank(db, deps.voyage, query, top, calls);
-    return { reranked: reranked.length, people: [...reranked.map((row) => ({ personId: row.person_id, score: row.score })), ...pool.slice(settings.rerankDepth)] };
+    const reranked = (await rerank(db, deps.voyage, query, top, calls)).map((row) => ({ personId: row.person_id, score: row.score }));
+    return { reranked: reranked.length, people: [...reranked, ...pool.slice(settings.rerankDepth)] };
   });
 
   return {
@@ -162,7 +163,6 @@ function boost(criterion: Criterion, settings: FunnelSettings): RawBuilder<numbe
   return sql<number>`(case when ${rowMatches(criterion)} then ${weight}::float8 ${unknown} else 0::float8 end)`;
 }
 
-// The company record's column for each field of a seat that describes the company.
 const COMPANY_COLUMNS: Partial<Record<CriterionField, RawBuilder<string | null>>> = {
   industry: sql`company.industry`,
   funding_stage: sql`company.stage`,
@@ -172,7 +172,6 @@ const COMPANY_COLUMNS: Partial<Record<CriterionField, RawBuilder<string | null>>
   headquarters: sql`company.hq`,
 };
 
-// Whether a work-history row and its company meet a structured criterion.
 function rowMatches({ field, value }: Criterion): RawBuilder<boolean> {
   if (field === "years") return sql<boolean>`(${sql.join(value.map(heldIn), sql` or `)})`;
   if (field === "function") return sql<boolean>`${TITLE_FUNCTION} = any(${value}::text[])`;
