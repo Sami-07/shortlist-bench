@@ -16,9 +16,10 @@ const PIPELINE_LABELS: Record<PipelineName, string> = {
   funnel: "Funnel retrieval",
 };
 
+export const isPipelineName = (name: string): name is PipelineName => PIPELINE_NAMES.some((known) => known === name);
+
 export function pipelineLabel(name: string): string {
-  const known = PIPELINE_NAMES.find((pipeline) => pipeline === name);
-  return known ? PIPELINE_LABELS[known] : name;
+  return isPipelineName(name) ? PIPELINE_LABELS[name] : name;
 }
 
 export const HYBRID_LANE_DEPTH = 200;

@@ -8,7 +8,7 @@ import { readDatabaseUrl, readProviderEnv } from "../src/lib/env";
 import { generateFirm } from "../src/lib/firm";
 import { queryParser } from "../src/lib/funnel-criteria";
 import { notesSample } from "../src/lib/notes-job";
-import { PIPELINE_NAMES, type PipelineName } from "../src/lib/pipelines";
+import { isPipelineName, PIPELINE_NAMES } from "../src/lib/pipelines";
 import { jobSpentUsd, usd } from "../src/lib/spend";
 import { isVoyageTier, voyageClient } from "../src/lib/voyage";
 
@@ -35,9 +35,8 @@ const { values } = parseArgs({
     "voyage-tier": { type: "string", default: "free" },
   },
 });
-const isPipeline = (name: string): name is PipelineName => PIPELINE_NAMES.some((known) => known === name);
 const requested = values.pipeline?.split(",") ?? [...PIPELINE_NAMES];
-const pipelines = requested.filter(isPipeline);
+const pipelines = requested.filter(isPipelineName);
 const family = values.family === undefined ? null : Number(values.family);
 const resume = values.resume === undefined ? null : Number(values.resume);
 const tier = values["voyage-tier"];
