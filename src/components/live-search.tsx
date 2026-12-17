@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from "react";
-import { CriteriaChips, Part, PersonRow, SearchCost } from "@/components/search-result";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from "react";
+import { CriteriaChips, MissesDivider, Part, PersonRow, SearchCost } from "@/components/search-result";
 import type { ShownPerson } from "@/lib/examples";
 import { formatLatency, formatUsd } from "@/lib/format";
 import type { Criterion } from "@/lib/funnel-criteria";
@@ -215,6 +215,9 @@ export function LiveResult({ search, onMore, summary }: { search: Search; onMore
   // final ranking: those who pass every must-have first, then the rest, each in the ranking's order.
   const passes = (person: ShownPerson) => checks[person.personId]?.passesMustHaves === true;
   const inRanking = people.slice(0, search.merged);
+  // Only a finished ranking is divided: while more people are being checked, who passes is not known.
+  const firstMiss = done && running === null && criteria?.some((criterion) => criterion.mustHave) ? inRanking.filter(passes).length : -1;
+  const unchecked = inRanking.some((person) => checks[person.personId]?.outcome !== "checked");
   const rows = [...inRanking.filter(passes), ...inRanking.filter((person) => !passes(person)), ...people.slice(search.merged)];
   return (
     <article aria-labelledby="live-sentence" className="mt-12 wrap-break-word">
@@ -244,7 +247,10 @@ export function LiveResult({ search, onMore, summary }: { search: Search; onMore
               {done && <Summary criteria={criteria} checks={checks} inRanking={inRanking} remaining={remaining} summary={summary} />}
               <ol id="live-people" className="mt-6 border-t">
                 {rows.map((person, i) => (
-                  <PersonRow key={person.personId} criteria={criteria} rank={i + 1} person={person} result={checks[person.personId] ?? null} />
+                  <Fragment key={person.personId}>
+                    {i === firstMiss && <MissesDivider unchecked={unchecked} />}
+                    <PersonRow criteria={criteria} rank={i + 1} person={person} result={checks[person.personId] ?? null} />
+                  </Fragment>
                 ))}
               </ol>
               {done && remaining > 0 && !search.moreRefused && (

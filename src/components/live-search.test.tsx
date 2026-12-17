@@ -100,6 +100,15 @@ describe("live search's result", () => {
     expect(text(after)).toContain("Each click checks the next 28 people found");
   });
 
+  it("divides a finished ranking where those who meet every must-have end, but not while more people are being checked", () => {
+    const ranking = finished([check(1, "fails"), check(2, "passes")], 30);
+    const divider = "The people below miss at least one must-have.";
+
+    expect(text(render(ranking))).toMatch(new RegExp(`Person 2.*${divider}.*Person 1`));
+    expect(text(render({ ...ranking, running: "more" }))).not.toContain(divider);
+    expect(text(render(finished([check(1, "passes")], 30)))).not.toContain(divider);
+  });
+
   it("says more matches are unlikely once the last 40 people judged miss a must-have, a person not judged counting neither way, and still offers Show more", () => {
     const fails = (from: number, count: number) => Array.from({ length: count }, (_, i) => check(from + i, "fails"));
     const unlikely = "so more matches are unlikely";

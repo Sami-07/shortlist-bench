@@ -167,6 +167,19 @@ describe("the ranked people", () => {
     expect(text(rows[0] ?? "")).toContain("Full record of Amara Okafor Profile VP Sales at Company 7 Location: Austin Note, 2 Mar 2025 Happy to move to Singapore.");
   });
 
+  it("are divided where those who meet every must-have end", () => {
+    const divider = "The people below miss at least one must-have";
+    const passes = { passesMustHaves: true };
+    const preferences = criteria.map((criterion) => ({ ...criterion, mustHave: false }));
+    const noMustHaves = renderToStaticMarkup(<RankedPeople criteria={preferences} checked={[checked(7, 1, {})]} people={[person(7, "Amara Okafor")]} />);
+
+    expect(render([checked(7, 1, passes), checked(9, 2, {})])).toMatch(new RegExp(`Amara Okafor.*${divider}\\..*Lars Jensen`));
+    expect(render([checked(7, 1, {}), checked(9, 2, {})])).toMatch(new RegExp(`${divider}\\..*Amara Okafor`));
+    expect(render([checked(7, 1, passes), checked(9, 2, { outcome: "failed", problem: "no answer" })])).toContain(`${divider} or could not be checked.`);
+    expect(render([checked(7, 1, passes), checked(9, 2, passes)])).not.toContain(divider);
+    expect(noMustHaves).not.toContain(divider);
+  });
+
   it("open the first row and leave the rest closed", () => {
     const html = renderToStaticMarkup(
       <RankedPeople criteria={criteria} checked={[checked(7, 1, {}), checked(9, 2, {})]} people={[person(7, "Amara Okafor"), person(9, "Lars Jensen")]} />,

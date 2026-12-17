@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { EvidenceQuote } from "@/components/evidence-quote";
 import type { ShownPerson } from "@/lib/examples";
 import { FIELD_NAMES, formatLatency, formatUsd, sourceWords, valueWords } from "@/lib/format";
@@ -51,12 +51,15 @@ export function RankedPeople({ criteria, checked, people }: { criteria: Criterio
   if (checked.length === 0) return <p className="text-muted-foreground">The search found nobody to check.</p>;
   const unchecked = checked.filter((person) => person.outcome !== "checked").length;
   const passing = checked.filter((person) => person.passesMustHaves).length;
+  const hasMustHaves = criteria.some((criterion) => criterion.mustHave);
+  // Those who pass come first in the ranking, so the next person is the first who does not.
+  const firstMiss = hasMustHaves ? passing : -1;
   return (
     <>
       <p className="text-muted-foreground">
         {checked.length === 1 ? "1 person was" : `${checked.length} people were`} sent to the criteria check
         {unchecked > 0 && `, and ${unchecked} of them could not be checked`}.{" "}
-        {criteria.some((criterion) => criterion.mustHave)
+        {hasMustHaves
           ? `${passing} ${passing === 1 ? "meets" : "meet"} every must-have.`
           : "The search has no must-haves."}
         {people.length < checked.length && ` The first ${people.length} are shown.`}
@@ -65,10 +68,24 @@ export function RankedPeople({ criteria, checked, people }: { criteria: Criterio
         {people.map((person, i) => {
           const result = checked.find((entry) => entry.personId === person.personId);
           if (!result) throw new Error(`Person ${person.personId} is shown but was not checked`);
-          return <PersonRow key={person.personId} criteria={criteria} rank={result.rank} person={person} result={result} open={i === 0} />;
+          return (
+            <Fragment key={person.personId}>
+              {i === firstMiss && <MissesDivider unchecked={unchecked > 0} />}
+              <PersonRow criteria={criteria} rank={result.rank} person={person} result={result} open={i === 0} />
+            </Fragment>
+          );
         })}
       </ol>
     </>
+  );
+}
+
+// Sits in a ranking between the people who meet every must-have and those who do not.
+export function MissesDivider({ unchecked }: { unchecked: boolean }) {
+  return (
+    <li className="border-b bg-muted px-3 py-2 text-sm font-medium">
+      The people below miss at least one must-have{unchecked && " or could not be checked"}.
+    </li>
   );
 }
 
