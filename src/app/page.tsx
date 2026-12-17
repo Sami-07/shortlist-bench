@@ -17,7 +17,7 @@ export default function HomePage() {
   return (
     <main className="mx-auto w-full max-w-5xl flex-1 px-5 pb-24 sm:px-8">
       <header className="pt-16 sm:pt-24">
-        <p className="text-sm font-medium tracking-wide text-primary">2 minute read</p>
+        <p className="text-sm font-medium tracking-wide text-primary">TL;DR · 2 minute read</p>
         <h1 className="mt-4 max-w-3xl text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
           A test of how well search methods find the right people in a recruiting firm&apos;s own records.
         </h1>
