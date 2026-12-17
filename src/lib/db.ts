@@ -173,7 +173,7 @@ interface LiveTables {
 // How a search that started ended. done: it ran to the end. left: the visitor left before it did.
 // unreadable: its query could not be read into criteria. failed: a provider or the database
 // failed. budget: live search's spending limit stopped it. timed_out: it ran out of time.
-export const LIVE_SEARCH_OUTCOMES = ["done", "left", "unreadable", "failed", "budget", "timed_out"] as const;
+const LIVE_SEARCH_OUTCOMES = ["done", "left", "unreadable", "failed", "budget", "timed_out"] as const;
 export type LiveSearchOutcome = (typeof LIVE_SEARCH_OUTCOMES)[number];
 
 // What each login can see. The database enforces it: see migrations 0003_firm and 0012_live_search.
@@ -215,7 +215,7 @@ export function connectDatabase<DB = Database>(
 // connection it closed or a statement it cancelled. A step that failed this way can be tried again.
 const LOST_MESSAGE = /Connection terminated|timeout exceeded when trying to connect|Query read timeout|not queryable/;
 const LOST_CODES = new Set(["ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EPIPE", "EAI_AGAIN", "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH", "57P01", "57P02", "57P03", "53300", "57014"]);
-export function isLostConnection(error: unknown): boolean {
+function isLostConnection(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const code = "code" in error ? String(error.code) : "";
   return LOST_MESSAGE.test(error.message) || LOST_CODES.has(code) || code.startsWith("08");

@@ -12,7 +12,7 @@ import type { Voyage } from "./voyage";
 export const PIPELINE_NAMES = ["keyword", "vector", "hybrid", "hybrid_rerank", "funnel", "full_funnel_haiku", "full_funnel_sonnet"] as const;
 export type PipelineName = (typeof PIPELINE_NAMES)[number];
 // The full funnels differ only in the model that runs the criteria check.
-export const FULL_FUNNELS = ["full_funnel_haiku", "full_funnel_sonnet"] as const satisfies PipelineName[];
+const FULL_FUNNELS = ["full_funnel_haiku", "full_funnel_sonnet"] as const satisfies PipelineName[];
 export type FullFunnelName = (typeof FULL_FUNNELS)[number];
 export const isFullFunnel = (name: PipelineName): name is FullFunnelName => FULL_FUNNELS.some((full) => full === name);
 const PIPELINE_LABELS: Record<PipelineName, string> = {

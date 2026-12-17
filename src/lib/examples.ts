@@ -39,7 +39,7 @@ export const StoredExample = z.object({
 export type StoredExample = z.infer<typeof StoredExample>;
 
 // How many people of an example's ranking the page shows.
-export const SHOWN_PEOPLE = 20;
+const SHOWN_PEOPLE = 20;
 
 // The first people of the final ranking, with their records exactly as the criteria check read
 // them. Read through the pipeline's login, which cannot read hidden facts.

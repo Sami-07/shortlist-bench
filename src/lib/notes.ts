@@ -193,7 +193,7 @@ export function cityNames(city: City): string[] {
 
 // Small talk is planned per note, so no subject runs through the set. None of these touch a
 // place, a date, work, money or a move.
-export const SMALL_TALK = [
+const SMALL_TALK = [
   "baking sourdough", "road cycling", "a chess habit", "a cat with strong opinions", "a rescue dog", "growing tomatoes",
   "coaching a children's football team", "home espresso gear", "woodworking", "birdwatching", "singing in a choir",
   "indoor climbing", "a podcast they recommended", "a pottery class", "a jazz record collection", "board games",

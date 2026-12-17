@@ -27,12 +27,12 @@ export const HiveCall = z.object({
 export type HiveCall = z.infer<typeof HiveCall>;
 
 // Hive refused the account: out of credit, or the key was rejected. No later call can succeed.
-export class HiveRefusedError extends Error {
+class HiveRefusedError extends Error {
   override name = "HiveRefusedError";
 }
 
 // Hive did not answer for the whole of the longest outage the job waits through.
-export class HiveUnavailableError extends Error {
+class HiveUnavailableError extends Error {
   override name = "HiveUnavailableError";
 }
 

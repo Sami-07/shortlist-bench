@@ -15,7 +15,7 @@ import { PROVIDER_CAP_USD, ProviderCall, spentUsd, usd } from "./spend";
 // in finished runs: pnpm bench --plan. It prints totals only, so it shows nothing about a test brief.
 
 // How many people adaptive review read a brief on the dev briefs, on average (docs/tuning.md).
-export const ADAPTIVE_READ_ON_DEV = 189;
+const ADAPTIVE_READ_ON_DEV = 189;
 // pnpm bench:complete sends its checks in parts of this many people, so the most any one part can
 // reserve stays small beside what is left under the cap.
 export const PART = 50;
