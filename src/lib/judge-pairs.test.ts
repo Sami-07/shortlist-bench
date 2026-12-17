@@ -6,7 +6,7 @@ import type { Criterion } from "./funnel-criteria";
 import { drawJudgeCases, evidencePlace, recordShows } from "./judge-pairs";
 import type { JudgeSearch } from "./judge-searches";
 import type { NoteFact, PlannedNote } from "./note-plan";
-import { fixture } from "./test-firm";
+import { fixture } from "../test-helpers/test-firm";
 
 const must = (field: Criterion["field"], ...value: string[]): Criterion => ({
   kind: ["relocation", "availability", "pay", "next_role", "past_search"].includes(field) ? "semantic" : "structured",

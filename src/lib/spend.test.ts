@@ -5,7 +5,7 @@ import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "./db";
 import { BudgetExceededError, paidCall, spentUsd, type Job } from "./spend";
-import { openCuttableTestDatabase, openTestDatabase } from "./test-database";
+import { openCuttableTestDatabase, openTestDatabase } from "../test-helpers/test-database";
 
 function job(name: string, budgetUsd: number, lines: string[] = []): Job {
   return { name, budgetUsd, log: (line) => lines.push(line) };

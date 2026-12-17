@@ -19,9 +19,9 @@ import { anthropicCostUsd } from "./prices";
 import { readRunExtras, shapeResults } from "./results";
 import { SearchDetail } from "./search-detail";
 import { BudgetExceededError, ProviderCall, usd } from "./spend";
-import { openTestDatabases } from "./test-database";
-import { fixture } from "./test-firm";
-import { fakeVoyage } from "./test-voyage";
+import { openTestDatabases } from "../test-helpers/test-database";
+import { fixture } from "../test-helpers/test-firm";
+import { fakeVoyage } from "../test-helpers/test-voyage";
 import { voyageClient } from "./voyage";
 
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);

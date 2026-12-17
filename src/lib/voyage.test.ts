@@ -2,8 +2,8 @@ import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { Database } from "./db";
-import { openTestDatabase } from "./test-database";
-import { fakeVoyage } from "./test-voyage";
+import { openTestDatabase } from "../test-helpers/test-database";
+import { fakeVoyage } from "../test-helpers/test-voyage";
 import { voyageClient } from "./voyage";
 
 describe("the Voyage client", () => {

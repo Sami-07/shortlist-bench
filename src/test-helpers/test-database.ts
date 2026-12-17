@@ -1,7 +1,7 @@
 import { PGlite, type Transaction } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite-pgvector";
 import { Kysely, PGliteDialect, PostgresAdapter, type CompiledQuery, type Dialect, type Driver } from "kysely";
-import { migrateToLatest, type Database, type LiveDatabase, type PipelineDatabase, type SiteDatabase } from "./db";
+import { migrateToLatest, type Database, type LiveDatabase, type PipelineDatabase, type SiteDatabase } from "../lib/db";
 
 // In-process Postgres with pgvector for tests, so they make no network calls.
 // Pass a directory to keep the data on disk and reopen it later, as a restart would.

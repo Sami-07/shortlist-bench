@@ -7,7 +7,7 @@ import type { Database } from "./db";
 import type { Criterion } from "./funnel-criteria";
 import { JUDGE_HIVE_MAX_TOKENS, JUDGE_HIVE_THINKING, judgeHivePrompt, judgeWithHive, readHiveCheck } from "./judge-hive";
 import { hiveRequest, openHive, type HiveCall } from "./notes-hive";
-import { openTestDatabase } from "./test-database";
+import { openTestDatabase } from "../test-helpers/test-database";
 import type { VisibleRecord } from "./visible-record";
 
 const criteria: Criterion[] = [

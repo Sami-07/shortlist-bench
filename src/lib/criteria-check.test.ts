@@ -4,7 +4,7 @@ import { CHECK_SETTINGS, CheckSettings, checkRequest, liveChecker, maxCheckCostU
 import type { Database } from "./db";
 import type { Criterion } from "./funnel-criteria";
 import { BudgetExceededError } from "./spend";
-import { openTestDatabase } from "./test-database";
+import { openTestDatabase } from "../test-helpers/test-database";
 import type { VisibleRecord } from "./visible-record";
 
 const criteria: Criterion[] = [

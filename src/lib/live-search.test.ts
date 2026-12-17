@@ -8,9 +8,9 @@ import { embedChunks } from "./embed";
 import { generateFirm, writeFirm, type Firm } from "./firm";
 import { LIVE_SEARCH_JOB, linkDailySearches, openLink, openLiveSearch, REFUSALS, readQuery, runLiveSearch, type LiveEvent, type LiveSearchDeps } from "./live-search";
 import { jobSpentUsd } from "./spend";
-import { openTestDatabases } from "./test-database";
-import { fixture } from "./test-firm";
-import { fakeVoyage } from "./test-voyage";
+import { openTestDatabases } from "../test-helpers/test-database";
+import { fixture } from "../test-helpers/test-firm";
+import { fakeVoyage } from "../test-helpers/test-voyage";
 import { voyageClient } from "./voyage";
 
 const QUERY = "fintech engineering leaders";

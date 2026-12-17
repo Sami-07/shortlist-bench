@@ -4,7 +4,7 @@ import { Kysely, PGliteDialect, sql } from "kysely";
 import { describe, expect, it } from "vitest";
 import { runCheck } from "./check";
 import type { Database } from "./db";
-import { openTestDatabase } from "./test-database";
+import { openTestDatabase } from "../test-helpers/test-database";
 
 const KEYS = {
   ANTHROPIC_API_KEY: "sk-ant-test-0123456789",

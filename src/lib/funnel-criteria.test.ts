@@ -2,7 +2,7 @@ import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "./db";
 import { queryParser, QueryParseError } from "./funnel-criteria";
-import { openTestDatabase } from "./test-database";
+import { openTestDatabase } from "../test-helpers/test-database";
 
 // A reply in the shape the Messages API returned for Claude Haiku 5.5 with structured outputs:
 // an empty thinking block, then the JSON as text.

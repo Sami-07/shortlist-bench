@@ -2,7 +2,7 @@ import { sql } from "kysely";
 import { describe, expect, it } from "vitest";
 import type { PublishedRun } from "./bench";
 import { formatPercent, readRunExtras, rPrecision, shapeResults, type ReviewScores, type RunExtras } from "./results";
-import { openTestDatabases } from "./test-database";
+import { openTestDatabases } from "../test-helpers/test-database";
 
 type Brief = PublishedRun["settings"]["briefs"][number];
 type Score = { recall: number; p10: number; p30?: number; latencyMs: number; costUsd: number; keySize?: number };

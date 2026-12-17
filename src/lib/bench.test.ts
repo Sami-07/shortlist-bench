@@ -12,9 +12,9 @@ import type { QueryParser } from "./funnel-criteria";
 import { PIPELINE_NAMES } from "./pipelines";
 import { readRunExtras } from "./results";
 import { CriteriaTruth, SearchDetail } from "./search-detail";
-import { openTestDatabases } from "./test-database";
-import { fixture } from "./test-firm";
-import { fakeVoyage } from "./test-voyage";
+import { openTestDatabases } from "../test-helpers/test-database";
+import { fixture } from "../test-helpers/test-firm";
+import { fakeVoyage } from "../test-helpers/test-voyage";
 import { usd } from "./spend";
 import { voyageClient } from "./voyage";
 

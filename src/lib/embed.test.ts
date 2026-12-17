@@ -6,9 +6,9 @@ import type { Database, PipelineDatabase } from "./db";
 import { embedChunks } from "./embed";
 import { writeFirm } from "./firm";
 import { search } from "./pipelines";
-import { openTestDatabases } from "./test-database";
-import { fixture } from "./test-firm";
-import { fakeVoyage } from "./test-voyage";
+import { openTestDatabases } from "../test-helpers/test-database";
+import { fixture } from "../test-helpers/test-firm";
+import { fakeVoyage } from "../test-helpers/test-voyage";
 import { voyageClient } from "./voyage";
 
 describe("embedding chunks", () => {

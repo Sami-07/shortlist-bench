@@ -14,7 +14,7 @@ import { notesSample, runNotesJob, type NotesJobDeps } from "./notes-job";
 import { readRecord } from "./notes-record";
 import type { NoteReading } from "./notes-reading";
 import { spentUsd } from "./spend";
-import { openCuttableTestDatabase, openTestDatabase } from "./test-database";
+import { openCuttableTestDatabase, openTestDatabase } from "../test-helpers/test-database";
 
 const firm = generateFirm({ seed: 1, size: 12, briefs: BRIEFS });
 const people = [3, 5, 8];

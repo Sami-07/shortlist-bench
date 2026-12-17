@@ -1,6 +1,6 @@
-import type { PersonFacts, Seat } from "./facts";
-import type { Firm } from "./firm";
-import type { VisiblePerson } from "./firm-visible";
+import type { PersonFacts, Seat } from "../lib/facts";
+import type { Firm } from "../lib/firm";
+import type { VisiblePerson } from "../lib/firm-visible";
 
 const person = (id: number, seats: Seat[]): PersonFacts => ({
   id,

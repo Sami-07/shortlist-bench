@@ -4,7 +4,7 @@ import { criteriaTruth, factAgreement, truthFacts } from "./criteria-truth";
 import type { PersonFacts, Seat } from "./facts";
 import type { Criterion } from "./funnel-criteria";
 import type { CheckedPerson, CriterionResult } from "./search-detail";
-import { fixture } from "./test-firm";
+import { fixture } from "../test-helpers/test-firm";
 
 const facts = truthFacts(fixture);
 const person = (seats: Seat[], relocatesTo: PersonFacts["relocatesTo"] = []): PersonFacts => ({

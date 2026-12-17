@@ -7,9 +7,9 @@ import { EXAMPLE_BRIEFS, makeExamples, readExamples, replaceExamples, showPeople
 import { writeFirm } from "./firm";
 import type { QueryParser } from "./funnel-criteria";
 import type { CheckOutcome } from "./search-detail";
-import { openTestDatabases } from "./test-database";
-import { fixture } from "./test-firm";
-import { fakeVoyage } from "./test-voyage";
+import { openTestDatabases } from "../test-helpers/test-database";
+import { fixture } from "../test-helpers/test-firm";
+import { fakeVoyage } from "../test-helpers/test-voyage";
 import { voyageClient } from "./voyage";
 
 // A stored example as the examples command saves it, for one person checked against one criterion.

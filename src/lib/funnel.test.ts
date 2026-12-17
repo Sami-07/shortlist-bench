@@ -11,9 +11,9 @@ import { fullFunnel, REVIEWS, reviewDone } from "./full-funnel";
 import { FUNNEL_SETTINGS, funnel, mergeLanes } from "./funnel";
 import { queryParser, QueryParseError, type Criterion, type QueryParser } from "./funnel-criteria";
 import { search } from "./pipelines";
-import { openTestDatabases } from "./test-database";
-import { fixture } from "./test-firm";
-import { fakeVoyage } from "./test-voyage";
+import { openTestDatabases } from "../test-helpers/test-database";
+import { fixture } from "../test-helpers/test-firm";
+import { fakeVoyage } from "../test-helpers/test-voyage";
 import type { VisibleRecord } from "./visible-record";
 import { voyageClient, type Voyage } from "./voyage";
 

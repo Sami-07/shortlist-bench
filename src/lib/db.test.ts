@@ -5,7 +5,7 @@ import { Migrator } from "kysely/migration";
 import { describe, expect, it } from "vitest";
 import { migrateToLatest, migrations, type Database } from "./db";
 import { PROVIDER_CAP_USD } from "./spend";
-import { openTestDatabases } from "./test-database";
+import { openTestDatabases } from "../test-helpers/test-database";
 
 const RESERVE_SPEND = "reserve_spend('anthropic', 'job', 'model', 0.01, 15, 1)";
 type Limits = { total_usd: number; day_usd: number; anthropic_cap_usd: number };

@@ -10,8 +10,8 @@ import { readMisses, saveMisses, saveMissesAfterRun, workOutMisses } from "./mis
 import { saveNotes } from "./notes-store";
 import type { WrittenNote } from "./notes-write-check";
 import type { CriteriaTruth, SearchDetail } from "./search-detail";
-import { openTestDatabases } from "./test-database";
-import { fixture } from "./test-firm";
+import { openTestDatabases } from "../test-helpers/test-database";
+import { fixture } from "../test-helpers/test-firm";
 import { readRecords } from "./visible-record";
 
 const t1 = BRIEFS.find((brief) => brief.id === "T1");

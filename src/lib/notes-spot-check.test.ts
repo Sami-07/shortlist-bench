@@ -8,7 +8,7 @@ import type { NoteReading } from "./notes-reading";
 import type { NoteInput } from "./notes";
 import { runSpotCheck, spotFindings, type SpotNote } from "./notes-spot-check";
 import { spentUsd } from "./spend";
-import { openTestDatabase } from "./test-database";
+import { openTestDatabase } from "../test-helpers/test-database";
 
 const nothing: NoteReading = {
   jobs: [],

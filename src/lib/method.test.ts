@@ -4,7 +4,7 @@ import type { Database, SiteDatabase } from "./db";
 import { REVIEWS } from "./full-funnel";
 import { loadMethodData, readMethodRun } from "./method";
 import type { CriteriaTruth, SearchDetail } from "./search-detail";
-import { openTestDatabases } from "./test-database";
+import { openTestDatabases } from "../test-helpers/test-database";
 
 // Two people checked on two criteria: person 1 passes both and both are true; person 2 passes the
 // first, which is false, and fails the second, which is true.

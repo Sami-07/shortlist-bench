@@ -5,9 +5,9 @@ import type { Database, PipelineDatabase } from "./db";
 import { generateFirm, writeFirm } from "./firm";
 import { embedChunks } from "./embed";
 import { search } from "./pipelines";
-import { openTestDatabases } from "./test-database";
-import { fixture } from "./test-firm";
-import { fakeVoyage } from "./test-voyage";
+import { openTestDatabases } from "../test-helpers/test-database";
+import { fixture } from "../test-helpers/test-firm";
+import { fakeVoyage } from "../test-helpers/test-voyage";
 import { voyageClient, type Voyage } from "./voyage";
 
 const T1_SENTENCE = "Was VP Engineering at a Series B fintech between 2019 and 2022";

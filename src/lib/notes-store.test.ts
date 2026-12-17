@@ -4,7 +4,7 @@ import { BRIEFS } from "./briefs";
 import type { Database } from "./db";
 import { generateFirm, writeFirm } from "./firm";
 import { saveNotes } from "./notes-store";
-import { openTestDatabase } from "./test-database";
+import { openTestDatabase } from "../test-helpers/test-database";
 
 const firm40 = generateFirm({ seed: 1, size: 40, briefs: BRIEFS });
 const textsFor = (personId: number) =>

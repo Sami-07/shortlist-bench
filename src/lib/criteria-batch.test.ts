@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { batchCheck, type BatchItem } from "./criteria-batch";
 import { CHECK_SETTINGS } from "./criteria-check";
 import type { Database } from "./db";
-import { openTestDatabase } from "./test-database";
+import { openTestDatabase } from "../test-helpers/test-database";
 
 // Lets a test cut a file write half way, as a process killed mid-write or a full disk would.
 const cut = vi.hoisted(() => ({ when: null as ((path: string, data: string) => boolean) | null }));

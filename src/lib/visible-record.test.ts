@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { BRIEFS } from "./briefs";
 import { writeFirm } from "./firm";
-import { openTestDatabases } from "./test-database";
-import { fixture } from "./test-firm";
+import { openTestDatabases } from "../test-helpers/test-database";
+import { fixture } from "../test-helpers/test-firm";
 import { readRecords, renderRecord } from "./visible-record";
 
 describe("a person's visible record for the criteria check", () => {

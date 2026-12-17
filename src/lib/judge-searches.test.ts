@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { criteriaTruth, truthFacts } from "./criteria-truth";
 import { JUDGE_SEARCHES } from "./judge-searches";
-import { fixture } from "./test-firm";
+import { fixture } from "../test-helpers/test-firm";
 
 describe("the judge check's own searches", () => {
   it("have unique ids and three must-have criteria each", () => {

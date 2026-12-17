@@ -12,7 +12,7 @@ import {
   type JudgedPair,
   type StoredJudge,
 } from "./judge-score";
-import { openTestDatabases } from "./test-database";
+import { openTestDatabases } from "../test-helpers/test-database";
 
 const pair = (
   personId: number,

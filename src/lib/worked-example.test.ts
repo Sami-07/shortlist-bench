@@ -4,8 +4,8 @@ import { BRIEFS } from "./briefs";
 import type { Database } from "./db";
 import { writeFirm } from "./firm";
 import { saveNotes } from "./notes-store";
-import { openTestDatabases } from "./test-database";
-import { fixture } from "./test-firm";
+import { openTestDatabases } from "../test-helpers/test-database";
+import { fixture } from "../test-helpers/test-firm";
 import stored from "./worked-example.json";
 import { makeWorkedExample, WorkedExample } from "./worked-example";
 
