@@ -10,8 +10,10 @@ import type { ProviderCall } from "./spend";
 import { readRecords } from "./visible-record";
 
 // How the criteria check reads the funnel's ranking: in pages of pageSize people, in the funnel's
-// order, the people of a page checked at the same time. It stops after emptyPages pages in a row in
-// which nobody passes every must-have, or once it has read depth people. A run saves it.
+// order, the people of a page checked at the same time. It stops at the end of a page once the last
+// pageSize × emptyPages people it judged all failed a must-have, which is emptyPages pages in a row
+// with nobody passing when it judged everyone, or once it has read depth people. A person whose
+// check was refused, cut off or got no answer was not judged, so counts neither way. A run saves it.
 export const Review = z.object({ pageSize: z.number(), emptyPages: z.number(), depth: z.number() });
 export type Review = z.infer<typeof Review>;
 
@@ -51,9 +53,9 @@ export async function fullFunnel(
   const calls: ProviderCall[] = [];
   let readMs = 0;
   let checkMs = 0;
-  let emptyPages = 0;
+  let failedInARow = 0;
   const end = Math.min(review.depth, found.people.length);
-  while (checks.length < end && emptyPages < review.emptyPages) {
+  while (checks.length < end && failedInARow < review.pageSize * review.emptyPages) {
     const page = found.people.slice(checks.length, Math.min(checks.length + review.pageSize, end));
     const readStarted = deps.clock();
     const records = await readRecords(db, page.map((person) => person.personId));
@@ -74,8 +76,9 @@ export async function fullFunnel(
       const check = run.checks[i];
       if (check?.personId !== person.personId) throw new Error(`The check returned no result for person ${person.personId}`);
       checks.push(check);
+      if (passesMustHaves(found.criteria, check)) failedInARow = 0;
+      else if (check.outcome === "checked") failedInARow++;
     });
-    emptyPages = run.checks.some((check) => passesMustHaves(found.criteria, check)) ? 0 : emptyPages + 1;
   }
 
   // 5. Order: those who pass every must-have criterion first, then the rest, each as the funnel ranked them.

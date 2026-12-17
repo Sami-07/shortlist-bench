@@ -307,8 +307,8 @@ describe("the funnel", () => {
   });
 
   // Stands in for Claude at the checker's own interface: it passes the people given on every
-  // criterion, refuses one person, and records what it was asked to read.
-  const checkingAs = (passing: number[], refusing: number | null = null) => {
+  // criterion, refuses one person, gets no answer for others, and records what it was asked to read.
+  const checkingAs = (passing: number[], refusing: number | null = null, unanswered: number[] = []) => {
     const read: VisibleRecord[][] = [];
     const checker: CriteriaChecker = {
       settings: CHECK_SETTINGS.haiku,
@@ -316,6 +316,7 @@ describe("the funnel", () => {
         read.push(records);
         const checks = records.map((record): PersonCheck => {
           if (record.personId === refusing) return { personId: record.personId, outcome: "refused", problem: "refused", results: [] };
+          if (unanswered.includes(record.personId)) return { personId: record.personId, outcome: "failed", problem: "no answer: fetch failed", results: [] };
           const pass = passing.includes(record.personId);
           return { personId: record.personId, outcome: "checked", problem: null, results: criteria.map(() => ({ pass, quote: null, source: null, partId: null, unproven: false })) };
         });
@@ -394,6 +395,19 @@ describe("the funnel", () => {
     expect(ids(result.people)).toEqual([a, d, b, c, ...order.slice(4)]);
     expect(result.detail.checked.map((person) => person.personId)).toEqual([a, b, c, d, e, f]);
     expect(result.detail.timing?.checkMs).toBe(3 * 2000);
+  });
+
+  it("counts only the people the check judged toward stopping, so a page that got no answers does not end the review", async () => {
+    const plain = await funnel(pipeline, { query: PAST_SEAT_QUERY, people: null }, { voyage, parse: parsingAs(pastSeat), clock: () => performance.now() });
+    const [a, b, c, d, e, f] = ids(plain.people);
+    if (a === undefined || b === undefined || c === undefined || d === undefined || e === undefined || f === undefined) throw new Error("The funnel found fewer than six people");
+    const { checker, read } = checkingAs([a], null, [c, d]);
+    const deps = { voyage, parse: parsingAs(pastSeat), checker, clock: () => performance.now() };
+
+    await fullFunnel(pipeline, { query: PAST_SEAT_QUERY, limit: 10, people: null }, deps, undefined, { pageSize: 2, emptyPages: 1, depth: 500 });
+
+    // b fails, c and d get no answer, then e fails: the second person judged to fail since a passed.
+    expect(read.map((page) => page.map((record) => record.personId))).toEqual([[a, b], [c, d], [e, f]]);
   });
 
   it("stops reviewing at the review's depth", async () => {
