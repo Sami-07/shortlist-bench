@@ -2,29 +2,26 @@ import { sql, type Kysely } from "kysely";
 import { z } from "zod";
 import { factAgreement } from "./criteria-truth";
 import type { SiteDatabase } from "./db";
+import { readJudgeChecks, type StoredJudge } from "./judge-score";
 import { pipelineLabel } from "./pipelines";
 import { mean, median } from "./results";
 import { CriteriaTruth, SearchDetail } from "./search-detail";
 
 // What the Method page reads from the database, through the site's login: the criteria check's
-// agreement with the hidden facts in the published run, the fixed and adaptive review compared on
-// the test briefs, and the judge check. Each is null until the data exists, and the page then
-// leaves its section out.
+// agreement with the hidden facts in the published run, fixed against adaptive review in that same
+// run, and the judge check. Each is null or empty until its data exists, and the page then leaves
+// its section out.
 
 export type CheckAgreement = { label: string; agree: number; scored: number; falsePass: number; falseFail: number };
 
-export type Review = { pageSize: number; emptyPages: number; depth: number };
-export type ReviewResult = {
-  runId: number;
-  review: Review;
-  recallAt100: number;
-  precisionAt10: number;
-  precisionAt30: number;
-  // The mean number of people the criteria check read per search.
-  reviewed: number;
-  // Null when the run's Haiku check went through the batch API, which has no latency to show.
-  medianLatencyMs: number | null;
-  costUsd: number;
+type Scores = { recallAt100: number; precisionAt10: number; precisionAt30: number; reviewed: number };
+
+// Both from the published run. Fixed is the Haiku full funnel's own row, checked live. Adaptive is
+// adaptive review replayed over the same verdicts and the batch sweep's checks of people past them.
+export type ReviewComparison = {
+  fixed: Scores & { medianLatencyMs: number | null; costUsd: number };
+  adaptive: Scores;
+  sweep: { depth: number; costUsd: number };
 };
 
 export type MethodRun = {
@@ -33,49 +30,42 @@ export type MethodRun = {
   briefs: number;
   batchPipelines: string[];
   agreement: CheckAgreement[];
-  // The fixed review, then the adaptive one, on the same test briefs.
-  reviews: [ReviewResult, ReviewResult] | null;
+  reviews: ReviewComparison | null;
 };
 
-const Rate = z.object({ count: z.number(), of: z.number(), value: z.number().nullable(), low: z.number().nullable(), high: z.number().nullable() });
-export type Rate = z.infer<typeof Rate>;
+export type MethodData = { run: MethodRun | null; judges: StoredJudge[]; failed: boolean };
 
-// Only the parts of a stored judge (StoredJudge on feat/judge-check) the page shows.
-const Judge = z.object({
-  judge: z.string(),
-  model: z.string(),
-  thinking: z.string(),
-  // Null for the batch API, whose wait says nothing about a model's speed.
-  latencyMs: z.object({ median: z.number(), p90: z.number() }).nullable(),
-  score: z.object({ pairs: z.number(), accuracy: Rate, falsePass: Rate, falseFail: Rate }),
-  meaning: z.string(),
-  caveats: z.array(z.string()),
-});
-export type Judge = z.infer<typeof Judge>;
-
-const RunRow = z.object({
-  commit: z.string().nullable(),
-  data: z.string().nullable().default(null),
+const RunSettings = z.object({
   briefs: z.array(z.object({ id: z.string(), set: z.enum(["dev", "test"]) })),
-  criteriaCheck: z.object({ depth: z.number(), pageSize: z.number().optional(), emptyPages: z.number().optional() }).optional(),
   batchPipelines: z.array(z.string()).default([]),
+  // Saved by a run whose Haiku full funnel was also checked past its fixed review, by batch.
+  reviewSweep: z.object({ depth: z.number(), api: z.literal("batch"), costUsd: z.number() }).optional(),
 });
-type RunRow = z.infer<typeof RunRow>;
+
+// The part of a result's recall_by_depth the page reads.
+const AdaptiveReplay = z.object({
+  adaptive: z.object({ reviewed: z.number(), recallAt100: z.number(), precisionAt10: z.number(), precisionAt30: z.number() }).nullable().default(null),
+});
 
 const HAIKU = "full_funnel_haiku";
 
-// Runs saved before reviews had pages checked their top depth people at once.
-const reviewOf = (check: NonNullable<RunRow["criteriaCheck"]>): Review => ({
-  pageSize: check.pageSize ?? check.depth,
-  emptyPages: check.emptyPages ?? 1,
-  depth: check.depth,
-});
-export const isAdaptive = (review: Review) => review.pageSize < review.depth;
+// Most of the Method page is fixed text, so a failure here is logged and reported rather than
+// thrown: the page then says the stored results could not be loaded.
+export async function loadMethodData(site: () => Kysely<SiteDatabase>): Promise<MethodData> {
+  try {
+    const database = site();
+    const [run, judges] = await Promise.all([readMethodRun(database), readJudgeChecks(database)]);
+    return { run, judges, failed: false };
+  } catch (error) {
+    console.error("The Method page could not load its stored results:", error);
+    return { run: null, judges: [], failed: true };
+  }
+}
 
 export async function readMethodRun(site: Kysely<SiteDatabase>): Promise<MethodRun | null> {
   const published = await site.selectFrom("bench.run").select(["id", "settings"]).where("published", "=", true).executeTakeFirst();
   if (!published) return null;
-  const settings = RunRow.parse(published.settings);
+  const settings = RunSettings.parse(published.settings);
   // Scored as the Results page scores a run: its test briefs, or its dev briefs when it has none.
   const set = settings.briefs.some((brief) => brief.set === "test") ? "test" : "dev";
   const scored = settings.briefs.filter((brief) => brief.set === set).map((brief) => brief.id);
@@ -105,61 +95,56 @@ export async function readMethodRun(site: Kysely<SiteDatabase>): Promise<MethodR
     briefs: scored.length,
     batchPipelines: settings.batchPipelines.map(pipelineLabel),
     agreement: [...totals.values()].filter((total) => total.scored > 0),
-    reviews: set === "test" ? await readReviews(site, published.id, settings, scored) : null,
+    reviews: settings.reviewSweep && scored.length > 0 ? await readReviews(site, published.id, settings.reviewSweep, settings.batchPipelines, scored) : null,
   };
 }
 
-// The fixed and adaptive review are compared only between two finished runs of the Haiku full
-// funnel made from the same commit and the same chunks and embeddings, each scored on the same test
-// briefs: the published run, and the newest other run that reviewed the other way.
-async function readReviews(site: Kysely<SiteDatabase>, publishedId: number, published: RunRow, briefIds: string[]): Promise<[ReviewResult, ReviewResult] | null> {
-  if (!published.criteriaCheck || published.commit === null || published.data === null) return null;
-  const publishedReview = reviewOf(published.criteriaCheck);
-  const others = await site
-    .selectFrom("bench.run")
-    .select(["id", "settings"])
-    .where("status", "=", "finished")
-    .where("id", "!=", publishedId)
-    .where(sql<boolean>`settings ->> 'commit' = ${published.commit} and settings ->> 'data' = ${published.data}`)
-    .orderBy("id", "desc")
-    .execute();
-  const other = others
-    .map((run) => ({ id: run.id, settings: RunRow.parse(run.settings) }))
-    .find((run) => run.settings.criteriaCheck && isAdaptive(reviewOf(run.settings.criteriaCheck)) !== isAdaptive(publishedReview));
-  if (!other?.settings.criteriaCheck) return null;
-
+// A run that saved a sweep must have the adaptive replay on every scored brief: one that lacks it
+// is an error, not a run without the comparison. recall_by_depth is read through to_jsonb, as the
+// Results page reads it, so on a database from before its column it reads as null.
+async function readReviews(
+  site: Kysely<SiteDatabase>,
+  runId: number,
+  sweep: { depth: number; costUsd: number },
+  batchPipelines: string[],
+  briefIds: string[],
+): Promise<ReviewComparison> {
   const rows = await site
-    .selectFrom("bench.result")
-    .select(["run_id", "brief_id", "recall_at_100", "precision_at_10", "precision_at_30", "latency_ms", "cost_usd", sql<number>`jsonb_array_length(detail -> 'checked')`.as("reviewed")])
-    .where("run_id", "in", [publishedId, other.id])
+    .selectFrom("bench.result as result")
+    .select([
+      "recall_at_100",
+      "precision_at_10",
+      "precision_at_30",
+      "latency_ms",
+      "cost_usd",
+      sql<number | null>`jsonb_array_length(result.detail -> 'checked')`.as("reviewed"),
+      sql<unknown>`to_jsonb(result) -> 'recall_by_depth'`.as("recall_by_depth"),
+    ])
+    .where("run_id", "=", runId)
     .where("pipeline", "=", HAIKU)
     .where("brief_id", "in", briefIds)
     .execute();
-  const resultOf = (runId: number, settings: RunRow, review: Review): ReviewResult | null => {
-    const own = rows.filter((row) => row.run_id === runId);
-    if (own.length !== briefIds.length) return null;
-    return {
-      runId,
-      review,
-      recallAt100: mean(own.map((row) => row.recall_at_100)),
-      precisionAt10: mean(own.map((row) => row.precision_at_10)),
-      precisionAt30: mean(own.map((row) => row.precision_at_30)),
-      reviewed: mean(own.map((row) => row.reviewed)),
-      medianLatencyMs: settings.batchPipelines.includes(HAIKU) ? null : median(own.map((row) => row.latency_ms)),
-      costUsd: mean(own.map((row) => row.cost_usd)),
-    };
+  const adaptive = rows
+    .map((row) => (row.recall_by_depth === null ? null : AdaptiveReplay.parse(row.recall_by_depth).adaptive))
+    .filter((replay) => replay !== null);
+  if (rows.length !== briefIds.length || adaptive.length !== briefIds.length) {
+    throw new Error(`Run ${runId} saved a review sweep but lacks the adaptive replay on some of its ${briefIds.length} scored briefs`);
+  }
+  return {
+    fixed: {
+      recallAt100: mean(rows.map((row) => row.recall_at_100)),
+      precisionAt10: mean(rows.map((row) => row.precision_at_10)),
+      precisionAt30: mean(rows.map((row) => row.precision_at_30)),
+      reviewed: mean(rows.map((row) => row.reviewed ?? 0)),
+      medianLatencyMs: batchPipelines.includes(HAIKU) ? null : median(rows.map((row) => row.latency_ms)),
+      costUsd: mean(rows.map((row) => row.cost_usd)),
+    },
+    adaptive: {
+      recallAt100: mean(adaptive.map((replay) => replay.recallAt100)),
+      precisionAt10: mean(adaptive.map((replay) => replay.precisionAt10)),
+      precisionAt30: mean(adaptive.map((replay) => replay.precisionAt30)),
+      reviewed: mean(adaptive.map((replay) => replay.reviewed)),
+    },
+    sweep: { depth: sweep.depth, costUsd: sweep.costUsd },
   };
-  const first = resultOf(publishedId, published, publishedReview);
-  const second = resultOf(other.id, other.settings, reviewOf(other.settings.criteriaCheck));
-  if (!first || !second) return null;
-  return isAdaptive(first.review) ? [second, first] : [first, second];
 }
-
-// The judge check's table arrives with its own migration, so the page asks whether it exists first.
-export async function readJudges(site: Kysely<SiteDatabase>): Promise<Judge[] | null> {
-  const { rows } = await sql<{ judge_check: string | null }>`select to_regclass('bench.judge_check')::text as judge_check`.execute(site);
-  if (!rows[0]?.judge_check) return null;
-  const { rows: judges } = await sql<{ result: unknown }>`select result from bench.judge_check order by judge`.execute(site);
-  return judges.length === 0 ? null : judges.map((row) => Judge.parse(row.result));
-}
-

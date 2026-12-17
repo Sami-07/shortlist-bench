@@ -1,42 +1,52 @@
 import type { ReactNode } from "react";
-import { formatLatency, formatUsd, modelName } from "@/lib/format";
-import { isAdaptive, type CheckAgreement, type Judge, type MethodRun, type Rate, type Review, type ReviewResult } from "@/lib/method";
+import { CHECK_SETTINGS } from "@/lib/criteria-check";
+import { formatLatency, formatUsd } from "@/lib/format";
+import type { Rate, StoredJudge } from "@/lib/judge-score";
+import type { CheckAgreement, MethodData, MethodRun, ReviewComparison } from "@/lib/method";
+import { NOTES_MODEL } from "@/lib/notes-hive";
 import { formatPercent } from "@/lib/results";
 
-export type MethodData = { run: MethodRun | null; judges: Judge[] | null };
+// A model's name as people know it, from the identifier its provider's API takes.
+const MODEL_NAMES = new Map<string, string>([
+  [CHECK_SETTINGS.haiku.model, "Claude Haiku 5.5"],
+  [CHECK_SETTINGS.sonnet.model, "Claude Sonnet 5.5"],
+  [NOTES_MODEL, "DeepSeek V4.1 Flash"],
+]);
+export const modelName = (id: string) => MODEL_NAMES.get(id) ?? id;
 
 // The Method page's sections that show stored results, each only once its data exists, in the
 // order the page shows them. The table of contents lists the same.
-export function resultSections(data: MethodData): { id: string; title: string; body: ReactNode }[] {
-  const { run, judges } = data;
+export function resultSections({ run, judges }: MethodData): { id: string; title: string; body: ReactNode }[] {
   const sections = [];
   if (run && run.agreement.length > 0) {
     sections.push({ id: "check-agreement", title: "How often the criteria check agrees", body: <Agreement run={run} agreement={run.agreement} /> });
   }
   if (run?.reviews) sections.push({ id: "review", title: "Fixed and adaptive review", body: <Reviews run={run} reviews={run.reviews} /> });
-  if (judges) sections.push({ id: "judge-check", title: "Judge check", body: <Judges judges={judges} /> });
+  if (judges.length > 0) sections.push({ id: "judge-check", title: "Judge check", body: <Judges judges={judges} /> });
   return sections;
 }
 
 const briefWords = (run: MethodRun) => `${run.briefs} ${run.set === "test" ? "test" : "practice"} ${run.briefs === 1 ? "brief" : "briefs"}`;
+const count = (value: number) => value.toLocaleString("en-US");
 
 function Agreement({ run, agreement }: { run: MethodRun; agreement: CheckAgreement[] }) {
   return (
     <>
       <p className="max-w-2xl leading-7 text-muted-foreground">
-        In run {run.runId}, the published run, over the {briefWords(run)}: each verdict on one criterion for one person,
-        compared with the hidden facts. This is agreement with the hidden facts, not judging skill alone. A slip in reading
-        the brief into criteria, or a company detail missing from the visible record, also counts against it. People whose
-        truth on a criterion cannot be told are left out.
+        In run {run.runId}, the published run, over the {briefWords(run)}: each verdict on one criterion for one person
+        the check read, compared with the hidden facts. It covers only the people checked, and leaves out checks that were
+        refused, cut off or failed, and criteria whose truth cannot be told. It is agreement with the hidden facts, not
+        judging skill alone: a slip in reading the brief, or a company detail missing from the record, also counts against
+        it.
       </p>
       <Table label="Agreement of the criteria check with the hidden facts" head={["Pipeline", "Agrees", "Verdicts", "False passes", "False fails"]}>
         {agreement.map((row) => (
           <tr key={row.label} className="border-b">
             <th scope="row" className={firstCell}>{row.label}</th>
             <td className={cell}>{formatPercent(row.agree / row.scored)}</td>
-            <td className={cell}>{row.scored.toLocaleString("en-US")}</td>
-            <td className={cell}>{row.falsePass.toLocaleString("en-US")}</td>
-            <td className={cell}>{row.falseFail.toLocaleString("en-US")}</td>
+            <td className={cell}>{count(row.scored)}</td>
+            <td className={cell}>{count(row.falsePass)}</td>
+            <td className={cell}>{count(row.falseFail)}</td>
           </tr>
         ))}
       </Table>
@@ -44,32 +54,30 @@ function Agreement({ run, agreement }: { run: MethodRun; agreement: CheckAgreeme
   );
 }
 
-const reviewWords = (review: Review) =>
-  isAdaptive(review)
-    ? `Adaptive: pages of ${review.pageSize}, stopping after ${review.emptyPages} pages in a row where nobody passes, at most ${review.depth}`
-    : `Fixed: the top ${review.depth}`;
-
-function Reviews({ run, reviews }: { run: MethodRun; reviews: [ReviewResult, ReviewResult] }) {
-  const rows: { name: string; show: (result: ReviewResult) => string }[] = [
-    { name: "Recall in top 100", show: (result) => formatPercent(result.recallAt100) },
-    { name: "Precision in top 10", show: (result) => formatPercent(result.precisionAt10) },
-    { name: "Precision in top 30", show: (result) => formatPercent(result.precisionAt30) },
-    { name: "People reviewed per search", show: (result) => Math.round(result.reviewed).toLocaleString("en-US") },
-    { name: "Median latency", show: (result) => formatLatency(result.medianLatencyMs) },
-    { name: "Cost per search", show: (result) => formatUsd(result.costUsd) },
+function Reviews({ run, reviews }: { run: MethodRun; reviews: ReviewComparison }) {
+  const { fixed, adaptive, sweep } = reviews;
+  const rows: [string, string, string][] = [
+    ["Recall in top 100", formatPercent(fixed.recallAt100), formatPercent(adaptive.recallAt100)],
+    ["Precision in top 10", formatPercent(fixed.precisionAt10), formatPercent(adaptive.precisionAt10)],
+    ["Precision in top 30", formatPercent(fixed.precisionAt30), formatPercent(adaptive.precisionAt30)],
+    ["People reviewed per search", count(Math.round(fixed.reviewed)), count(Math.round(adaptive.reviewed))],
+    ["Median latency", formatLatency(fixed.medianLatencyMs), formatLatency(null)],
   ];
   return (
     <>
       <p className="max-w-2xl leading-7 text-muted-foreground">
-        The Full funnel (Haiku) on the {briefWords(run)}, once with each review, from the same code and data: runs{" "}
-        {reviews[0].runId} and {reviews[1].runId}.
+        Both come from run {run.runId}, the published run, on the {briefWords(run)}. Fixed review is the Full funnel
+        (Haiku) as it ran, at {formatUsd(fixed.costUsd)} a search. A sweep through the batch API then checked people down
+        to {sweep.depth} on the same briefs with the same criteria, for {formatUsd(sweep.costUsd)} at batch price, and
+        adaptive review is replayed over all those verdicts, so its latency is not measured. People the sweep never read
+        count as not passing.
       </p>
-      <Table label="Fixed against adaptive review" head={["Measure", reviewWords(reviews[0].review), reviewWords(reviews[1].review)]}>
-        {rows.map((row) => (
-          <tr key={row.name} className="border-b">
-            <th scope="row" className={firstCell}>{row.name}</th>
-            <td className={cell}>{row.show(reviews[0])}</td>
-            <td className={cell}>{row.show(reviews[1])}</td>
+      <Table label="Fixed against adaptive review" head={["Measure", "Fixed review", "Adaptive review"]}>
+        {rows.map(([name, fixedValue, adaptiveValue]) => (
+          <tr key={name} className="border-b">
+            <th scope="row" className={firstCell}>{name}</th>
+            <td className={cell}>{fixedValue}</td>
+            <td className={cell}>{adaptiveValue}</td>
           </tr>
         ))}
       </Table>
@@ -79,8 +87,16 @@ function Reviews({ run, reviews }: { run: MethodRun; reviews: [ReviewResult, Rev
 
 const share = (rate: Rate) =>
   rate.value === null ? "None" : `${formatPercent(rate.value)} (${formatPercent(rate.low ?? rate.value)} to ${formatPercent(rate.high ?? rate.value)})`;
+const pValue = (p: number) => (p < 0.001 ? "p < 0.001" : `p = ${p.toPrecision(2)}`);
 
-function Judges({ judges }: { judges: Judge[] }) {
+function Judges({ judges }: { judges: StoredJudge[] }) {
+  const nameOf = (judge: string) => modelName(judges.find((known) => known.judge === judge)?.model ?? judge);
+  // Each judge stores its comparison with every other, so each pair is shown once.
+  const comparisons = judges.flatMap((judge) =>
+    Object.entries(judge.comparisons)
+      .filter(([other]) => judge.judge < other)
+      .map(([other, comparison]) => `${nameOf(judge.judge)} and ${nameOf(other)}, ${pValue(comparison.pValue)}`),
+  );
   // Every stored judge carries the same words; they are printed once.
   const meanings = [...new Set(judges.map((judge) => judge.meaning))];
   const caveats = [...new Set(judges.flatMap((judge) => judge.caveats))];
@@ -88,24 +104,40 @@ function Judges({ judges }: { judges: Judge[] }) {
     <>
       <p className="max-w-2xl leading-7 text-muted-foreground">
         Apart from any search, each model judged the same people against criteria whose truth the hidden facts give,
-        with the criteria check&apos;s own prompt. Each figure has its 95% interval.
+        with the criteria check&apos;s own prompt. Each share has its 95% interval.
       </p>
-      <Table label="Judge check" head={["Model", "Accuracy", "False passes", "False fails", "Pairs", "Run"]}>
-        {judges.map((judge) => (
-          <tr key={judge.judge} className="border-b">
+      <Table label="Judge check" head={["Model", "Accuracy", "Near-misses let through", "False passes", "False fails", "No verdict", "Run"]}>
+        {judges.map(({ judge, model, thinking, score, latencyMs }) => (
+          <tr key={judge} className="border-b">
             <th scope="row" className={firstCell}>
-              {modelName(judge.model)}
-              <span className="block text-xs font-normal text-muted-foreground">{judge.thinking}</span>
+              {modelName(model)}
+              <span className="block text-xs font-normal text-muted-foreground">{thinking}</span>
             </th>
-            <td className={cell}>{share(judge.score.accuracy)}</td>
-            <td className={cell}>{share(judge.score.falsePass)}</td>
-            <td className={cell}>{share(judge.score.falseFail)}</td>
-            <td className={cell}>{judge.score.pairs.toLocaleString("en-US")}</td>
-            <td className={cell}>{judge.latencyMs === null ? "Batch API" : `Live, median ${formatLatency(judge.latencyMs.median)}`}</td>
+            <td className={cell}>{share(score.accuracy)}</td>
+            <td className={cell}>
+              {count(score.nearMissesLetThrough.count)} of {count(score.nearMissesLetThrough.of)}
+              {score.nearMissesLetThrough.low !== null && score.nearMissesLetThrough.high !== null && (
+                <span className="block text-xs text-muted-foreground">
+                  {formatPercent(score.nearMissesLetThrough.low)} to {formatPercent(score.nearMissesLetThrough.high)}
+                </span>
+              )}
+            </td>
+            <td className={cell}>{share(score.falsePass)}</td>
+            <td className={cell}>{share(score.falseFail)}</td>
+            <td className={cell}>
+              {count(score.noVerdict)} of {count(score.pairs)}
+            </td>
+            <td className={cell}>{latencyMs === null ? "Batch API" : `Live, median ${formatLatency(latencyMs.median)}`}</td>
           </tr>
         ))}
       </Table>
       <div className="mt-6 max-w-2xl space-y-2 text-sm leading-6 text-muted-foreground">
+        <p>
+          A near-miss misses exactly one criterion of a search; one let through was passed on every criterion, so a search
+          would wrongly take them. A pair with no verdict, from a reply that was refused, cut off or unreadable, counts as
+          wrong. False passes are counted over the pairs whose truth is false, false fails over those whose truth is true.
+        </p>
+        {comparisons.length > 0 && <p>Compared call by call with an exact sign test: {comparisons.join("; ")}. No winner is declared.</p>}
         {meanings.map((meaning) => (
           <p key={meaning}>{meaning}</p>
         ))}
@@ -114,9 +146,6 @@ function Judges({ judges }: { judges: Judge[] }) {
             <li key={caveat}>{caveat}</li>
           ))}
         </ul>
-        <p>
-          False passes are counted over the pairs whose truth is false, false fails over those whose truth is true.
-        </p>
       </div>
     </>
   );
@@ -125,16 +154,15 @@ function Judges({ judges }: { judges: Judge[] }) {
 const cell = "py-3 pl-4 text-right";
 const firstCell = "sticky left-0 bg-background py-3 pr-4 text-left font-medium";
 
-// A wide table scrolls inside its own box on a narrow screen, and the box takes keyboard focus.
 function Table({ label, head, children }: { label: string; head: string[]; children: ReactNode }) {
   return (
-    <div role="region" aria-label={label} tabIndex={0} className="relative mt-6 overflow-x-auto">
+    <ScrollBox label={label}>
       <table className="w-full min-w-[36rem] text-sm">
         <caption className="sr-only">{label}</caption>
         <thead className="border-b text-muted-foreground">
           <tr>
             {head.map((name, i) => (
-              <th key={name} scope="col" className={i === 0 ? `${firstCell}` : "py-3 pl-4 text-right font-medium"}>
+              <th key={name} scope="col" className={i === 0 ? firstCell : "py-3 pl-4 text-right font-medium"}>
                 {name}
               </th>
             ))}
@@ -142,6 +170,15 @@ function Table({ label, head, children }: { label: string; head: string[]; child
         </thead>
         <tbody className="tabular-nums">{children}</tbody>
       </table>
+    </ScrollBox>
+  );
+}
+
+// A wide table scrolls inside its own box on a narrow screen, and the box takes keyboard focus.
+export function ScrollBox({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div role="region" aria-label={label} tabIndex={0} className="relative mt-6 overflow-x-auto">
+      {children}
     </div>
   );
 }

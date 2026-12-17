@@ -1,54 +1,66 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { Judge, MethodRun, ReviewResult } from "@/lib/method";
+import { JUDGE_CHECK_CAVEATS, JUDGE_CHECK_MEANING, type StoredJudge } from "@/lib/judge-score";
+import type { MethodRun } from "@/lib/method";
 import stored from "@/lib/worked-example.json";
 import { WorkedExample } from "@/lib/worked-example";
 import { resultSections } from "./method-results";
 import { WorkedExampleView } from "./worked-example-view";
 
 const run: MethodRun = { runId: 7, set: "test", briefs: 30, batchPipelines: [], agreement: [], reviews: null };
-const review = (pageSize: number, depth: number, reviewed: number): ReviewResult => ({
-  runId: depth,
-  review: { pageSize, emptyPages: 3, depth },
-  recallAt100: 0.8,
-  precisionAt10: 0.9,
-  precisionAt30: 0.7,
-  reviewed,
-  medianLatencyMs: null,
-  costUsd: 0.03,
-});
 const rate = { count: 45, of: 50, value: 0.9, low: 0.79, high: 0.96 };
-const judge: Judge = {
-  judge: "haiku",
-  model: "claude-haiku-5-5",
-  thinking: "adaptive thinking, medium effort",
+const split = { pairs: 50, noVerdict: 2, unprovenPasses: 0, accuracy: rate, falsePass: rate, falseFail: rate };
+const judge = (name: "haiku" | "sonnet", model: string): StoredJudge => ({
+  judge: name,
+  model,
+  settings: {},
+  thinking: "adaptive thinking at medium effort",
+  calls: 20,
+  outcomes: { checked: 19, refused: 1, cut_off: 0, failed: 0 },
+  costUsd: 0.01,
   latencyMs: null,
-  score: { pairs: 50, accuracy: rate, falsePass: rate, falseFail: rate },
-  meaning: "Measured only on records that hold the answer.",
-  caveats: ["The prompt was written from Haiku's own mistakes."],
-};
+  score: { ...split, nearMissesLetThrough: { count: 2, of: 80, value: 0.025, low: 0.007, high: 0.087 }, byField: {}, byEvidence: {} },
+  comparisons: { [name === "haiku" ? "sonnet" : "haiku"]: { calls: 20, pairs: 50, difference: 0.02, firstBetter: 4, secondBetter: 2, pValue: 0.69 } },
+  meaning: JUDGE_CHECK_MEANING,
+  caveats: JUDGE_CHECK_CAVEATS,
+});
 
 describe("the Method page's stored results", () => {
   it("shows no section until its data exists", () => {
-    expect(resultSections({ run: null, judges: null })).toEqual([]);
-    expect(resultSections({ run, judges: null })).toEqual([]);
+    expect(resultSections({ run: null, judges: [], failed: false })).toEqual([]);
+    expect(resultSections({ run, judges: [], failed: false })).toEqual([]);
   });
 
-  it("shows the check's agreement, the two reviews and the judge check, with the judge check's meaning and caveats", () => {
+  it("shows the check's agreement, the two reviews and the judge check, with what each leaves out", () => {
     const sections = resultSections({
-      run: { ...run, agreement: [{ label: "Full funnel (Haiku)", agree: 90, scored: 100, falsePass: 6, falseFail: 4 }], reviews: [review(50, 50, 50), review(10, 500, 164)] },
-      judges: [judge],
+      run: {
+        ...run,
+        agreement: [{ label: "Full funnel (Haiku)", agree: 90, scored: 100, falsePass: 6, falseFail: 4 }],
+        reviews: {
+          fixed: { recallAt100: 0.8, precisionAt10: 0.9, precisionAt30: 0.7, reviewed: 50, medianLatencyMs: 12_000, costUsd: 0.03 },
+          adaptive: { recallAt100: 0.85, precisionAt10: 0.9, precisionAt30: 0.7, reviewed: 164 },
+          sweep: { depth: 500, costUsd: 1.2 },
+        },
+      },
+      judges: [judge("haiku", "claude-haiku-5-5"), judge("sonnet", "claude-sonnet-5-5")],
+      failed: false,
     });
     expect(sections.map((section) => section.id)).toEqual(["check-agreement", "review", "judge-check"]);
     const html = renderToStaticMarkup(<>{sections.map((section) => <div key={section.id}>{section.body}</div>)}</>);
-    expect(html).toContain("Fixed: the top 50");
-    expect(html).toContain("Adaptive: pages of 10, stopping after 3 pages in a row where nobody passes, at most 500");
+    expect(html).toContain("leaves out checks that were refused, cut off or failed");
     expect(html).toContain("164");
+    expect(html).toContain("$1.2 at batch price");
+    expect(html).toContain("People the sweep never read count as not passing");
+    expect(html).toContain("Not measured");
     expect(html).toContain("Claude Haiku 5.5");
     expect(html).toContain("90% (79% to 96%)");
-    expect(html).toContain("Batch API");
-    expect(html).toContain(judge.meaning);
-    expect(html).toContain("The prompt was written from Haiku&#x27;s own mistakes.");
+    expect(html).toContain("2 of 80");
+    expect(html).toContain("2 of 50");
+    expect(html).toContain("counts as wrong");
+    expect(html.match(/Claude Haiku 5.5 and Claude Sonnet 5.5, p = 0.69/g)).toHaveLength(1);
+    expect(html).toContain("No winner is declared");
+    expect(html).toContain("Measured only on records that hold the answer");
+    expect(html.match(/<li>/g)).toHaveLength(JUDGE_CHECK_CAVEATS.length);
   });
 });
 

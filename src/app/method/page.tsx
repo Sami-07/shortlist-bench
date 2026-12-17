@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
 import { cache, Suspense, type ReactNode } from "react";
-import { resultSections, type MethodData } from "@/components/method-results";
+import { modelName, resultSections, ScrollBox } from "@/components/method-results";
 import { PipelineDiagram } from "@/components/pipeline-diagram";
 import { WorkedExampleView } from "@/components/worked-example-view";
 import { DEPTH } from "@/lib/bench";
@@ -11,12 +11,12 @@ import { CHECK_SETTINGS } from "@/lib/criteria-check";
 import { siteDatabase } from "@/lib/db";
 import { COMPANY_COUNT, FULL_SIZE, SEARCH_COUNT } from "@/lib/firm";
 import { MISSING_OWNERSHIP_RATE, MISSING_REVENUE_RATE, MISSING_STAGE_RATE, TITLE_VARIANT_RATE } from "@/lib/firm-visible";
-import { formatDate, modelName } from "@/lib/format";
+import { formatDate } from "@/lib/format";
 import { CHECK_DEPTH } from "@/lib/full-funnel";
 import { FUNNEL_SETTINGS } from "@/lib/funnel";
 import { PARSE_EFFORT, PARSE_MODEL } from "@/lib/funnel-criteria";
 import { MATCH_SIMILARITY } from "@/lib/hybrid";
-import { readJudges, readMethodRun } from "@/lib/method";
+import { loadMethodData } from "@/lib/method";
 import { NOTES_MODEL } from "@/lib/notes-hive";
 import { SPOT_CHECK_MODEL } from "@/lib/notes-spot-check";
 import { HYBRID_LANE_DEPTH, PIPELINE_NAMES, pipelineLabel, RERANK_DEPTH } from "@/lib/pipelines";
@@ -33,15 +33,11 @@ export const metadata: Metadata = {
 const example = WorkedExample.parse(storedExample);
 const devBriefs = BRIEFS.filter((brief) => brief.set === "dev");
 const testBriefs = BRIEFS.filter((brief) => brief.set === "test");
-const percent = (rate: number) => formatPercent(rate);
-const people = (count: number) => count.toLocaleString("en-US");
 
 // Read once per request, for the table of contents and the sections that show stored results.
-const methodData = cache(async (): Promise<MethodData> => {
+const methodData = cache(async () => {
   await connection();
-  const site = siteDatabase();
-  const [run, judges] = await Promise.all([readMethodRun(site), readJudges(site)]);
-  return { run, judges };
+  return loadMethodData(siteDatabase);
 });
 
 // Sections before and after the stored results, which appear between them once they exist.
@@ -108,15 +104,15 @@ export default function MethodPage() {
           </Box>
         </div>
         <p className="mt-6 max-w-2xl leading-7 text-muted-foreground">
-          The firm holds {people(FULL_SIZE)} people, {people(COMPANY_COUNT)} companies and {people(SEARCH_COUNT)} past
+          The firm holds {FULL_SIZE.toLocaleString("en-US")} people, {COMPANY_COUNT.toLocaleString("en-US")} companies and {SEARCH_COUNT} past
           searches, all from one seed: person N is the same at every firm size. The visible record is messy on purpose:
         </p>
         <ul className="mt-4 max-w-2xl list-disc space-y-1 pl-5 leading-7 text-muted-foreground">
-          <li>About {percent(TITLE_VARIANT_RATE)} of titles are written another way (&ldquo;Head of Engineering&rdquo;, &ldquo;VP, Eng&rdquo;).</li>
+          <li>About {formatPercent(TITLE_VARIANT_RATE)} of titles are written another way (&ldquo;Head of Engineering&rdquo;, &ldquo;VP, Eng&rdquo;).</li>
           <li>About 15% of profiles are stale: the person&apos;s newest job is missing, and only a note tells of it.</li>
           <li>
-            Company records lack the funding stage for about {percent(MISSING_STAGE_RATE)} of companies that have one, the
-            ownership for {percent(MISSING_OWNERSHIP_RATE)} and the revenue for {percent(MISSING_REVENUE_RATE)}.
+            Company records lack the funding stage for about {formatPercent(MISSING_STAGE_RATE)} of companies that have one, the
+            ownership for {formatPercent(MISSING_OWNERSHIP_RATE)} and the revenue for {formatPercent(MISSING_REVENUE_RATE)}.
           </li>
         </ul>
         <p className="mt-4 max-w-2xl leading-7 text-muted-foreground">
@@ -132,7 +128,7 @@ export default function MethodPage() {
         </Lead>
         <p className="mt-4 max-w-2xl leading-7 text-muted-foreground">
           The plan says which hidden facts each note carries and when it was written. {modelName(NOTES_MODEL)} then wrote{" "}
-          all 60,555 notes for the {people(FULL_SIZE)} people, for $11.52, told to add no fact of a kind a brief can test.
+          all 60,555 notes for the {FULL_SIZE.toLocaleString("en-US")} people, for $11.52, told to add no fact of a kind a brief can test.
           Every note passed a word scan and a blind reading: the same model read the finished note without the plan, and
           code compared what it found with the plan. A person whose notes failed was written again, up to ten times a
           round.
@@ -160,7 +156,7 @@ export default function MethodPage() {
           keys are code. A second matcher, written only from the approved wording of each brief, matched all{" "}
           {BRIEFS.length} answer keys person by person. Each family is built to break a different way of searching:
         </p>
-        <TableBox label="Briefs by family">
+        <ScrollBox label="Briefs by family">
           <table className="w-full min-w-[32rem] text-left text-sm">
             <caption className="sr-only">Briefs by family, in the dev and test sets</caption>
             <thead className="border-b text-muted-foreground">
@@ -182,7 +178,7 @@ export default function MethodPage() {
               ))}
             </tbody>
           </table>
-        </TableBox>
+        </ScrollBox>
         <h3 className="mt-8 font-semibold">Readings stated openly</h3>
         <ul className="mt-2 max-w-2xl list-disc space-y-1 pl-5 leading-7 text-muted-foreground">
           <li>A time window means overlap: a seat from 2021 to 2024 matches &ldquo;between 2019 and 2022&rdquo;.</li>
@@ -218,33 +214,33 @@ export default function MethodPage() {
           <PipelineDiagram pipelines={PIPELINE_NAMES.map((pipeline) => ({ pipeline, label: pipelineLabel(pipeline) }))} />
         </div>
         <dl className="mt-8 max-w-3xl space-y-4 leading-7 text-muted-foreground">
-          <Step term="Keyword">
+          <Term term="Keyword">
             Postgres full-text search over every chunk. The sentence becomes its stemmed words joined with OR, since
             requiring every word would match almost nobody.
-          </Step>
-          <Step term="Vector">
+          </Term>
+          <Term term="Vector">
             Cosine similarity between the sentence and every chunk, embedded with {EMBEDDING_MODEL}.
-          </Step>
-          <Step term="Hybrid">
+          </Term>
+          <Term term="Hybrid">
             Keyword&apos;s and Vector&apos;s rankings fused by reciprocal rank fusion: a person scores 1 / (60 + rank) in each
             ranking, over each one&apos;s top {HYBRID_LANE_DEPTH}.
-          </Step>
-          <Step term="Hybrid + rerank">
+          </Term>
+          <Term term="Hybrid + rerank">
             Hybrid&apos;s top {RERANK_DEPTH}, reordered by {RERANK_MODEL} reading each person&apos;s whole visible record.
             Reordering inside the top {RERANK_DEPTH} cannot change recall there; it can only change who is in the top
             10 and 30.
-          </Step>
-          <Step term="Funnel retrieval">
+          </Term>
+          <Term term="Funnel retrieval">
             {modelName(PARSE_MODEL)} reads the sentence into criteria. Two lanes then run side by side: a structured lane
             over work-history rows and company records (next section), keeping its top{" "}
-            {people(FUNNEL_SETTINGS.structuredDepth)}, and a notes lane, Vector over every chunk with no filter, keeping its
-            top {people(FUNNEL_SETTINGS.notesDepth)}. The notes lane finds people whose facts are only in notes or whose
+            {FUNNEL_SETTINGS.structuredDepth}, and a notes lane, Vector over every chunk with no filter, keeping its
+            top {FUNNEL_SETTINGS.notesDepth}. The notes lane finds people whose facts are only in notes or whose
             profile is stale. The lanes merge by reciprocal rank fusion (constant {FUNNEL_SETTINGS.mergeK}), the structured
-            lane counting for more, into a pool of {people(FUNNEL_SETTINGS.poolSize)}. When a past search is a must-have,
+            lane counting for more, into a pool of {FUNNEL_SETTINGS.poolSize}. When a past search is a must-have,
             only people with a past-search line stay in the pool. There is no reranker: on the dev briefs it did not
             beat the merged order.
-          </Step>
-          <Step term="Full funnel (Haiku and Sonnet)">
+          </Term>
+          <Term term="Full funnel (Haiku and Sonnet)">
             Funnel retrieval, then a criteria check: the model reads one person&apos;s whole visible record per call and
             gives, for every criterion, pass or fail with a quote. Code looks for each quote in the stored record; a pass
             whose quote is not there becomes a fail. People who pass every must-have come first, then everyone else in the
@@ -252,7 +248,7 @@ export default function MethodPage() {
             reads pages of people until several pages in a row have nobody passing, is built to compare with it. The two
             pipelines differ only in the checking model: {modelName(CHECK_SETTINGS.haiku.model)} or{" "}
             {modelName(CHECK_SETTINGS.sonnet.model)}.
-          </Step>
+          </Term>
         </dl>
       </Section>
 
@@ -261,7 +257,7 @@ export default function MethodPage() {
           The structured lane filters only on fields that are reliable in the record. Everything else can raise a
           person&apos;s score but never exclude them.
         </Lead>
-        <TableBox label="Hard filters and soft boosts">
+        <ScrollBox label="Hard filters and soft boosts">
           <table className="w-full min-w-[32rem] text-left text-sm">
             <caption className="sr-only">Which criteria filter and which boost, and why</caption>
             <thead className="border-b text-muted-foreground">
@@ -292,10 +288,10 @@ export default function MethodPage() {
               </tr>
             </tbody>
           </table>
-        </TableBox>
+        </ScrollBox>
         <p className="mt-6 max-w-2xl leading-7 text-muted-foreground">
           A matching must-have adds {FUNNEL_SETTINGS.boost.mustHave} to a row&apos;s score and a matching preference{" "}
-          {FUNNEL_SETTINGS.boost.niceToHave}. A company detail the record lacks adds {percent(FUNNEL_SETTINGS.boost.unknownShare)}{" "}
+          {FUNNEL_SETTINGS.boost.niceToHave}. A company detail the record lacks adds {formatPercent(FUNNEL_SETTINGS.boost.unknownShare)}{" "}
           of that, since it may match. A person scores their best row. A note that names a company missing from the
           person&apos;s work history counts as one more row, their current job there, when the criteria hold a must-have
           company detail that company can meet.
@@ -324,21 +320,21 @@ export default function MethodPage() {
       <Section entry={section("metrics")}>
         <Lead>Recall shows who a pipeline found; precision shows how much of the top of its list is right.</Lead>
         <dl className="mt-4 max-w-3xl space-y-3 leading-7 text-muted-foreground">
-          <Step term={`Recall in top ${DEPTH}`}>the share of the answer key in the pipeline&apos;s first {DEPTH} results.</Step>
-          <Step term="Precision in top 10 and top 30">
+          <Term term={`Recall in top ${DEPTH}`}>the share of the answer key in the pipeline&apos;s first {DEPTH} results.</Term>
+          <Term term="Precision in top 10 and top 30">
             the share of the first 10 or 30 places held by answer-key people. A shorter list counts its empty places as
             misses.
-          </Step>
-          <Step term="Latency">
+          </Term>
+          <Term term="Latency">
             median and 95th percentile, end to end per search, on the machine that ran the benchmark. It leaves out pacing
             to a provider&apos;s rate limit, waits after requests the provider refused, and the spend ledger&apos;s
             bookkeeping.
-          </Step>
-          <Step term="Cost per search">what the search&apos;s paid calls cost at list prices, from the tokens each call reported.</Step>
-          <Step term="Agreement with the hidden facts">
+          </Term>
+          <Term term="Cost per search">what the search&apos;s paid calls cost at list prices, from the tokens each call reported.</Term>
+          <Term term="Agreement with the hidden facts">
             for the full funnels, how often the check&apos;s pass or fail on one criterion for one person matches the
             hidden facts.
-          </Step>
+          </Term>
         </dl>
         <p className="mt-4 max-w-2xl leading-7 text-muted-foreground">
           A quote shown as evidence is always in the record, but it can still mislead: it may leave out a &ldquo;not&rdquo;
@@ -378,7 +374,7 @@ export default function MethodPage() {
           Only the blind reading of each note, a check on the writer before a note is kept, uses the writer&apos;s own
           model.
         </p>
-        <TableBox label="Which model did what">
+        <ScrollBox label="Which model did what">
           <table className="w-full min-w-[32rem] text-left text-sm">
             <caption className="sr-only">The model behind each job</caption>
             <thead className="border-b text-muted-foreground">
@@ -388,17 +384,17 @@ export default function MethodPage() {
               </tr>
             </thead>
             <tbody>
-              <ModelRow job="Write the notes, and read each one back blind" model={NOTES_MODEL} detail="on Hive; the blind reading at temperature 0" />
-              <ModelRow job="Spot-check 500 notes for leaks" model={SPOT_CHECK_MODEL} />
-              <ModelRow job="Read a search into criteria" model={PARSE_MODEL} detail={`effort ${PARSE_EFFORT}`} />
-              <ModelRow job="Criteria check, Full funnel (Haiku) and live search" model={CHECK_SETTINGS.haiku.model} detail={`effort ${CHECK_SETTINGS.haiku.effort}, ${CHECK_SETTINGS.haiku.thinking} thinking`} />
-              <ModelRow job="Criteria check, Full funnel (Sonnet)" model={CHECK_SETTINGS.sonnet.model} detail={`effort ${CHECK_SETTINGS.sonnet.effort}, ${CHECK_SETTINGS.sonnet.thinking} thinking`} />
+              <ModelRow job="Write the notes, and read each one back blind" model={modelName(NOTES_MODEL)} detail="on Hive; the blind reading at temperature 0" />
+              <ModelRow job="Spot-check 500 notes for leaks" model={modelName(SPOT_CHECK_MODEL)} />
+              <ModelRow job="Read a search into criteria" model={modelName(PARSE_MODEL)} detail={`effort ${PARSE_EFFORT}`} />
+              <ModelRow job="Criteria check, Full funnel (Haiku) and live search" model={modelName(CHECK_SETTINGS.haiku.model)} detail={`effort ${CHECK_SETTINGS.haiku.effort}, ${CHECK_SETTINGS.haiku.thinking} thinking`} />
+              <ModelRow job="Criteria check, Full funnel (Sonnet)" model={modelName(CHECK_SETTINGS.sonnet.model)} detail={`effort ${CHECK_SETTINGS.sonnet.effort}, ${CHECK_SETTINGS.sonnet.thinking} thinking`} />
               <ModelRow job="Embed chunks and searches" model={EMBEDDING_MODEL} detail={`Voyage AI, ${EMBEDDING_DIMENSIONS} dimensions`} />
               <ModelRow job="Rerank, in Hybrid + rerank" model={RERANK_MODEL} detail="Voyage AI" />
               <ModelRow job="Draft the briefs" model="An LLM" detail="each reviewed by the author; the rules and answer keys are code" />
             </tbody>
           </table>
-        </TableBox>
+        </ScrollBox>
       </Section>
 
       <Section entry={section("repeat-runs")}>
@@ -477,6 +473,13 @@ function Contents({ entries }: { entries: Entry[] }) {
 
 async function StoredResults() {
   const data = await methodData();
+  if (data.failed) {
+    return (
+      <p role="status" className="mt-20 max-w-2xl rounded-lg border p-4 leading-7 sm:mt-24">
+        The stored results could not be loaded, so this page leaves them out for now. Everything else on it is fixed text.
+      </p>
+    );
+  }
   return resultSections(data).map(({ id, title, body }) => (
     <Section key={id} entry={{ id, title }}>
       {body}
@@ -528,19 +531,11 @@ function Figure({ value, label }: { value: string; label: string }) {
   );
 }
 
-function Step({ term, children }: { term: string; children: ReactNode }) {
+function Term({ term, children }: { term: string; children: ReactNode }) {
   return (
     <div>
       <dt className="inline font-medium text-foreground">{term}: </dt>
       <dd className="inline">{children}</dd>
-    </div>
-  );
-}
-
-function TableBox({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div role="region" aria-label={label} tabIndex={0} className="relative mt-6 overflow-x-auto">
-      {children}
     </div>
   );
 }
@@ -550,7 +545,7 @@ function ModelRow({ job, model, detail }: { job: string; model: string; detail?:
     <tr className="border-b align-top">
       <th scope="row" className="py-3 pr-4 font-medium">{job}</th>
       <td className="py-3">
-        {modelName(model)}
+        {model}
         {detail && <span className="block text-xs text-muted-foreground">{detail}</span>}
       </td>
     </tr>

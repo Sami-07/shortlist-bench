@@ -58,11 +58,3 @@ export const valueWords = (criterion: Criterion) =>
     .join(" or ");
 
 export const criterionWords = (criterion: Criterion) => `${FIELD_NAMES[criterion.field]} ${valueWords(criterion)}`;
-
-// A model's name as people know it, from the identifier its provider's API takes.
-const MODEL_NAMES: Record<string, string> = {
-  "claude-haiku-5-5": "Claude Haiku 5.5",
-  "claude-sonnet-5-5": "Claude Sonnet 5.5",
-  "deepseek-ai/deepseek-v4.1-flash-1214": "DeepSeek V4.1 Flash",
-};
-export const modelName = (id: string) => MODEL_NAMES[id] ?? id;

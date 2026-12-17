@@ -1,12 +1,9 @@
 import { sql, type Kysely } from "kysely";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Database, SiteDatabase } from "./db";
-import { readJudges, readMethodRun, type Review } from "./method";
+import { loadMethodData, readMethodRun } from "./method";
 import type { CriteriaTruth, SearchDetail } from "./search-detail";
 import { openTestDatabases } from "./test-database";
-
-const FIXED: Review = { pageSize: 50, emptyPages: 1, depth: 50 };
-const ADAPTIVE: Review = { pageSize: 10, emptyPages: 3, depth: 500 };
 
 // Two people checked on two criteria: person 1 passes both and both are true; person 2 passes the
 // first, which is false, and fails the second, which is true.
@@ -34,7 +31,9 @@ const truth: CriteriaTruth = [
   { personId: 2, truth: [false, true] },
 ];
 
-type RunPlan = { review?: Review; commit?: string; data?: string | null; published?: boolean; briefs?: string[]; batch?: string[] };
+const SWEEP = { depth: 500, api: "batch", costUsd: 1.25 };
+type Replay = { reviewed: number; recallAt100: number; precisionAt10: number; precisionAt30: number } | null;
+type Brief = { id: string; recall: number; latencyMs: number; adaptive?: Replay };
 
 describe("what the Method page reads", () => {
   let owner: Kysely<Database>;
@@ -42,61 +41,64 @@ describe("what the Method page reads", () => {
   let close: () => Promise<void>;
   beforeEach(async () => {
     ({ owner, site, close } = await openTestDatabases());
+    // The column comes with the review-depth migration, which this database may not have yet.
+    await sql`alter table bench.result add column if not exists recall_by_depth jsonb`.execute(owner);
   });
   afterEach(async () => {
     await close();
+    vi.restoreAllMocks();
   });
 
-  // A finished run of the Haiku full funnel; each brief's recall and people reviewed are given.
-  async function saveRun(plan: RunPlan, scores: { recall: number; reviewed: number; latencyMs: number }[]): Promise<number> {
-    const briefs = plan.briefs ?? scores.map((_, i) => `T${i + 1}`);
+  // A published run of the Haiku full funnel, 50 people checked on each brief.
+  async function publishRun(briefs: Brief[], extra: Record<string, unknown> = {}): Promise<number> {
     const settings = {
-      commit: plan.commit ?? "abc1234",
+      commit: "abc1234",
       firm: { seed: 1, people: 20_000 },
       depth: 100,
       pipelines: ["full_funnel_haiku"],
-      briefs: briefs.map((id) => ({ id, set: id.startsWith("T") ? "test" : "dev", family: 1, sentence: "a search" })),
-      ...(plan.review ? { criteriaCheck: { ...plan.review, pipelines: {} } } : {}),
-      batchPipelines: plan.batch ?? [],
-      data: plan.data === undefined ? "hash" : plan.data,
+      briefs: briefs.map((brief) => ({ id: brief.id, set: brief.id.startsWith("T") ? "test" : "dev", family: 1, sentence: "a search" })),
+      ...extra,
     };
     const run = await owner
       .insertInto("bench.run")
-      .values({ settings: JSON.stringify(settings), status: "finished", finished_at: new Date() })
+      .values({ settings: JSON.stringify(settings), status: "finished", finished_at: new Date(), published: true })
       .returning("id")
       .executeTakeFirstOrThrow();
-    await owner
-      .insertInto("bench.result")
-      .values(
-        scores.map((score, i) => ({
+    for (const brief of briefs) {
+      await owner
+        .insertInto("bench.result")
+        .values({
           run_id: run.id,
-          brief_id: briefs[i] ?? "T1",
+          brief_id: brief.id,
           pipeline: "full_funnel_haiku",
           answer_key_size: 10,
-          found_in_top_100: score.recall * 10,
-          recall_at_100: score.recall,
+          found_in_top_100: brief.recall * 10,
+          recall_at_100: brief.recall,
           precision_at_10: 0.5,
           precision_at_30: 0.25,
-          latency_ms: score.latencyMs,
+          latency_ms: brief.latencyMs,
           cost_usd: 0.02,
           ranked_person_ids: [],
           usage: "[]",
-          detail: JSON.stringify({ ...detail, checked: Array.from({ length: score.reviewed }, (_, j) => ({ ...detail.checked[0], personId: j + 1 })) }),
+          detail: JSON.stringify({ ...detail, checked: Array.from({ length: 50 }, (_, j) => ({ ...detail.checked[0], personId: j + 1 })) }),
           criteria_truth: null,
-        })),
-      )
-      .execute();
-    if (plan.published) await owner.updateTable("bench.run").set({ published: true }).where("id", "=", run.id).execute();
+        })
+        .execute();
+      if (brief.adaptive !== undefined) {
+        const replay = { points: [{ reviewed: 10, recall: 0.5 }, { reviewed: 500, recall: 1 }], adaptiveReviewed: brief.adaptive?.reviewed ?? null, adaptive: brief.adaptive };
+        await sql`update bench.result set recall_by_depth = ${JSON.stringify(replay)}::jsonb where run_id = ${run.id} and brief_id = ${brief.id}`.execute(owner);
+      }
+    }
     return run.id;
   }
 
-  it("reads nothing before a run is published or the judge check is stored", async () => {
+  it("reads nothing before a run is published", async () => {
     expect(await readMethodRun(site)).toBeNull();
-    expect(await readJudges(site)).toBeNull();
+    expect(await loadMethodData(() => site)).toEqual({ run: null, judges: [], failed: false });
   });
 
   it("counts the criteria check's agreement with the hidden facts over the published run's scored briefs", async () => {
-    const id = await saveRun({ published: true, briefs: ["T1"] }, [{ recall: 1, reviewed: 0, latencyMs: 1_000 }]);
+    const id = await publishRun([{ id: "T1", recall: 1, latencyMs: 1_000 }]);
     await owner
       .insertInto("bench.result")
       .values({
@@ -121,66 +123,37 @@ describe("what the Method page reads", () => {
     expect(run?.reviews).toBeNull();
   });
 
-  it("compares the fixed and adaptive review only between runs of the same commit and data, on the same test briefs", async () => {
-    const scores = [
-      { recall: 0.5, reviewed: 50, latencyMs: 10_000 },
-      { recall: 0.7, reviewed: 50, latencyMs: 20_000 },
-    ];
-    await saveRun({ review: FIXED, published: true }, scores);
-    await saveRun({ review: ADAPTIVE, commit: "other" }, scores);
-    expect((await readMethodRun(site))?.reviews).toBeNull();
-
-    const adaptive = await saveRun({ review: ADAPTIVE, batch: ["full_funnel_haiku"] }, [
-      { recall: 0.9, reviewed: 120, latencyMs: 1 },
-      { recall: 1, reviewed: 200, latencyMs: 1 },
-    ]);
-    const reviews = (await readMethodRun(site))?.reviews;
-    expect(reviews?.map((review) => [review.review, review.recallAt100, review.reviewed, review.medianLatencyMs])).toEqual([
-      [FIXED, 0.6, 50, 15_000],
-      [ADAPTIVE, 0.95, 160, null],
-    ]);
-    expect(reviews?.[1].runId).toBe(adaptive);
+  it("compares fixed and adaptive review within the published run once it saved a sweep", async () => {
+    await publishRun(
+      [
+        { id: "T1", recall: 0.5, latencyMs: 10_000, adaptive: { reviewed: 120, recallAt100: 0.9, precisionAt10: 0.6, precisionAt30: 0.3 } },
+        { id: "T2", recall: 0.7, latencyMs: 20_000, adaptive: { reviewed: 200, recallAt100: 1, precisionAt10: 0.8, precisionAt30: 0.5 } },
+      ],
+      { reviewSweep: SWEEP },
+    );
+    expect((await readMethodRun(site))?.reviews).toEqual({
+      fixed: { recallAt100: 0.6, precisionAt10: 0.5, precisionAt30: 0.25, reviewed: 50, medianLatencyMs: 15_000, costUsd: 0.02 },
+      adaptive: { recallAt100: 0.95, precisionAt10: 0.7, precisionAt30: 0.4, reviewed: 160 },
+      sweep: { depth: 500, costUsd: 1.25 },
+    });
   });
 
-  it("shows no comparison when the other run scored other briefs, or the published run has no test briefs", async () => {
-    const one = [{ recall: 0.5, reviewed: 50, latencyMs: 1_000 }];
-    await saveRun({ review: FIXED, published: true, briefs: ["T1"] }, one);
-    await saveRun({ review: ADAPTIVE, briefs: ["T2"] }, one);
+  it("shows no comparison for a run without a sweep, and reports a sweep with a brief missing its replay as an error", async () => {
+    await publishRun([{ id: "T1", recall: 0.5, latencyMs: 1_000, adaptive: null }]);
     expect((await readMethodRun(site))?.reviews).toBeNull();
 
     await owner.updateTable("bench.run").set({ published: false }).execute();
-    await saveRun({ review: FIXED, published: true, briefs: ["D1"] }, one);
-    await saveRun({ review: ADAPTIVE, briefs: ["D1"] }, one);
-    expect(await readMethodRun(site)).toMatchObject({ set: "dev", reviews: null });
+    await publishRun([{ id: "T1", recall: 0.5, latencyMs: 1_000, adaptive: null }], { reviewSweep: SWEEP });
+    await expect(readMethodRun(site)).rejects.toThrow("lacks the adaptive replay");
   });
 
-  it("reads each stored judge once the judge check's table holds them", async () => {
-    await sql`create table bench.judge_check (judge text primary key, result jsonb not null)`.execute(owner);
-    await sql`grant select on bench.judge_check to bench_site`.execute(owner);
-    expect(await readJudges(site)).toBeNull();
-
-    const rate = { count: 9, of: 10, value: 0.9, low: 0.6, high: 0.98 };
-    const judge = {
-      judge: "haiku",
-      model: "claude-haiku-5-5",
-      settings: {},
-      thinking: "adaptive thinking at medium effort",
-      latencyMs: null,
-      score: { pairs: 10, accuracy: rate, falsePass: rate, falseFail: rate, byField: {} },
-      meaning: "Measured only on records that hold the answer.",
-      caveats: ["The prompt may favour Haiku."],
-    };
-    await sql`insert into bench.judge_check values ('haiku', ${JSON.stringify(judge)}::jsonb)`.execute(owner);
-    expect(await readJudges(site)).toEqual([
-      {
-        judge: "haiku",
-        model: "claude-haiku-5-5",
-        thinking: "adaptive thinking at medium effort",
-        latencyMs: null,
-        score: { pairs: 10, accuracy: rate, falsePass: rate, falseFail: rate },
-        meaning: "Measured only on records that hold the answer.",
-        caveats: ["The prompt may favour Haiku."],
-      },
-    ]);
+  it("logs a failure and says so, rather than taking the page down or reading it as no data", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    await publishRun([{ id: "T1", recall: 0.5, latencyMs: 1_000 }], { batchPipelines: "not a list" });
+    expect(await loadMethodData(() => site)).toEqual({ run: null, judges: [], failed: true });
+    expect(await loadMethodData(() => {
+      throw new Error("SITE_DATABASE_URL is not set");
+    })).toEqual({ run: null, judges: [], failed: true });
+    expect(logged).toHaveBeenCalledTimes(2);
   });
 });
