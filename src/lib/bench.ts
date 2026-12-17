@@ -10,7 +10,7 @@ import { REVIEWS, type Review } from "./full-funnel";
 import { FUNNEL_SETTINGS, FunnelSettings } from "./funnel";
 import { PARSE_EFFORT, PARSE_MODEL, type QueryParser } from "./funnel-criteria";
 import { isFullFunnel, isPipelineName, pipelineLabel, search, type FullFunnelName, type PipelineName } from "./pipelines";
-import { Findings, rPrecision, type Finding } from "./results";
+import { Findings, ModelAgreement, rPrecision, type Finding } from "./results";
 import { CriteriaTruth, SearchDetail } from "./search-detail";
 import { PROVIDER_CAP_USD, ProviderCall, usd } from "./spend";
 import type { Voyage } from "./voyage";
@@ -60,9 +60,9 @@ const RunSettings = z.object({
   // Saved by pnpm bench:complete (src/lib/bench-complete.ts): how deep the Haiku check read every
   // brief, through the batch API, and what those batch checks cost in all.
   reviewSweep: z.object({ depth: z.number(), api: z.literal("batch"), costUsd: z.number() }).optional(),
-  // Also saved by it: each full funnel's agreement with the hidden facts over the first 50 people of
-  // every brief, the same people for both models, so the two are compared like for like.
-  modelAgreement: z.record(z.string(), z.object({ agree: z.number(), scored: z.number(), falsePass: z.number(), falseFail: z.number() })).optional(),
+  // Also saved by it: each full funnel's agreement with the hidden facts on each brief, over its
+  // first 50 people, the same people for both models, so the two are compared like for like.
+  modelAgreement: ModelAgreement.optional(),
   // The chunks and embeddings the run searched, as dataHash gives them. Older runs have none.
   data: z.string().nullable().default(null),
   // When the run was carried on after it stopped, once for each time.

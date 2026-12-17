@@ -31,7 +31,7 @@ const truth: CriteriaTruth = [
   { personId: 2, truth: [false, true] },
 ];
 
-type Scores = { reviewed: number; recallAt100: number; precisionAt10: number; precisionAt30: number; rPrecision: number };
+type Scores = { reviewed: number; recallAt100: number; precisionAt10: number; precisionAt30: number; rPrecision: number | null };
 type Brief = { id: string; latencyMs: number; replays?: { fixed: Scores; adaptive: Scores } };
 
 describe("what the Method page reads", () => {
@@ -137,7 +137,26 @@ describe("what the Method page reads", () => {
     adaptive: { reviewed, recallAt100: adaptive, precisionAt10: 0.8, precisionAt30: 0.4, rPrecision: adaptive / 2 },
   });
 
-  it("compares fixed and adaptive review over the same verdicts, with adaptive latency only when measured live", async () => {
+  it("counts the agreement saved when the run was completed by batch, on its scored briefs only", async () => {
+    // T1's row checked nobody: the batch read its first people after adaptive review stopped.
+    const counts = (agree: number) => ({ agree, scored: 10, falsePass: 10 - agree, falseFail: 0 });
+    const modelAgreement = {
+      full_funnel_sonnet: { T1: counts(9), T2: counts(8), D1: counts(0) },
+      full_funnel_haiku: { T1: counts(7), T2: counts(6), D1: counts(0) },
+    };
+    const id = await publishRun([{ id: "T1", latencyMs: 1_000 }, { id: "T2", latencyMs: 1_000 }, { id: "D1", latencyMs: 1_000 }], { modelAgreement });
+    await sql`update bench.result set detail = ${JSON.stringify({ ...detail, checked: [] })}::jsonb, criteria_truth = '[]'::jsonb where run_id = ${id}`.execute(owner);
+    expect((await readMethodRun(site))?.agreement).toEqual([
+      { label: "Full funnel (Haiku)", agree: 13, scored: 20, falsePass: 7, falseFail: 0 },
+      { label: "Full funnel (Sonnet)", agree: 17, scored: 20, falsePass: 3, falseFail: 0 },
+    ]);
+
+    await owner.updateTable("bench.run").set({ published: false }).execute();
+    await publishRun([{ id: "T1", latencyMs: 1_000 }, { id: "T2", latencyMs: 1_000 }], { modelAgreement: { full_funnel_haiku: { T1: counts(7) } } });
+    await expect(readMethodRun(site)).rejects.toThrow("saved Full funnel (Haiku)'s agreement without brief T2");
+  });
+
+  it("compares fixed and adaptive review over the same verdicts, with adaptive latency only when it ran live", async () => {
     await publishRun([
       { id: "T1", latencyMs: 10_000, replays: replays(0.5, 0.9, 120) },
       { id: "T2", latencyMs: 20_000, replays: replays(0.7, 1, 200) },
@@ -149,12 +168,27 @@ describe("what the Method page reads", () => {
     });
 
     await owner.updateTable("bench.run").set({ published: false }).execute();
+    // Only the checks past adaptive review went by batch: its own latency is still live.
     await publishRun([{ id: "T1", latencyMs: 10_000, replays: replays(0.5, 0.9, 120) }], {
       reviewSweep: { depth: 500, api: "batch", costUsd: 1.25 },
     });
     const reviews = (await readMethodRun(site))?.reviews;
-    expect(reviews?.adaptive.medianLatencyMs).toBeNull();
+    expect(reviews?.adaptive.medianLatencyMs).toBe(10_000);
     expect(reviews?.sweep).toEqual({ depth: 500, api: "batch", costUsd: 1.25 });
+
+    await owner.updateTable("bench.run").set({ published: false }).execute();
+    await publishRun([{ id: "T1", latencyMs: 10_000, replays: replays(0.5, 0.9, 120) }], { batchPipelines: ["full_funnel_haiku"] });
+    expect((await readMethodRun(site))?.reviews?.adaptive.medianLatencyMs).toBeNull();
+
+    // R-precision cannot be known on a brief whose answer key is bigger than the top 100 stored.
+    await owner.updateTable("bench.run").set({ published: false }).execute();
+    const unknown = replays(0.7, 1, 200);
+    await publishRun([
+      { id: "T1", latencyMs: 10_000, replays: replays(0.5, 0.9, 120) },
+      { id: "T2", latencyMs: 20_000, replays: { ...unknown, fixed: { ...unknown.fixed, rPrecision: null } } },
+    ]);
+    const mixed = (await readMethodRun(site))?.reviews;
+    expect([mixed?.fixed.rPrecision, mixed?.adaptive.rPrecision]).toEqual([null, 0.475]);
   });
 
   it("shows no comparison for a run without replays, and reports replays missing on some briefs as an error", async () => {

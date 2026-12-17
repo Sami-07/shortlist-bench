@@ -82,6 +82,25 @@ describe("the Method page's stored results", () => {
     expect(html.match(/Not measured/g)).toHaveLength(1);
     expect(html).toContain("$2.3 over all 30 briefs.");
     expect(html).not.toContain("batch price");
+    expect(html).not.toContain("Not known");
+  });
+
+  it("says when R-precision is not known, rather than showing a number", () => {
+    const [review] = resultSections({
+      run: {
+        ...run,
+        reviews: {
+          fixed: { recallAt100: 0.8, precisionAt10: 0.9, precisionAt30: 0.7, rPrecision: null, reviewed: 50 },
+          adaptive: { recallAt100: 0.85, precisionAt10: 0.9, precisionAt30: 0.7, rPrecision: 0.78, reviewed: 164, medianLatencyMs: 61_000 },
+          sweep: null,
+        },
+      },
+      judges: [],
+      failed: false,
+    });
+    const html = renderToStaticMarkup(<>{review?.body}</>);
+    expect(html).toContain("<td class=\"py-3 pl-4 text-right\">Not known</td><td class=\"py-3 pl-4 text-right\">78%</td>");
+    expect(html).toContain("more than the 100 people a search stores");
   });
 });
 

@@ -13,7 +13,7 @@ import type { HiddenFacts } from "./facts";
 import { passesMustHaves, REVIEWS } from "./full-funnel";
 import { PARSE_MODEL } from "./funnel-criteria";
 import { anthropicCostUsd } from "./prices";
-import { rPrecision, type ReviewScores } from "./results";
+import { rPrecision, type Agreement, type ReviewScores } from "./results";
 import { CriteriaTruth, SearchDetail, type CheckedPerson } from "./search-detail";
 import { BudgetExceededError, jobSpentUsd, PROVIDER_CAP_USD, ProviderCall, spentUsd, usd, type Job } from "./spend";
 import { readRecords } from "./visible-record";
@@ -280,17 +280,18 @@ export async function completeRun(
     const result = batch && done.get(batch);
     return { checks: new Map([...(result?.checks.values() ?? [])].map((check) => [check.personId, check])), calls: result?.calls ?? [] };
   };
-  const agreement = new Map<string, { agree: number; scored: number; falsePass: number; falseFail: number }>();
-  const addAgreement = (pipeline: string, detail: SearchDetail, truth: CriteriaTruth) => {
-    const total = agreement.get(pipeline) ?? { agree: 0, scored: 0, falsePass: 0, falseFail: 0 };
-    for (const field of factAgreement(detail, truth)) {
-      total.agree += field.agree;
-      total.scored += field.scored;
-      total.falsePass += field.falsePass;
-      total.falseFail += field.falseFail;
-    }
-    agreement.set(pipeline, total);
-  };
+  const agreementOf = (detail: SearchDetail, truth: CriteriaTruth): Agreement =>
+    factAgreement(detail, truth).reduce(
+      (total, field) => ({
+        agree: total.agree + field.agree,
+        scored: total.scored + field.scored,
+        falsePass: total.falsePass + field.falsePass,
+        falseFail: total.falseFail + field.falseFail,
+      }),
+      { agree: 0, scored: 0, falsePass: 0, falseFail: 0 },
+    );
+  const haikuAgreement: Record<string, Agreement> = {};
+  const sonnetAgreement: Record<string, Agreement> = {};
   let sweepCostUsd = 0;
   const sweeps: { briefId: string; recallByDepth: string }[] = [];
   const sonnetRows: Insertable<Database["bench.result"]>[] = [];
@@ -324,7 +325,7 @@ export async function completeRun(
       }),
     });
     const haikuFirst = { ...work.detail, checked: haikuChecked.slice(0, FIRST) };
-    addAgreement(HAIKU, haikuFirst, searchTruth(haikuFirst, rule, facts));
+    haikuAgreement[work.briefId] = agreementOf(haikuFirst, searchTruth(haikuFirst, rule, facts));
 
     // Sonnet: the first 50, ranked as a fixed review ranks them. Its search reuses Haiku's parse and
     // embedding, so it counts their cost too; its checks are at batch price, and it has no latency.
@@ -338,7 +339,7 @@ export async function completeRun(
     const rankOf = new Map(ranking.map((personId, i) => [personId, i + 1]));
     const detail = SearchDetail.parse({ ...work.detail, checked: sonnetChecks.map((person) => ({ ...person, rank: rankOf.get(person.personId) ?? 0 })), timing: undefined });
     const truth = searchTruth(detail, rule, facts);
-    addAgreement(SONNET, detail, truth);
+    sonnetAgreement[work.briefId] = agreementOf(detail, truth);
     const top = ranking.slice(0, DEPTH);
     const usage = [...splitCalls(work.usage).retrieval, ...sonnet.calls];
     sonnetRows.push({
@@ -370,7 +371,7 @@ export async function completeRun(
     modelComparison: [HAIKU, SONNET],
     batchPipelines: [...(plan.settings.batchPipelines ?? []), SONNET],
     reviewSweep: { depth: plan.depth, api: "batch", costUsd: sweepCostUsd },
-    modelAgreement: Object.fromEntries(agreement),
+    modelAgreement: { [HAIKU]: haikuAgreement, [SONNET]: sonnetAgreement },
   };
   await owner.transaction().execute(async (trx) => {
     for (const sweep of sweeps) {

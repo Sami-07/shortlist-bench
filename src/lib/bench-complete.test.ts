@@ -206,8 +206,8 @@ describe("completing a run by the batch API", () => {
       // Over the first 50 of each brief, the same people for both: Mei Tanaka truly works at a
       // fintech, Lars Jensen too, Amara Okafor (1) and Rosa Silva (4) not.
       modelAgreement: {
-        full_funnel_haiku: { agree: 3, scored: 4, falsePass: 0, falseFail: 1 },
-        full_funnel_sonnet: { agree: 1, scored: 1, falsePass: 0, falseFail: 0 },
+        full_funnel_haiku: { T1: { agree: 3, scored: 4, falsePass: 0, falseFail: 1 } },
+        full_funnel_sonnet: { T1: { agree: 1, scored: 1, falsePass: 0, falseFail: 0 } },
       },
     });
     expect(await spend()).toEqual([

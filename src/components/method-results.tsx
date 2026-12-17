@@ -5,7 +5,7 @@ import { REVIEWS } from "@/lib/full-funnel";
 import type { Rate, StoredJudge } from "@/lib/judge-score";
 import type { CheckAgreement, MethodData, MethodRun, ReviewComparison } from "@/lib/method";
 import { NOTES_MODEL } from "@/lib/notes-hive";
-import { formatPercent } from "@/lib/results";
+import { formatPercent, STORED_DEPTH } from "@/lib/results";
 
 // A model's name as people know it, from the identifier its provider's API takes.
 const MODEL_NAMES = new Map<string, string>([
@@ -56,11 +56,12 @@ function Agreement({ run, agreement }: { run: MethodRun; agreement: CheckAgreeme
 
 function Reviews({ run, reviews }: { run: MethodRun; reviews: ReviewComparison }) {
   const { fixed, adaptive, sweep } = reviews;
+  const rPrecision = (share: number | null) => (share === null ? "Not known" : formatPercent(share));
   const rows: [string, string, string][] = [
     ["Recall in top 100", formatPercent(fixed.recallAt100), formatPercent(adaptive.recallAt100)],
     ["Precision in top 10", formatPercent(fixed.precisionAt10), formatPercent(adaptive.precisionAt10)],
     ["Precision in top 30", formatPercent(fixed.precisionAt30), formatPercent(adaptive.precisionAt30)],
-    ["R-precision", formatPercent(fixed.rPrecision), formatPercent(adaptive.rPrecision)],
+    ["R-precision", rPrecision(fixed.rPrecision), rPrecision(adaptive.rPrecision)],
     ["People reviewed per search", count(Math.round(fixed.reviewed)), count(Math.round(adaptive.reviewed))],
     ["Median latency", formatLatency(null), formatLatency(adaptive.medianLatencyMs)],
   ];
@@ -71,6 +72,8 @@ function Reviews({ run, reviews }: { run: MethodRun; reviews: ReviewComparison }
         first {REVIEWS.fixed.depth} people, adaptive reads on until matches run out. The Results page&apos;s Full funnel (Haiku)
         is adaptive; Full funnel (Sonnet) checked the same first {REVIEWS.fixed.depth}, so compare it with the fixed column.
         People never checked count as not passing.
+        {(fixed.rPrecision === null || adaptive.rPrecision === null) &&
+          ` R-precision is not known when a brief's answer key holds more than the ${STORED_DEPTH} people a search stores.`}
         {sweep &&
           ` The checks past the first ${REVIEWS.fixed.depth}, down to ${sweep.depth}, cost ${formatUsd(sweep.costUsd)} over all ${run.briefs} briefs${sweep.api === "batch" ? ", at batch price" : ""}.`}
       </p>

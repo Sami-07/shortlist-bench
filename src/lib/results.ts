@@ -19,7 +19,7 @@ export type Finding = z.infer<typeof Finding>;
 export const Findings = z.array(Finding).min(1).max(4);
 
 // Only each search's top 100 people are stored.
-const STORED_DEPTH = 100;
+export const STORED_DEPTH = 100;
 
 // Precision in the top R, where R is how many people the brief's answer key holds. With more than
 // the 100 people stored it cannot be known, so it is null rather than a guess.
@@ -34,7 +34,7 @@ const Share = z.number().min(0).max(1);
 
 // One review of a brief's ranking by the criteria check: how many people it read, and the scores
 // of the list it made.
-const ReviewScores = z.object({
+export const ReviewScores = z.object({
   reviewed: z.number().int().min(0),
   recallAt100: Share,
   precisionAt10: Share,
@@ -42,6 +42,26 @@ const ReviewScores = z.object({
   rPrecision: Share.nullable(),
 });
 export type ReviewScores = z.infer<typeof ReviewScores>;
+
+// One review averaged over briefs. R-precision is null unless every brief has one.
+export function averageReviews(scores: ReviewScores[]): ReviewScores {
+  const rPrecisions = scores.flatMap((score) => score.rPrecision ?? []);
+  return {
+    reviewed: mean(scores.map((score) => score.reviewed)),
+    recallAt100: mean(scores.map((score) => score.recallAt100)),
+    precisionAt10: mean(scores.map((score) => score.precisionAt10)),
+    precisionAt30: mean(scores.map((score) => score.precisionAt30)),
+    rPrecision: rPrecisions.length === scores.length ? mean(rPrecisions) : null,
+  };
+}
+
+// A criteria check's verdicts on the people it read whose truth is known, how many agree with the
+// hidden facts, and the two ways the rest are wrong.
+const Agreement = z.object({ agree: z.number().int().min(0), scored: z.number().int().min(0), falsePass: z.number().int().min(0), falseFail: z.number().int().min(0) });
+export type Agreement = z.infer<typeof Agreement>;
+// Each full funnel's agreement on each brief, by pipeline and then brief id, over the same first
+// people for both models, which pnpm bench:complete saves in a run's settings.
+export const ModelAgreement = z.record(z.string(), z.record(z.string(), Agreement));
 
 // Recall of one brief's final list when the criteria check reviews the top `reviewed` people, and
 // both reviews of the same order with the same verdicts: fixed reads the first 50 people, adaptive
@@ -358,14 +378,7 @@ function reviewDepth(runId: number, scored: BriefSettings[], extras: RunExtras):
     const stored = sweeps.flatMap((row) => row.recallByDepth[review] ?? []);
     if (stored.length === 0) return null;
     if (stored.length !== sweeps.length) throw new Error(`Run ${runId} has the ${review} review's scores for some briefs only`);
-    const rPrecisions = stored.flatMap((scores) => scores.rPrecision ?? []);
-    return {
-      reviewed: mean(stored.map((scores) => scores.reviewed)),
-      recallAt100: mean(stored.map((scores) => scores.recallAt100)),
-      precisionAt10: mean(stored.map((scores) => scores.precisionAt10)),
-      precisionAt30: mean(stored.map((scores) => scores.precisionAt30)),
-      rPrecision: rPrecisions.length === stored.length ? mean(rPrecisions) : null,
-    };
+    return averageReviews(stored);
   };
 
   const points = depths.map((reviewed, i) => ({
