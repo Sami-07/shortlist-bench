@@ -135,15 +135,15 @@ describe("the home page", () => {
     expect(clear).not.toContain("too close to call.");
   });
 
-  it("says how many of everyone the AI check accepted were wrong, only when the run was published with the reasons", () => {
+  it("says how many of everyone the AI check accepted were right, only when the run was published with the reasons", () => {
     const { run, extras } = runOf(unsettledCheck);
     const totals = { searches: 30, searchesNoneWrong: 17, accepted: 1291, acceptedWrongly: 286, rightRead: 1034, rightTurnedDown: 29 };
     const reasons = { pipeline: "full_funnel_haiku", reasons: [{ what: "Vague words.", people: 286, next: "Show how the sentence was read." }] };
     const withAccepted = { ...run, settings: { ...run.settings, accepted: { totals: { full_funnel_haiku: totals }, reasons } } };
     const shown = text(renderToStaticMarkup(<HomeView view={shapeResults(withAccepted, extras)} examples={[]} />));
 
-    expect(shown).toContain("Across everyone it accepted, about 1 in 5 were wrong (22%), mostly from two searches it read too broadly.");
-    expect(render(unsettledCheck)).not.toContain("Across everyone it accepted");
+    expect(shown).toContain("Of everyone it accepted, 78% were right, and in 17 of the 30 searches all of them were.");
+    expect(render(unsettledCheck)).not.toContain("Of everyone it accepted");
   });
 
   it("claims nothing clear for a run too small for a range", () => {

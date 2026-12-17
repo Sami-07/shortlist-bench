@@ -82,8 +82,11 @@ export function HomeView({ view, examples }: { view: View; examples: StoredExamp
           {/* The cause rests on the reasons written after reading this run's wrong matches. */}
           {wrong && wrong.acceptedWrongly > 0 && (
             <Point status={null}>
-              Across everyone it accepted, about 1 in {Math.round(wrong.accepted / wrong.acceptedWrongly)} were wrong (
-              {formatPercent(wrong.acceptedWrongly / wrong.accepted)}), mostly from two searches it read too broadly.
+              Of everyone it accepted, {formatPercent(1 - wrong.acceptedWrongly / wrong.accepted)} were right, and in{" "}
+              {wrong.searchesNoneWrong} of the {wrong.searches} searches all of them were. Most of the others came from
+              one search, &ldquo;ran marketing at a healthtech company&rdquo;: it counted marketing directors too, while
+              our answer list counts only VPs and above. A next step is to ask the recruiter which they mean before
+              searching.
             </Point>
           )}
           {depthVerdict && (
