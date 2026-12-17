@@ -388,7 +388,10 @@ async function runSearches({ owner, pipeline, voyage, parse, checkers, hidden }:
       byPipeline.set(row.pipeline, total);
     }
     if (byPipeline.size > 0) {
-      const totals = [...byPipeline].map(([name, total]) => `${pipelineLabel(name)} ${total.scored === 0 ? "nothing scored" : `${percent(total.agree / total.scored)} (${total.agree} of ${total.scored} verdicts)`}`);
+      const totals = [...byPipeline].map(([name, total]) => {
+        const agreement = total.scored === 0 ? "nothing scored" : `${percent(total.agree / total.scored)} (${total.agree} of ${total.scored} verdicts)`;
+        return `${pipelineLabel(name)} ${agreement}`;
+      });
       log(`Agreement with the hidden facts over the run: ${totals.join(", ")}.`);
     }
   } catch (error) {
@@ -429,14 +432,11 @@ function checkSummary(detail: SearchDetail, truth: CriteriaTruth): string {
   );
 }
 
-// Makes this run the one the site shows, with the findings written about it when given. The
-// database also enforces both rules: at most one published run, and only a finished run can be
-// published. A test run whose Haiku full funnel reviewed adaptively is published only once pnpm
-// bench:complete has added what the pages read beside the live searches.
 // What a published run must have searched: every test brief through every pipeline.
 export const WHOLE_RUN = { briefs: BRIEFS.filter((brief) => brief.set === "test").map((brief) => brief.id), pipelines: [...PIPELINE_NAMES] };
 
-// Publishes a finished run of the whole test set, on the whole firm, with its findings. whole is
+// Makes a finished run of the whole test set, on the whole firm, the one the site shows, with its
+// findings. The database also allows at most one published run, and only a finished one. whole is
 // what counts as the whole run, which only a test of the publishing itself makes smaller.
 export async function publishRun(
   owner: Kysely<Database>,
