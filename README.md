@@ -382,7 +382,7 @@ three steps, then two more; the two differ only in the model that checks.
    hit, or a bug stops the search. The records of everyone the review can reach are read first, and before the first
    call the spend ledger reserves the whole review, the most every one of those checks could cost, so a search whose
    budget cannot cover it refuses to start its check rather than stop half way and lose the checks it paid for. For
-   an adaptive review that is 500 people's most, about $3 on Haiku, which `--check-budget` must leave room for; on
+   an adaptive review that is 500 people's most, at least $1.70 on Haiku and more for longer records, which `--check-budget` must leave room for; on
    Sonnet it would be past the account's cap, so a run refuses adaptive review on Sonnet before it starts: choose
    `--review fixed`, or leave the Sonnet funnel out with `--pipeline`. Checks run 20 at a time: the account refuses with a 429 beyond about 24 requests in
    flight, which its rate-limit headers do not show. Each person's check is handed to the caller as soon as it is

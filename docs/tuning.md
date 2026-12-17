@@ -15,11 +15,18 @@ Everything was scored offline from data saved once: each brief's criteria as run
 embedding, the Keyword and Vector rankings 3,000 deep, both lanes' results, and the reranker's scores of everyone in
 either lane. Replaying the lanes with run 12's settings gives back run 12's recall in the top 100 (71.3%) exactly.
 
-To compare ways of reviewing, the Haiku criteria check was run once, by the batch API at half price, on everyone the
-review modes below could reach: 1,202 checks beside run 12's 500, as deep as 340 people on the deepest brief. Every
-page size and stop count was then replayed from those saved verdicts for free. Against the answer key the check made
-30 false passes and 3 false fails in 1,702 verdicts. Where a replay reaches someone the deep check never read, that
-person counts as failing; the tables say where that happened.
+To compare ways of reviewing, the Haiku criteria check was run by the batch API at half price on everyone the
+review modes below could reach: first 1,202 checks beside run 12's 500, then 446 more for the people that adaptive
+review with 3 to 5 empty pages still reached unread, 2,148 verdicts in all and up to 513 people on one brief (D4).
+Every page size and stop count was then replayed from those saved verdicts for free. Against the answer key the check
+made 40 false passes and 3 false fails in 2,148 verdicts.
+
+A replay that reaches someone the check never read counts that person as failing: the review goes on as if they did
+not pass, and they keep their place in the funnel's order. That can only lower a row: it loses a right person who
+would have passed, and it can end an adaptive review early. Every table below uses that rule and says which rows
+reached anyone unread; a row with no such note is measured in full. Brackets give the same row with the unread
+filled from the answer key instead, as if the check were always right, where that differs. All review tables use
+the funnel's order as the code builds it, with the note rule below.
 
 ## Retrieval: what changed, step by step
 
@@ -33,6 +40,11 @@ Recall of the answer key in the merged pool, before any check (R@k: share found 
 | Seats from notes in the structured lane | 57.3 | 77.2 | 95.7 | 97.8 | 100 / 50 / 56 / 100 / 96 / 82 |
 | Structured lane weighs twice in the merge | 65.7 | 81.2 | 96.5 | 97.4 | 100 / 56 / 56 / 100 / 96 / 96 |
 | A past-search must-have keeps only people with a past search | 67.8 | 82.0 | 96.5 | 97.5 | 100 / 56 / 56 / 100 / 96 / 100 |
+| As the code runs it (filter after the merge) and with the note rule below | 69.0 | 82.0 | 96.5 | 97.4 | 100 / 56 / 56 / 100 / 96 / 100 |
+
+The rows above replay the lanes with the past-search filter applied to each lane before the merge; the code merges
+first, keeps the top 500 and then filters, so its pool is smaller on D6 (363 people) and D10 (121). Recall in the
+top 100 is the same on every brief either way; the review tables below use the code's order.
 
 Each kept setting, and why:
 
@@ -43,67 +55,90 @@ Each kept setting, and why:
 - **Seats from notes.** A note such as "New job: VP Engineering at Wren Freight" is read as a current seat at that
   company when the brief has a must-have company detail the company's record can meet. It finds people whose newest
   job only a note gives (person 2891 for D7, 1955 for D9) and brought families 4 and 5 to 96-100%. Reading the
-  note's text as the seat's title mattered: the company alone, with no function or level, did worse.
+  note's text as the seat's title mattered: the company alone, with no function or level, did worse. Across the
+  firm, 4,341 notes name a company outside the person's work history. Sorted by their wording, they are of two kinds
+  only: a job the person holds now, and one of the firm's past searches, run for that company as its client (offers
+  turned down included). Jobs left and past employers are in the work history, which already gives no note seat. So
+  a company that one of the person's own past-search lines names, in a search they were not placed in, gives no
+  seat. That rule dropped 1,367 notes, every one about such a search, and kept every note about a job held now,
+  including those about a search that placed the person, who holds that job. It comes
+  from the firm's own records, not from any brief, and was checked on the dev briefs only: pool R@100 stays 82.0,
+  R@50 goes from 67.8 to 69.0, fixed 50's P@30 from 74.3 to 74.7, and no answer-key person scores lower in the lane.
+  Names are matched as whole words; no company's name lies inside another's in this firm.
 - **Structured lane weighs twice.** It matched the seat on the CRM's own fields; the notes lane found text of a
   similar meaning. Any weight from 1.5 to 3 did about as well; 2 sits in the middle. It helped families 2 and 6.
 - **Past-search filter.** When a past search is a must-have, only people with a past-search line can meet it, and
-  the firm's past searches are its own complete record. It helped one brief (D10, +8 points) and cannot hurt the
-  others, which have no such must-have, so it was kept for its reason more than its score.
+  the firm's past searches are its own complete record. Three dev briefs have such a must-have: D5, D6 and D10. It
+  raised D10's R@100 by 8 points and left D5's and D6's recall at every depth unchanged, since their right people
+  all have past-search lines anyway; it shrank D6's pool from 500 to 363. It was kept for its reason more than its
+  score. A search for people the firm never had in a past search ("never contacted by us") is parsed as `other`,
+  not as a past search, so the filter never applies to it.
 
 Tried and dropped:
 
 - A merge constant other than 60: 200 did worse, smaller ones no better.
 - A third lane of similarity over past-search lines only: +1.9 points at R@30, nothing at R@100 or R@300.
-- **The reranker.** In the full funnel, reranking the top 100 before the check (fixed review of 50) gave P@10 97%
-  and P@30 76.3%, against 99% and 74.3% in merged order: no clear gain, and worse in family 4 (P@10 80%). For Funnel
-  retrieval alone, merged order gave P@10 79% and P@30 65.0%; reranking by the sentence 74% and 61.3%, by the
-  parsed criteria 75% and 68.7%. Reranking 200 to 500 people raised R@100 by 3 to 4 points before any check, but in
-  some families and not others. Reranking costs a paid call of about $0.003 and 1.5 s a search, so the funnel no
-  longer reranks. What the rerank order adds over the merge order, on the dev set: nothing consistent. Adaptive
-  review in rerank order reached R@100 88.8% against 94.6% in merged order, though in rerank order it reached
-  some people the deep check never read.
+- **The reranker.** In the full funnel with fixed review of 50, on the tuned pool, reranking the top 100 before
+  the check gave P@10 97% and P@30 76.3%, against 99% and 74.3% in merged order. It did better at P@30 in families
+  2 and 3 (58 and 67% against 43 and 55%) and worse in family 4 (P@10 80% against 100%, P@30 77% against 100%). On
+  ten briefs, gaps of 2 points at P@10 and P@30 are within noise. What decides it is who the check reads: of the 50
+  people checked, 271 across the ten briefs are in the answer key in merged order, 254 after reranking 100 and 234
+  after reranking 500. Reranking deeper also lowers recall before any check on this pool: R@100 79.3% after
+  reranking 200 and 74.3% after 500, against 82.0% merged. (On run 12's pool it had raised R@100, from 71.3% to
+  73.4% and 73.6%.) For Funnel retrieval alone, merged order gave P@10 79% and P@30 65.0%; reranking by the
+  sentence 74% and 61.3%, by the parsed criteria 75% and 68.7%. Reranking costs a paid call of about $0.003 and
+  1.5 s a search, so the funnel no longer reranks.
 
 ## Reviewing: fixed against adaptive
 
 The check reads the pool in the funnel's order. Fixed review checks the top 50 at once. Adaptive review checks pages
-of 10, one page after another and the people of a page at the same time, and stops after a set number of pages in a
-row in which nobody passes every must-have, or at 500. People who pass come first in the final ranking.
+of 10, one page after another and the people of a page at the same time, and stops once the people of a set number
+of pages in a row, all judged, fail a must-have, or at 500. People who pass come first in the final ranking.
 
-| Review | R@100 | P@10 | P@30 | People reviewed, mean / most | Briefs read past the deep check (people) |
+| Review | R@100 | P@10 | P@30 | People reviewed, mean / most | Briefs that reached people unread (most on one) |
 | --- | --- | --- | --- | --- | --- |
-| Fixed 30 | 82.0 | 98 | 65.0 | 30 / 30 | |
-| Fixed 50 | 82.0 | 99 | 74.3 | 50 / 50 | |
+| Fixed 30 | 82.0 | 98 | 67.3 | 30 / 30 | |
+| Fixed 50 | 82.0 | 99 | 74.7 | 50 / 50 | |
 | Fixed 100 | 82.0 | 99 | 85.0 | 100 / 100 | |
-| Adaptive, pages of 10, stop after 1 empty page | 82.0 | 99 | 78.0 | 77 / 100 | |
-| Adaptive, pages of 10, stop after 2 | 90.0 | 99 | 88.0 | 125 / 290 | |
-| **Adaptive, pages of 10, stop after 3** | 94.6 | 99 | 89.3 | 164 / 400 | D4 (59) |
-| Adaptive, pages of 10, stop after 5 | 94.6 | 99 | 89.3 | 188 / 420 | all (up to 78 each) |
-| Adaptive, pages of 5, stop after 5 | 94.6 | 99 | 89.3 | 152 / 360 | D4 (20) |
-| Adaptive, pages of 20, stop after 1 | 91.2 | 99 | 89.3 | 136 / 300 | |
-| Adaptive, pages of 20, stop after 2 | 94.6 | 99 | 89.3 | 184 / 420 | most |
+| Fixed 150 | 87.5 | 99 | 89.3 | 147 / 150 | 5 (48) |
+| Fixed 200 | 90.3 | 99 | 89.3 | 192 / 200 | 6 (95) |
+| Fixed 250 | 94.8 [95.5] | 99 | 89.3 [90.0] | 237 / 250 | 6 (143) |
+| Fixed 300 | 95.7 [96.5] | 99 | 89.3 [90.0] | 282 / 300 | 7 (192) |
+| Adaptive, pages of 10, stop after 1 empty page | 82.0 | 99 | 78.3 | 73 / 100 | |
+| Adaptive, pages of 10, stop after 2 | 90.0 | 99 | 87.7 | 118 / 290 | |
+| Adaptive, pages of 10, stop after 3 | 94.6 | 99 | 89.3 | 165 / 440 | |
+| **Adaptive, pages of 10, stop after 4** | 96.5 | 99 | 89.3 | 189 / 450 | |
+| Adaptive, pages of 10, stop after 5 | 96.6 | 99 | 89.3 | 213 / 500 | 4 (63) |
+| Adaptive, pages of 10, stop after 6 | 96.6 | 99 | 89.3 | 220 / 500 | 6 (73) |
+| Adaptive, pages of 5, stop after 5 | 94.6 | 99 | 89.0 | 154 / 435 | |
+| Adaptive, pages of 5, stop after 6 | 94.6 | 99 | 89.3 | 162 / 440 | |
+| Adaptive, pages of 20, stop after 1 | 91.2 | 99 | 89.0 | 128 / 300 | |
+| Adaptive, pages of 20, stop after 2 | 96.5 | 99 | 89.3 | 204 / 500 | 2 (53) |
 
 A review inside the funnel's top 100 cannot change who is in the top 100: it only moves people up. So fixed review
 leaves R@100 at the pool's 82.0% at any depth up to 100, and only a review past 100 people raises it. Adaptive review
 does that on the broad briefs, where right people keep passing page after page, and stops early on narrow ones.
 
-Adaptive review with pages of 10 and 3 empty pages (30 people in a row who all fail) is flat from 3 to 5 empty pages
-and across page sizes of 5 to 20. Against fixed review at the same accuracy it is the cheaper: in the replay fixed
-review reached 94.6% only at 300 people per brief (87.3% at 150, 89.5% at 200), where adaptive reviews 164 on
-average. That is not proven, as the deep check did not read everyone fixed 150 to 300 would reach, but it read past
-where adaptive stopped, after 30 people in a row had failed. Against fixed 50, the default before, it is far more accurate but reviews three
-times as many people.
+**Four empty pages.** The ticket started from five. Going from 3 empty pages to 4 raised R@100 from 94.6% to 96.5%
+(D5 from 90.9% to 100%, D6 from 89.2% to 98.6%) for 24 more people a brief. Going from 4 to 5 added 0.1 point (one
+person on D8) for 24 more again, and 6 added nothing, with or without the answer key for the unread. So an adaptive
+review stops once 40 people judged in a row fail. Pages of 5 or 20 did no better for the people they reviewed.
+
+Fixed review matches adaptive only far deeper: about 300 people a brief to reach 4 pages' 96.5% (95.7%, or 96.5%
+with the answer key, at 300), and about 250 to reach 3 pages' 94.6% (90.3% at 200, 94.8% at 250), where adaptive
+reviews 189 and 165 on average.
 
 By family (R@100 / P@10 / P@30, in %; run 12 is the live run, the others are replays on the saved verdicts):
 
-| Family | Briefs | Run 12 | Fixed 50, tuned retrieval | Adaptive 10 x 3, tuned retrieval | Adaptive: people reviewed |
+| Family | Briefs | Run 12 | Fixed 50, tuned retrieval | Adaptive 10 x 4, tuned retrieval | Adaptive: people reviewed |
 | --- | --- | --- | --- | --- | --- |
-| 1 | D1, D2 | 100 / 100 / 83 | 100 / 100 / 88 | 100 / 100 / 88 | 85 |
-| 2 | D3, D4 | 38 / 75 / 37 | 56 / 95 / 43 | 85 / 95 / 70 | 280 |
-| 3 | D5, D6 | 52 / 100 / 70 | 56 / 100 / 55 | 90 / 100 / 100 | 235 |
+| 1 | D1, D2 | 100 / 100 / 83 | 100 / 100 / 88 | 100 / 100 / 88 | 95 |
+| 2 | D3, D4 | 38 / 75 / 37 | 56 / 95 / 43 | 85 / 95 / 70 | 310 |
+| 3 | D5, D6 | 52 / 100 / 70 | 56 / 100 / 55 | 99 / 100 / 100 | 317 |
 | 4 | D7 | 90 / 80 / 73 | 100 / 100 / 100 | 100 / 100 / 100 | 110 |
 | 5 | D8 | 85 / 100 / 87 | 96 / 100 / 100 | 96 / 100 / 100 | 100 |
-| 6 | D9, D10 | 79 / 100 / 72 | 100 / 100 / 85 | 100 / 100 / 88 | 115 |
-| All | | 71 / 93 / 68 | 82 / 99 / 74 | 95 / 99 / 89 | 164 |
+| 6 | D9, D10 | 79 / 100 / 72 | 100 / 100 / 87 | 100 / 100 / 88 | 120 |
+| All | | 71 / 93 / 68 | 82 / 99 / 75 | 96.5 / 99 / 89 | 189 |
 
 Fixed 50 lowers P@30 in family 3 (70% to 55%): its briefs have more right people than the top 50 holds, and the
 tuned pool puts some of them lower.
@@ -111,57 +146,75 @@ tuned pool puts some of them lower.
 ### Latency and cost
 
 Simulated from the 478 Haiku checks of run 12 (median 3.6 s, 90th percentile 5.4 s, slowest 11.5 s), the check's
-time per search:
+time per search, and its cost at run 13's measured $0.000466 a Haiku check:
 
-| Review | People checked | Check time | Haiku cost, live |
+| Review | People checked | Check time | Haiku cost of the checks, live |
 | --- | --- | --- | --- |
-| Fixed 50, 20 at once | 50 | 13 s | about $0.025 |
-| Adaptive 10 x 3, a page at a time | 164 | 103 s | about $0.082 |
-| Adaptive 10 x 3, next page started early | 174 | 55 s | about $0.087 |
-| Adaptive 10 x 2, a page at a time | 125 | 79 s | about $0.063 |
+| Fixed 50, 20 at once | 50 | 13 s | about $0.023 |
+| Adaptive 10 x 3, a page at a time | 165 | 105 s | about $0.077 |
+| **Adaptive 10 x 4, a page at a time** | 189 | 120 s | about $0.088 |
+| Adaptive 10 x 5, a page at a time | 213 | 136 s | about $0.099 |
 
-A page waits for its slowest check, so a page at a time costs about one slow check per 10 people. Starting the next
-page while one is still out (two pages in flight) halves the time for one extra page per search, about 6% more
-checks. It would be worth it if adaptive review served live searches; it is not built, as adaptive is not the
-default.
+A page waits for its slowest check, so a page at a time costs about one slow check per 10 people. Before its first
+call an adaptive search also reads the records of everyone it can reach, up to 500, and reserves in the spend ledger
+the most all their checks could cost (for 500 people, at least $1.70 on Haiku and $23.50 on Sonnet, more for
+longer records), so it never stops half way through a review it has paid for.
 
 ### The choice
 
-Adaptive review is the default only if it is at least as accurate as fixed and cheaper. It is far more accurate than
-fixed 50 but not cheaper, and a live visitor would wait about 1.5 to 2 minutes for its check (live search stops at 90
-s). **Fixed 50 stays the default.** Adaptive (pages of 10, 3 empty pages, up to 500) is built, tuned and chosen with
-`pnpm bench --review adaptive`. It is the better choice wherever recall matters more than waiting.
+The ticket's rule compared adaptive review with fixed 50, the review live search runs: adaptive would become the
+default only if it was at least as accurate and cheaper. It is far more accurate than fixed 50 (R@100 96.5% against
+82.0%, P@30 89.3% against 74.7%) but not cheaper: it checks nearly four times as many people, about $0.09 a search on
+Haiku against $0.024, and its check takes about 2 minutes against 13 s.
+
+**The owner chose adaptive as the benchmark's main version of the full funnel**, because it is far more accurate,
+though it costs nearly four times as much. `pnpm bench` reviews adaptively unless given `--review fixed`, and a
+resumed run keeps the review it started with. **Live search stays on fixed 50**, so a visitor waits seconds rather
+than minutes (live search stops at 90 s) and its daily limit covers more searches; it and the stored examples ask
+for the fixed review by name. Adaptive does not run on Sonnet: a search reserves its whole review before its first
+call, and 500 Sonnet checks pass the account's $15 Anthropic cap, so a run refuses it before it starts.
+
+Projected for the 30 test briefs, checks only, from run 13's Haiku checks (Sonnet is priced at Haiku's token counts,
+so it is an estimate, and likely high: Sonnet's longest measured reply was 692 tokens):
+
+| Review | Checks | Haiku, live | Sonnet, live | Sonnet, batch |
+| --- | --- | --- | --- | --- |
+| Fixed 50 | 1,500 | about $0.70 | about $14 | about $7 |
+| Adaptive 10 x 4 | about 5,700 (189 a brief, as on the dev briefs) | about $2.60 | about $52: refused | |
 
 ## One threshold for every search
 
 Two pre-filters were tried on the pool, from saved data: drop everyone whose best chunk's similarity to the query is
-under a value, or whose reranker score is.
+under a value, or whose reranker score is. Unread people count as failing, as above.
 
-| Pre-filter | Pool removed | Answer key kept, by family 1-6 | Fixed 50: R@100 / P@30 | Adaptive 10 x 3: R@100 / reviewed |
-| --- | --- | --- | --- | --- |
-| None | 0% | 100 / 100 / 100 / 100 / 100 / 100 | 82.0 / 74.3 | 94.6 / 164 |
-| Similarity 0.45 | 18% | 100 / 93 / 100 / 100 / 100 / 94 | 80.7 / 73.7 | 92.6 / 161 |
-| Similarity 0.50 | 36% | 89 / 76 / 97 / 95 / 100 / 75 | 72.8 / 69.0 | 83.5 / 144 |
-| Rerank score 0.4 | 13% | 100 in every family | 82.5 / 74.7 | 95.7 / 168 |
-| Rerank score 0.5 | 31% | 100 / 100 / 90 / 100 / 98 / 100 | 83.7 / 75.3 | 93.5 / 147 |
-| Rerank score 0.6 | 49% | 100 / 97 / 73 / 98 / 94 / 95 | 81.9 / 79.0 | 88.7 / 129 |
+| Pre-filter | Pool removed | Answer key kept, by family 1-6 | Fixed 50: R@100 / P@30 | Adaptive 10 x 4: R@100 / reviewed | People reached unread |
+| --- | --- | --- | --- | --- | --- |
+| None | 0% | 100 in every family | 82.0 / 74.7 | 96.5 / 189 | 0 |
+| Similarity 0.45 | 13% | 100 / 93 / 100 / 100 / 100 / 94 | 80.7 / 73.7 | 94.4 / 185 | 6 |
+| Similarity 0.50 | 31% | 89 / 76 / 97 / 95 / 100 / 75 | 72.8 / 69.0 | 84.8 / 169 | 139 |
+| Rerank score 0.4 | 9% | 100 in every family | 82.5 / 75.0 | 96.5 / 183 | 14 |
+| Rerank score 0.5 | 25% | 100 / 100 / 90 / 100 / 98 / 100 | 83.7 / 75.7 | 94.2 [95.0] / 164 | 32 |
+| Rerank score 0.6 | 45% | 100 / 97 / 73 / 98 / 94 / 95 | 81.8 / 79.3 | 88.7 [89.4] / 151 | 192 |
 
 No one value works for every family. Similarity is on a different scale for each brief: the answer key's median is
 0.49 on D3 and 0.68 on D5, so a value that removes much on one brief removes right people on another. A rerank score
-of 0.4 removes 13% of the pool and loses nobody, but saves nothing: the people it removes sit where the review never
-reached, and it needs the whole pool reranked, a paid call of 500 records. Higher values lose right people in family
-3 first. Neither threshold is used.
+of 0.4 removes 9% of the pool and loses nobody, but saves little: adaptive review checks 183 people instead of 189,
+since the people it removes sit where the review rarely reaches, and it needs the whole pool reranked, a paid call of
+500 records. Higher values lose right people in family 3 first. Neither threshold is used.
 
 ## The live check
 
-Run 13 ran the chosen full funnel live on Haiku on the dev briefs (not published), against run 12, the same pipeline
-before tuning:
+Run 13 ran the full funnel live on Haiku on the dev briefs (not published), with fixed review of 50 and before the
+note rule and the past-search parsing rule above, against run 12, the same pipeline before tuning:
 
 | Run | R@100 | P@10 | P@30 | Latency, mean | Cost per search |
 | --- | --- | --- | --- | --- | --- |
 | 12, before | 71.3 | 93 | 68.3 | 31.4 s | $0.028 |
 | 13, tuned retrieval, fixed 50 | 82.0 | 99 | 74.3 | 22.2 s | $0.024 |
 
-Its scores are the replay's to the decimal. Its latency is not a fair comparison: the database ran slowly that night
-for every builder (retrieval took 3 to 21 s a search). What can be counted instead: the search makes one paid call
-fewer (no rerank), so one step of paid calls before the check (parsing and the embedding, side by side) rather than two, and it checks the same 50 people.
+It matches the replay of the same code in the means, not in every family: its R@100 is the replay's on every brief,
+but its live verdicts differed from the saved ones on a few people, so its P@30 is 53.4% in family 3 against the
+replay's 55.0%, and 86.7% in family 6 against 85.0%. Its latency is not a fair comparison: the database ran slowly
+that night for every builder (retrieval took 3 to 21 s a search). What can be counted instead: the search makes one
+paid call fewer (no rerank), so one step of paid calls before the check (parsing and the embedding, side by side)
+rather than two, and it checks the same 50 people.
