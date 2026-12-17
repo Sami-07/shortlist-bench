@@ -59,6 +59,7 @@ copy the Secret Key. Hive has no free endpoint for checking a key, so `pnpm chec
 | `pnpm judge --judge haiku\|sonnet\|deepseek --budget D [--trial N]` | Runs one judge of the judge check on every pair, or with `--trial` on the first N calls of a fixed shuffle, and prints its accuracy, false-pass and false-fail rates with 95% intervals, split by field and by where the evidence sits, its tokens, cost and projected full cost, and for DeepSeek its latency. `D` is the most its ledger job (`judge-<judge>`, or `judge-trial-<judge>-<N>` for a trial of N calls) may spend in total. Safe to stop and run again |
 | `pnpm judge --store` | Compares the three judges' full runs on the same pairs and stores them in `bench.judge_check` for the site (needs migration 0014) |
 | `pnpm judge:overlap` | Compares the judge check's own searches in code with every dev and test brief (below), printing only the ids of its own searches. Free: no model calls |
+| `pnpm method:example <person id> <dev brief id>` | Writes the Method page's worked example to `src/lib/worked-example.json`: the person's hidden seats, visible work history, the note planned to tell of their newest seat and the brief's rule. Refuses a test brief, someone outside the brief's answer key and a profile that is not stale. The site's login cannot read hidden facts, so the page reads this file. Free: no model calls |
 
 ## Spend limits
 
