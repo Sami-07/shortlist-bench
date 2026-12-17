@@ -66,14 +66,15 @@ export function HomeView({ view, examples }: { view: View; examples: StoredExamp
       <Section title="What we found">
         <ul className="space-y-4">
           {hybrid && funnel && (
-            <Point status={criteriaVerdict}>
+            <Point>
               Splitting the search into criteria found {formatPercent(funnel.recallAt100)} of the right people, against{" "}
               {formatPercent(hybrid.recallAt100)} for hybrid search
               {wins !== null && `, and did better on ${wins} of the ${view.briefs.length} searches`}.
+              {criteriaVerdict === "unclear" && " That gap is too close to call."}
             </Point>
           )}
           {funnel && checked && (
-            <Point status={null}>
+            <Point>
               An AI check of each person, with an exact quote as proof, made the first 10 results{" "}
               {formatPercent(checked.precisionAt10)} right, up from {formatPercent(funnel.precisionAt10)}
               {checked.medianLatencyMs !== null && `, at about ${Math.round(checked.medianLatencyMs / 1000)} seconds a search`}. This
@@ -84,7 +85,7 @@ export function HomeView({ view, examples }: { view: View; examples: StoredExamp
           )}
           {/* The cause rests on the reasons written after reading this run's wrong matches. */}
           {wrong && wrong.acceptedWrongly > 0 && (
-            <Point status={null}>
+            <Point>
               {typeof wrong.averageRightShare === "number" &&
                 `In an average search, ${formatPercent(wrong.averageRightShare)} of the people it accepted were right. `}
               Counting everyone from all {wrong.searches} searches together, it was{" "}
@@ -94,27 +95,22 @@ export function HomeView({ view, examples }: { view: View; examples: StoredExamp
             </Point>
           )}
           {depthVerdict && (
-            <Point status={depthVerdict}>
+            <Point>
               Reading until people stop fitting, instead of only the first 50, put more of the right people at the top
               {readOnTop !== null &&
                 firstFiftyTop !== null &&
                 `: ${formatPercent(readOnTop)} against ${formatPercent(firstFiftyTop)}`}
-              .
+              .{depthVerdict === "unclear" && " That gap is too close to call."}
             </Point>
           )}
           {/* This rests on the findings written after reading this run's misses. */}
           {view.findings && (
-            <Point status={null}>
+            <Point>
               Most misses came from how the sentence was understood, not from the AI check: &ldquo;product directors who
               were at a cybersecurity company&rdquo; can mean directors now or then.
             </Point>
           )}
         </ul>
-        {(criteriaVerdict || depthVerdict) && (
-          <p className="mt-4 text-sm">
-            Unlikely to be luck: the gap holds across the {searches}. Too close to call: the gap could be luck.
-          </p>
-        )}
       </Section>
 
       <Section title="Limits">
@@ -147,17 +143,8 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Point({ status, children }: { status: "clear" | "unclear" | null; children: ReactNode }) {
-  return (
-    <li className="border-l-2 border-primary pl-4">
-      {children}
-      {status && (
-        <span className={`ml-2 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${status === "clear" ? "border-primary/40 text-primary" : ""}`}>
-          {status === "clear" ? "Unlikely to be luck" : "Too close to call"}
-        </span>
-      )}
-    </li>
-  );
+function Point({ children }: { children: ReactNode }) {
+  return <li className="border-l-2 border-primary pl-4">{children}</li>;
 }
 
 // The first person the stored example found, what their profile shows, and the line of a

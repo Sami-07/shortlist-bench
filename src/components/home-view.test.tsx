@@ -121,15 +121,15 @@ describe("the home page", () => {
     expect(shown).toContain("made the first 10 results 97% right, up from 62%, at about 61 seconds a search.");
   });
 
-  it("marks only a clear gain as clear, and says plainly that the check's gain in people found is too close to call", () => {
+  it("says plainly that the check's gain in people found is too close to call", () => {
     const shown = render(unsettledCheck);
 
-    expect(shown).toContain("Splitting the search into criteria found 71% of the right people, against 47% for hybrid search, and did better on 30 of the 30 searches. Unlikely to be luck");
-    expect(shown).toContain("Reading until people stop fitting, instead of only the first 50, put more of the right people at the top: 85% against 60%. Unlikely to be luck");
+    expect(shown).toContain("Splitting the search into criteria found 71% of the right people, against 47% for hybrid search, and did better on 30 of the 30 searches.");
+    expect(shown).toContain("Reading until people stop fitting, instead of only the first 50, put more of the right people at the top: 85% against 60%.");
     expect(shown).toContain(
       "This was not one of the four planned comparisons, so it is a strong sign, not proof. Whether it also finds more of the right people is too close to call.",
     );
-    expect(shown).toContain("Unlikely to be luck: the gap holds across the 30 test searches. Too close to call: the gap could be luck.");
+    expect(shown).not.toContain("That gap is too close to call");
     expect(shown).not.toContain("and that is unlikely to be luck");
 
     const clear = render((i) => (odd(i) ? 0.06 : 0.04));
@@ -148,13 +148,13 @@ describe("the home page", () => {
     expect(render(unsettledCheck)).not.toContain("of the people it accepted were right");
   });
 
-  it("claims nothing clear for a run too small for a range", () => {
+  it("says nothing about luck for a run too small for a range", () => {
     const { run, extras } = runOf(unsettledCheck);
     const one = { ...run, settings: { ...run.settings, briefs: briefs.slice(0, 1) } };
     const shown = text(renderToStaticMarkup(<HomeView view={shapeResults(one, extras)} examples={[]} />));
 
-    expect(shown).not.toContain("Unlikely to be luck");
-    expect(shown).not.toContain("Too close to call");
+    expect(shown).not.toContain("unlikely to be luck");
+    expect(shown).not.toContain("too close to call");
     expect(shown).toContain("made the first 10 results 97% right, up from 62%");
   });
 
