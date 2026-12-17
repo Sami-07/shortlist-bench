@@ -60,12 +60,13 @@ visible record in `visible`, and stored runs in `bench`. There are four logins:
 
 | Login | Used by | Can read |
 | --- | --- | --- |
-| `postgres` (`DATABASE_URL`) | the generator, the answer-key builder, the harness and the scorer | everything |
+| the owner, `neondb_owner` (`DATABASE_URL`) | the generator, the answer-key builder, the harness and the scorer | everything |
 | `bench_pipeline` (`PIPELINE_DATABASE_URL`) | every pipeline | the visible record only |
 | `bench_site` (`SITE_DATABASE_URL`) | the website | stored runs only |
 | `bench_live` (`LIVE_DATABASE_URL`) | the website's live search | no table at all; it can only call live search's and the spend ledger's functions |
 
 A pipeline that tried to read hidden facts or answer keys would get a permission error from Postgres, and a test proves
-it. The cost is one more password per login, which `pnpm db:logins` generates and stores in `.env.local`. Supabase also
-serves the `public` schema through its Data API to the `anon` and `authenticated` roles; a migration revokes their
-access to everything this project creates there, and the other schemas are never granted to them.
+it. The cost is one more password per login, which `pnpm db:logins` generates and stores in `.env.local`. Supabase, the
+project's first database, also served the `public` schema through its Data API to the `anon` and `authenticated`
+roles; a migration revokes their access to everything this project creates there, and the other schemas are never
+granted to them. Neon has no such roles, so on Neon that part of the migration does nothing.

@@ -1,6 +1,6 @@
 import nextEnv from "@next/env";
 import { sql } from "kysely";
-import { createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { appendFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { connectDatabase } from "../src/lib/db";
@@ -33,11 +33,11 @@ try {
       console.log(`${variable} is already set, so ${role} keeps its password.`);
     } else {
       const password = randomBytes(24).toString("base64url");
-      await sql`alter role ${sql.id(role)} with login password ${sql.lit(scramVerifier(password))}`.execute(owner);
-      // Supabase's pooler finds the project from the user name: <role>.<project ref>.
+      // Neon refuses a SCRAM verifier here ("Neon only supports being given plaintext passwords"),
+      // so the password itself is sent, and Neon stores its hash.
+      await sql`alter role ${sql.id(role)} with login password ${sql.lit(password)}`.execute(owner);
       const url = new URL(ownerUrl.value);
-      const projectRef = url.username.split(".")[1];
-      url.username = projectRef ? `${role}.${projectRef}` : role;
+      url.username = role;
       url.password = password;
       const existing = await readFile(envPath, "utf8").catch((error: unknown) => {
         if (error instanceof Error && "code" in error && error.code === "ENOENT") return "";
@@ -73,15 +73,4 @@ try {
   }
 } finally {
   await owner.destroy();
-}
-
-// A SCRAM-SHA-256 verifier in the format Postgres stores (RFC 7677). Sending this instead of the
-// password keeps the password itself out of the server's statement logs.
-function scramVerifier(password: string): string {
-  const iterations = 4096;
-  const salt = randomBytes(16);
-  const salted = pbkdf2Sync(password, salt, iterations, 32, "sha256");
-  const storedKey = createHash("sha256").update(createHmac("sha256", salted).update("Client Key").digest()).digest();
-  const serverKey = createHmac("sha256", salted).update("Server Key").digest();
-  return `SCRAM-SHA-256$${iterations}:${salt.toString("base64")}$${storedKey.toString("base64")}:${serverKey.toString("base64")}`;
 }

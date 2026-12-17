@@ -21,14 +21,14 @@ describe("readProviderEnv", () => {
 
   it("rejects a database URL that is not a Postgres connection string without echoing it", () => {
     const secret = "https://user:hunter2@example.com/db";
-    const result = readProviderEnv("supabase", { DATABASE_URL: secret });
+    const result = readProviderEnv("neon", { DATABASE_URL: secret });
     expect(result.ok).toBe(false);
     expect(JSON.stringify(result)).not.toContain("hunter2");
     expect(result).toEqual({ ok: false, problem: "DATABASE_URL is not a postgresql:// connection string" });
   });
 
-  it("accepts a Supabase pooler connection string", () => {
-    const url = "postgresql://postgres.abcd:pw@aws-0-ap-south-1.pooler.supabase.com:5432/postgres";
-    expect(readProviderEnv("supabase", { DATABASE_URL: url })).toEqual({ ok: true, value: url });
+  it("accepts a Neon connection string", () => {
+    const url = "postgresql://neondb_owner:pw@ep-quiet-bird-a1b2c3d4.eu-central-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require";
+    expect(readProviderEnv("neon", { DATABASE_URL: url })).toEqual({ ok: true, value: url });
   });
 });

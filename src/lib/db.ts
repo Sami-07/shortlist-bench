@@ -195,8 +195,8 @@ export interface Database extends HiddenTables, VisibleTables, BenchTables, Live
   };
 }
 
-// Encrypts without verifying the server certificate, the same as libpq's sslmode=require that
-// Supabase recommends. A connection string that sets sslmode itself overrides this.
+// Encrypts without verifying the server certificate, the same as libpq's sslmode=require. A
+// connection string that sets sslmode itself, as Neon's do, overrides this.
 export function connectDatabase<DB = Database>(
   databaseUrl: string,
   options: Pick<PoolConfig, "max" | "idleTimeoutMillis" | "connectionTimeoutMillis" | "keepAlive" | "statement_timeout"> = {},
@@ -241,8 +241,8 @@ export async function retryOnLostConnection<T>(step: () => Promise<T>, sleep: (m
 let site: Kysely<SiteDatabase> | undefined;
 
 // The site's own login, which can read stored runs and nothing else. On Vercel SITE_DATABASE_URL
-// points at Supabase's transaction pooler, so each instance keeps a few short-lived connections and
-// relies on no session state.
+// points at Neon's pooled host (PgBouncer in transaction mode), so each instance keeps a few
+// short-lived connections and relies on no session state.
 export function siteDatabase(): Kysely<SiteDatabase> {
   if (!site) {
     const url = readDatabaseUrl("SITE_DATABASE_URL", process.env);
@@ -255,7 +255,7 @@ export function siteDatabase(): Kysely<SiteDatabase> {
 let livePipeline: Kysely<PipelineDatabase> | undefined;
 let live: Kysely<LiveDatabase> | undefined;
 
-// The two logins a live search uses on the site, also through the transaction pooler: the
+// The two logins a live search uses on the site, also through the pooled host: the
 // pipeline's, to search the visible record, and live search's own, to check keys, log searches and
 // use the spend ledger's functions.
 export function livePipelineDatabase(): Kysely<PipelineDatabase> {

@@ -10,8 +10,8 @@ top 30 is the share of those places held by answer-key people; a shorter list co
 Only one benchmark runs against the database at a time: a run holds a Postgres session advisory lock from start to end
 (and a resumed run too), and another `pnpm bench` refuses while it is held, since a second run would slow the first
 one's searches or carry on the same run. Postgres lets the lock go when the run's connection closes, so a killed run
-leaves none behind. It needs a connection string that keeps its session: Supabase's session pooler on port 5432 does,
-the transaction pooler on port 6543 would not.
+leaves none behind. It needs a connection string that keeps its session: Neon's direct host does, its pooled host
+(`-pooler`, PgBouncer in transaction mode) would not.
 
 
 ## Latency and what a run stores

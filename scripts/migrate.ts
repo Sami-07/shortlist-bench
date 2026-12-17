@@ -4,7 +4,7 @@ import { readProviderEnv } from "../src/lib/env";
 
 nextEnv.loadEnvConfig(process.cwd(), true);
 
-const databaseEnv = readProviderEnv("supabase", process.env);
+const databaseEnv = readProviderEnv("neon", process.env);
 if (!databaseEnv.ok) {
   console.error(databaseEnv.problem);
   process.exit(1);

@@ -224,7 +224,7 @@ export async function readRun(owner: Kysely<Database>, runId: number): Promise<{
 // advisory lock, which Postgres lets go when the session ends, so a process that dies leaves no
 // lock behind. work gets the locked connection and writes the run through it, so a run whose
 // connection drops, taking the lock with it, stops at its next write. It needs a connection that
-// keeps its session, as Supabase's session pooler on port 5432 does; the transaction pooler would not.
+// keeps its session, as Neon's direct host does; its pooled host (-pooler), in transaction mode, would not.
 export async function holdingBenchLock<T>(owner: Kysely<Database>, work: (owner: Kysely<Database>) => Promise<T>): Promise<T> {
   return owner.connection().execute(async (session) => {
     const { rows } = await sql<{ locked: boolean }>`select pg_try_advisory_lock(${BENCH_LOCK}::bigint) as locked`.execute(session);

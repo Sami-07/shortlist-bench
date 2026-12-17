@@ -229,10 +229,13 @@ Sources: [pricing](https://docs.voyageai.com/docs/pricing),
 
 ## Vectors in the database
 
+Everything measured in this section was measured on Supabase, the project's database until 17 December 2026 (see
+[Supabase](#supabase)); its free plan's limits and settings are Supabase's.
+
 **`halfvec(512)`: 512 dimensions of `voyage-4`, stored as 16-bit floats.** The second measurement of database size
 (the 63 MB firm, scaled to 84,300 chunks with notes stored once) puts the whole database at about 325 MB at 512
-dimensions, inside Supabase's free 500 MB, so the 104 MB that 256 dimensions would save is not needed, and their
-unmeasured cost in quality is not paid. `halfvec` takes `2 x 512 + 8` = 1,032 bytes a vector against 2,056 for
+dimensions, inside Supabase's free 500 MB (Neon's free plan allows 1 GB), so the 104 MB that 256 dimensions would
+save is not needed, and their unmeasured cost in quality is not paid. `halfvec` takes `2 x 512 + 8` = 1,032 bytes a vector against 2,056 for
 32-bit `vector`, and pgvector indexes it with HNSW and `halfvec_cosine_ops`
 ([pgvector](https://github.com/pgvector/pgvector)).
 
@@ -414,7 +417,32 @@ Storage added by the migration, on the local copy (the real database held 324 MB
 | `chunk_note_words` | 10 MB |
 | **In all** | **27 MB** |
 
+## Neon
+
+Sources: [pricing](https://neon.com/pricing),
+[connection pooling](https://neon.com/docs/connect/connection-pooling).
+
+The project's database since 17 December 2026. Every table was copied from Supabase and checked to match, and
+migrations `0001` to `0016` were applied. Measured on 17 December 2026 unless a source is named:
+
+- **The database:** Postgres 18.7 in Frankfurt (AWS `eu-central-1`), pgvector 0.8.7 in the `extensions` schema, at
+  most 112 connections.
+- **Free plan** (pricing page): 1 GB of Postgres storage per project and 20 GB in all; going over blocks writes and
+  deletes nothing. 100 CU-hours of compute per project, 5 GB of egress. Compute suspends after 5 idle minutes, which
+  cannot be turned off; the next connection wakes it in a few hundred milliseconds.
+- **Connections:** the direct host is `ep-<name>-<id>.<region>.aws.neon.tech`; the pooled host is the same with
+  `-pooler` added to its first part. Both take port 5432, and Neon's connection strings carry
+  `sslmode=require&channel_binding=require`. The pooled host is PgBouncer in transaction mode, so it keeps no session
+  state: no `SET`, no session advisory locks, no SQL `PREPARE`. Migrations and the benchmark, which holds a session
+  advisory lock, use the direct host; the site uses the pooled one.
+- **Logins:** a role created with `login` and a password connects under its own name. `alter role ... password` takes
+  only the password itself: Neon refuses a SCRAM verifier ("Neon only supports being given plaintext passwords"), so
+  `pnpm db:logins` sends the password, never printing it.
+
 ## Supabase
+
+The project's database until 17 December 2026, when it moved to Neon. What follows was true of Supabase then, and the
+measurements were taken there.
 
 Sources: [pricing](https://supabase.com/pricing),
 [database size](https://supabase.com/docs/guides/platform/database-size),

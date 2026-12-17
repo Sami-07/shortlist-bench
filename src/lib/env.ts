@@ -1,5 +1,5 @@
 export const PROVIDER_VARIABLE = {
-  supabase: "DATABASE_URL",
+  neon: "DATABASE_URL",
   voyage: "VOYAGE_API_KEY",
   deepseek: "DEEPSEEK_API_KEY",
   anthropic: "ANTHROPIC_API_KEY",
@@ -14,7 +14,7 @@ export function readProviderEnv(provider: Provider, env: Record<string, string |
   const name = PROVIDER_VARIABLE[provider];
   const value = env[name]?.trim();
   if (!value) return { ok: false, problem: `${name} is not set` };
-  return provider === "supabase" ? readDatabaseUrl("DATABASE_URL", env) : { ok: true, value };
+  return provider === "neon" ? readDatabaseUrl("DATABASE_URL", env) : { ok: true, value };
 }
 
 export type DatabaseUrlVariable = "DATABASE_URL" | "PIPELINE_DATABASE_URL" | "SITE_DATABASE_URL" | "LIVE_DATABASE_URL";

@@ -56,22 +56,21 @@ Requires Node 22 and pnpm 11. Every command works in PowerShell; no Unix shell i
 
 | Service | What for | Free plan |
 | --- | --- | --- |
-| [Supabase](https://supabase.com) | The Postgres database, with pgvector | Yes. A project with too little activity for a week is paused (see [keeping the database awake](docs/site.md#keeping-the-database-awake)) |
+| [Neon](https://neon.com) | The Postgres database, with pgvector | Yes: 1 GB of storage per project. The database sleeps after 5 idle minutes and wakes on the next connection in a few hundred milliseconds |
 | [Voyage AI](https://www.voyageai.com) | Embeddings and the reranker | 200 million free tokens, but without a payment method only 3 requests a minute: enough for a run with `--voyage-tier free`, too few for live search |
 | [Hive](https://thehive.ai) | DeepSeek V4.1 Flash, which writes and reads back the notes | No |
 | [Anthropic](https://platform.claude.com) | Claude Haiku 5.5 and Sonnet 5.5: query parsing and the criteria check | No; credits from $5 |
-| [Vercel](https://vercel.com) | Hosting the site | Yes (Hobby): functions up to 300 seconds, one region, cron jobs at most once a day |
+| [Vercel](https://vercel.com) | Hosting the site | Yes (Hobby): functions up to 300 seconds, one region |
 
 **Environment.** Copy `.env.example` to `.env.local` (ignored by git) and fill it in:
 
 | Variable | Where it comes from |
 | --- | --- |
-| `DATABASE_URL` | Supabase: Connect > Session pooler connection string (port 5432), with your database password. The owner login, which reads everything |
+| `DATABASE_URL` | Neon: Connect, with connection pooling off (the direct host), with your database password. The owner login, which reads everything. The benchmark's lock needs the direct host |
 | `PIPELINE_DATABASE_URL`, `SITE_DATABASE_URL`, `LIVE_DATABASE_URL` | Leave empty: `pnpm db:logins` writes them |
 | `VOYAGE_API_KEY` | Voyage dashboard > API keys |
 | `DEEPSEEK_API_KEY` | A **Hive** key, not a DeepSeek one: [thehive.ai/explore?api_keys=1](https://thehive.ai/explore?api_keys=1) > Service API Keys > Create API Key, then copy the Secret Key |
 | `ANTHROPIC_API_KEY` | Claude Console > API keys |
-| `CRON_SECRET` | Vercel only, for the daily keep-awake job: a random string of 16 or more letters and digits |
 
 **Database.**
 
@@ -159,7 +158,7 @@ see it to its end. The details are in [docs/site.md](docs/site.md).
 - [docs/notes.md](docs/notes.md): how recruiter notes are planned, written, checked and stored
 - [docs/pipelines.md](docs/pipelines.md): every pipeline, step by step
 - [docs/benchmark.md](docs/benchmark.md): scores, latency, the two-step test run, the Results page and spend limits
-- [docs/site.md](docs/site.md): the Search page, live search, deploying on Vercel and keeping the database awake
+- [docs/site.md](docs/site.md): the Search page, live search and deploying on Vercel
 - [docs/judge-check.md](docs/judge-check.md): how often each model judges a person right against a known truth
 - [docs/commands.md](docs/commands.md): every command and its options
 - [docs/providers.md](docs/providers.md): prices, limits and measurements for each provider

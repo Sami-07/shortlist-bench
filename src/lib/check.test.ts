@@ -10,7 +10,7 @@ const KEYS = {
   ANTHROPIC_API_KEY: "sk-ant-test-0123456789",
   DEEPSEEK_API_KEY: "sk-deepseek-test-0123456789",
   VOYAGE_API_KEY: "pa-voyage-test-0123456789",
-  DATABASE_URL: "postgresql://postgres.ref:db-pass%40word-0123@aws-0-ap-south-1.pooler.supabase.com:5432/postgres",
+  DATABASE_URL: "postgresql://neondb_owner:db-pass%40word-0123@ep-quiet-bird-a1b2c3d4.eu-central-1.aws.neon.tech/neondb?sslmode=require",
 };
 const DATABASE_PASSWORD = { raw: "db-pass%40word-0123", decoded: "db-pass@word-0123" };
 
@@ -84,7 +84,7 @@ describe("runCheck", () => {
     const report = await check(KEYS, fakeFetch());
 
     expect(report.ok).toBe(true);
-    expect(line(report, "Supabase")).toMatch(/^Supabase\s+working\s+.*pgvector .* available.*spend ledger ready/);
+    expect(line(report, "Neon")).toMatch(/^Neon\s+working\s+.*pgvector .* available.*spend ledger ready/);
     expect(line(report, "Voyage")).toMatch(/^Voyage\s+working\s+voyage-4 returned 512 dimensions; rerank-3 ok/);
     expect(line(report, "Hive")).toMatch(/^Hive\s+working\s+deepseek-ai\/deepseek-v4\.1-flash-1214 test call ok, cost \$0\.000006$/);
     expect(line(report, "Anthropic")).toMatch(
@@ -102,7 +102,7 @@ describe("runCheck", () => {
     expect(line(report, "Hive")).toMatch(/^Hive\s+FAILING\s+DEEPSEEK_API_KEY is not set$/);
     expect(line(report, "Anthropic")).toMatch(/^Anthropic\s+FAILING\s+ANTHROPIC_API_KEY is not set$/);
     expect(line(report, "Voyage")).toMatch(/^Voyage\s+working/);
-    expect(line(report, "Supabase")).toMatch(/^Supabase\s+working/);
+    expect(line(report, "Neon")).toMatch(/^Neon\s+working/);
     expect(report.lines).toContain("Copy .env.example to .env.local and fill in the missing values.");
   });
 
@@ -141,8 +141,8 @@ describe("runCheck", () => {
     const output = report.lines.join("\n");
 
     expect(line(report, "Anthropic")).toMatch(/^Anthropic\s+FAILING\s+claude-haiku-5-5: HTTP 400: invalid x-api-key \[redacted\]/);
-    expect(line(report, "Supabase")).toMatch(
-      /^Supabase\s+FAILING\s+cannot connect to \[redacted\] with password \[redacted\], decoded \[redacted\]$/,
+    expect(line(report, "Neon")).toMatch(
+      /^Neon\s+FAILING\s+cannot connect to \[redacted\] with password \[redacted\], decoded \[redacted\]$/,
     );
     for (const secret of [...Object.values(KEYS), DATABASE_PASSWORD.raw, DATABASE_PASSWORD.decoded]) {
       expect(output).not.toContain(secret);
@@ -188,7 +188,7 @@ describe("runCheck", () => {
 
     const report = await check(env, fakeFetch());
 
-    expect(line(report, "Supabase")).toMatch(/^Supabase\s+working/);
+    expect(line(report, "Neon")).toMatch(/^Neon\s+working/);
     expect(line(report, "Anthropic")).toMatch(/^Anthropic\s+working/);
   });
 
@@ -211,7 +211,7 @@ describe("runCheck", () => {
 
     const report = await check(KEYS, fetch, down);
 
-    expect(line(report, "Supabase")).toMatch(/^Supabase\s+FAILING\s+connect ECONNREFUSED/);
+    expect(line(report, "Neon")).toMatch(/^Neon\s+FAILING\s+connect ECONNREFUSED/);
     expect(line(report, "Anthropic")).toMatch(
       /^Anthropic\s+FAILING\s+claude-haiku-5-5 and claude-sonnet-5-5 active; test call skipped: the spend ledger is unavailable/,
     );
@@ -232,7 +232,7 @@ describe("runCheck", () => {
 
     const report = await check({ DATABASE_URL: KEYS.DATABASE_URL, VOYAGE_API_KEY: KEYS.VOYAGE_API_KEY }, fetch, database);
 
-    expect(line(report, "Supabase")).toMatch(/^Supabase\s+working/);
+    expect(line(report, "Neon")).toMatch(/^Neon\s+working/);
     expect(line(report, "Spend so far")).toMatch(/^Spend so far: unavailable \(.*relation "spend" does not exist/);
   });
 
@@ -243,6 +243,6 @@ describe("runCheck", () => {
 
     const report = await check(KEYS, fakeFetch(), empty);
 
-    expect(line(report, "Supabase")).toMatch(/^Supabase\s+FAILING\s+.*spend ledger missing: run pnpm db:migrate/);
+    expect(line(report, "Neon")).toMatch(/^Neon\s+FAILING\s+.*spend ledger missing: run pnpm db:migrate/);
   });
 });

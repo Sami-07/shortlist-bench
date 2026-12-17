@@ -90,14 +90,15 @@ the ledger has settled.
 
 ## Deploying on Vercel
 
-`vercel.json` runs functions in Frankfurt (`fra1`), next to the Supabase database in `eu-central-1`. The site needs one
+`vercel.json` runs functions in Frankfurt (`fra1`), next to the Neon database in `eu-central-1`. The site needs one
 environment variable:
 
-- `SITE_DATABASE_URL`: the value from `.env.local`, with the port changed from `5432` to `6543`, so it uses Supabase's
-  transaction pooler. The site keeps at most three connections per instance, closes idle ones after five seconds, and
-  uses no named prepared statements or session state.
+- `SITE_DATABASE_URL`: the value from `.env.local`, with `-pooler` added to the first part of the host
+  (`ep-<name>-<id>` becomes `ep-<name>-<id>-pooler`), so it uses Neon's pooled host, PgBouncer in transaction mode.
+  The site keeps at most three connections per instance, closes idle ones after five seconds, and uses no named
+  prepared statements or session state.
 
-Live search needs four more, each from `.env.local`, the two database URLs again with port `6543`:
+Live search needs four more, each from `.env.local`, the two database URLs again with `-pooler` in the host:
 
 - `PIPELINE_DATABASE_URL` and `LIVE_DATABASE_URL`, for searching and for keys, the log and the ledger.
 - `ANTHROPIC_API_KEY` and `VOYAGE_API_KEY`. They stay on the server: only the route handler reads them.
@@ -105,14 +106,5 @@ Live search needs four more, each from `.env.local`, the two database URLs again
 Live search assumes the Voyage account has a payment method (Tier 1): without one, Voyage allows 3 requests a minute,
 too few for visitors searching at the same time. The site never needs `DATABASE_URL` or `DEEPSEEK_API_KEY`.
 
-## Keeping the database awake
-
-Supabase pauses a free project that has too little database activity over a week, and a paused project leaves the
-site dead for whoever opens a link ([Supabase's docs](https://supabase.com/docs/guides/platform/free-project-pausing)).
-A Vercel cron job (`crons` in `vercel.json`) calls `/api/keep-awake` once a day, the most often Vercel's free plan
-allows, at some point between 06:00 and 06:59 UTC. The route (`src/app/api/keep-awake/route.ts`) reads one row of
-`bench.run` through the site's login and returns. Vercel sends the `CRON_SECRET` environment variable as a bearer token,
-and the route refuses any request without it, so nobody else can call it
-([Vercel's docs](https://vercel.com/docs/cron-jobs/manage-cron-jobs#securing-cron-jobs)). Set `CRON_SECRET` on Vercel
-to a random string of 16 or more letters and digits; it is not needed locally. Cron jobs run only on the production
-deployment. Supabase says a few requests a day are typically enough; this job is one, and every page view adds more.
+Neon's free plan suspends the database after 5 idle minutes, and the next connection wakes it in a few hundred
+milliseconds, so the first visitor after a quiet spell waits that much longer and nothing needs to keep it awake.

@@ -17,7 +17,7 @@ type Outcome = { ok: boolean; detail: string };
 const HAIKU = "claude-haiku-5-5";
 const SONNET = "claude-sonnet-5-5";
 const FLASH = "deepseek-ai/deepseek-v4.1-flash-1214";
-const SUPABASE_FREE_DATABASE_MB = 500;
+const NEON_FREE_STORAGE_MB = 1024;
 const REQUEST_TIMEOUT_MS = 20_000;
 // The test prompts are a few tokens long; these bounds cap what one test call can be billed.
 const TEST_PROMPT_MAX_TOKENS = 200;
@@ -34,16 +34,16 @@ export async function runCheck({ env, fetch, connect }: CheckDeps): Promise<{ ok
     lines.push(`${label.padEnd(10)}${outcome.ok ? "working" : "FAILING"}  ${outcome.detail}`);
   };
 
-  const databaseEnv = readProviderEnv("supabase", env);
+  const databaseEnv = readProviderEnv("neon", env);
   const db = databaseEnv.ok ? connect(databaseEnv.value) : null;
   try {
     let ledger: Kysely<Database> | null = null;
     if (!databaseEnv.ok) {
-      report("Supabase", { ok: false, detail: databaseEnv.problem });
+      report("Neon", { ok: false, detail: databaseEnv.problem });
     } else if (db) {
-      const supabase = await attempt(() => checkSupabase(db));
-      if (supabase.ok) ledger = db;
-      report("Supabase", supabase);
+      const neon = await attempt(() => checkNeon(db));
+      if (neon.ok) ledger = db;
+      report("Neon", neon);
     }
 
     const probes: [Provider, string, (http: Http, key: string) => Promise<Outcome>][] = [
@@ -81,7 +81,7 @@ export async function runCheck({ env, fetch, connect }: CheckDeps): Promise<{ ok
   return { ok: outcomes.every((o) => o.ok), lines: lines.map((line) => redact(line, env)) };
 }
 
-async function checkSupabase(db: Kysely<Database>): Promise<Outcome> {
+async function checkNeon(db: Kysely<Database>): Promise<Outcome> {
   const { rows } = await sql<{ version: string; pgvector: string | null; mb: number; ledger_ready: boolean }>`
     select version() as version,
       (select default_version from pg_available_extensions where name = 'vector') as pgvector,
@@ -91,7 +91,7 @@ async function checkSupabase(db: Kysely<Database>): Promise<Outcome> {
   const row = rows[0];
   if (!row) throw new Error("the database returned no row");
   const version = row.version.split(" on ")[0] ?? row.version;
-  const size = `database ${row.mb.toFixed(1)} MB of ${SUPABASE_FREE_DATABASE_MB} MB free-plan limit`;
+  const size = `database ${row.mb.toFixed(1)} MB of ${NEON_FREE_STORAGE_MB} MB free-plan limit`;
   if (row.pgvector === null) return { ok: false, detail: `${version}; pgvector is not available` };
   const summary = `${version}, pgvector ${row.pgvector} available, ${size}`;
   if (!row.ledger_ready) return { ok: false, detail: `${summary}; spend ledger missing: run pnpm db:migrate` };
