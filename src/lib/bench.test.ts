@@ -479,7 +479,9 @@ describe("the benchmark harness", () => {
     const runId = await runBenchmark({ owner, pipeline, voyage, parse, checkers: { full_funnel_haiku: checker }, hidden: fixture }, { ...plan, pipelines: ["full_funnel_haiku"] });
 
     const whole = wholeT1("full_funnel_haiku").whole;
-    await expect(publishRun(owner, runId, { whole })).rejects.toThrow(`Run ${runId} lacks its second step: the batch checks past adaptive review and Sonnet's. See what they cost with pnpm bench:complete ${runId} --plan`);
+    await expect(publishRun(owner, runId, { whole })).rejects.toThrow(
+      `Run ${runId} lacks its second step: the batch checks past adaptive review, and Sonnet's unless it is left out with --without-sonnet. See what they cost with pnpm bench:complete ${runId} --plan`,
+    );
     expect(await readPublishedRun(site)).toBeNull();
 
     await sql`update bench.run set settings = settings || '{"reviewSweep": {"depth": 300, "api": "batch", "costUsd": 0.5, "commit": "def456"}}'::jsonb where id = ${runId}`.execute(owner);
@@ -494,6 +496,17 @@ describe("the benchmark harness", () => {
 
     expect((await readPublishedRun(site))?.id).toBe(runId);
     expect((await readRunExtras(site, runId)).findings).toEqual([finding]);
+  });
+
+  it("publishes a whole test run without the Sonnet full funnel only when it was left out by choice", async () => {
+    const runId = await runBenchmark({ owner, pipeline }, plan);
+    const whole = wholeT1("keyword", "full_funnel_sonnet");
+    await expect(publishRun(owner, runId, whole)).rejects.toThrow(`Run ${runId} searched 1 of the 1 test briefs, without full_funnel_sonnet`);
+
+    await sql`update bench.run set settings = settings || '{"sonnetLeftOut": true}'::jsonb where id = ${runId}`.execute(owner);
+    await publishRun(owner, runId, whole);
+    expect((await readPublishedRun(site))?.id).toBe(runId);
+    await expect(publishRun(owner, runId, wholeT1("keyword", "vector", "full_funnel_sonnet"))).rejects.toThrow("without vector:");
   });
 
   it("publishes only a whole test run of the whole firm", async () => {

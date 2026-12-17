@@ -128,7 +128,7 @@ describe("completing a run by the batch API", () => {
   });
 
   const job = (budgetUsd: number) => ({ name: "bench-complete", budgetUsd, log: () => {}, quiet: true });
-  const options = (budgetUsd = 5, commit = "abc123") => ({ depth: 300, commit, folder, job: job(budgetUsd) });
+  const options = (budgetUsd = 5, commit = "abc123", withoutSonnet = false) => ({ depth: 300, commit, folder, job: job(budgetUsd), withoutSonnet });
   const spend = () => owner.selectFrom("spend").select(["model", "settled_at"]).where("job", "=", "bench-complete").orderBy("id").execute();
   const liveCall = { provider: "anthropic" as const, model: "claude-haiku-5-5", inputTokens: 3000, outputTokens: 400, cacheReadTokens: 2000, cacheWriteTokens: 0, costUsd: 0.0004, latencyMs: 2000, excludedMs: 0 };
   const haikuCall = anthropicCostUsd("claude-haiku-5-5", usage, "batch");
@@ -441,7 +441,8 @@ describe("completing a run by the batch API", () => {
     const sonnetPerCheck = (anthropicCostUsd("claude-sonnet-5-5", { input_tokens: 1000, cache_read_input_tokens: 2000, cache_creation_input_tokens: 0, output_tokens: 400 }, "batch") /
       anthropicCostUsd("claude-haiku-5-5", { input_tokens: 1000, cache_read_input_tokens: 2000, cache_creation_input_tokens: 0, output_tokens: 400 }, "batch")) * liveCall.costUsd / 2;
 
-    const lines = await planBenchmark(owner, { briefs: BRIEFS.filter((brief) => brief.id === "T1"), pipelines: ["full_funnel_haiku"], review: REVIEWS.adaptive, depth: 300 });
+    const toPlan = { briefs: BRIEFS.filter((brief) => brief.id === "T1"), pipelines: ["full_funnel_haiku" as const], review: REVIEWS.adaptive, depth: 300 };
+    const lines = await planBenchmark(owner, { ...toPlan, withoutSonnet: false });
 
     // One brief and one warm-up search; adaptive review expected to read 189 and at most 1,000, and
     // the warm-up one person; the sweep from 189 down to 300 at half the live price.
@@ -459,5 +460,40 @@ describe("completing a run by the batch API", () => {
       `  Step two needs ${usd((111 * liveCall.costUsd) / 2 + 50 * sonnetPerCheck + 50 * sonnetPerCheck)}, its expected cost and room to reserve one part of 50 at its most: after step one's expected cost it fits; after its most it fits.`,
       "  Every brief's answer key holds 100 people or fewer: yes.",
     ]);
+
+    // Without Sonnet, step two is the sweep alone.
+    const without = await planBenchmark(owner, { ...toPlan, withoutSonnet: true });
+    expect(without[7]).toBe("    Sonnet: left out by --without-sonnet, so comparison 4 of the test plan is not run");
+    expect(without[9]).toBe(
+      `  Step two needs ${usd((111 * liveCall.costUsd) / 2 + (50 * liveCall.costUsd) / 2)}, its expected cost and room to reserve one part of 50 at its most: after step one's expected cost it fits; after its most it fits.`,
+    );
+  });
+
+  it("completes without Sonnet when told to, and records the choice", async () => {
+    const { runId } = await liveRun();
+    const api = fakeBatches((_model, personId) => (personId === 3 ? "pass" : "fail"));
+
+    expect(planLines(await planCompletion({ owner, pipeline }, runId, options(5, "abc123", true)))).toContain(
+      "  Sonnet: left out by --without-sonnet, so comparison 4 of the test plan is not run",
+    );
+    await complete(runId, api.fetch, options(5, "abc123", true));
+
+    expect(asked(api, CHECK_SETTINGS.sonnet.model)).toEqual([]);
+    expect(await owner.selectFrom("bench.result").select("pipeline").where("run_id", "=", runId).execute()).toEqual([{ pipeline: "full_funnel_haiku" }]);
+    const settings = (await readRun(owner, runId))?.settings;
+    expect(settings).toMatchObject({ pipelines: ["full_funnel_haiku"], batchPipelines: [], sonnetLeftOut: true, reviewSweep: { depth: 300 } });
+    expect(Object.keys(settings?.modelAgreement ?? {})).toEqual(["full_funnel_haiku"]);
+  });
+
+  it("will not leave Sonnet out of a completion begun with it once Sonnet's batches are sent", async () => {
+    const other = await liveRun();
+    const broken = fakeBatches(() => "fail");
+    broken.setBroken(true);
+    await expect(complete(other.runId, broken.fetch)).rejects.toThrow("2 batches did not finish");
+    broken.setBroken(false);
+    await expect(complete(other.runId, broken.fetch, options(5, "abc123", true))).rejects.toThrow(
+      `Run ${other.runId}'s completion has sent Sonnet's batches already: carry it on with Sonnet`,
+    );
+    expect(broken.batches).toHaveLength(2);
   });
 });

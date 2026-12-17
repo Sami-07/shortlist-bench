@@ -30,6 +30,9 @@ export type MethodRun = {
   runId: number;
   set: "test" | "dev";
   briefs: number;
+  // Whether the run has the Sonnet full funnel, and whether it was left out by choice.
+  sonnet: boolean;
+  sonnetLeftOut: boolean;
   batchPipelines: string[];
   agreement: CheckAgreement[];
   reviews: ReviewComparison | null;
@@ -38,6 +41,8 @@ export type MethodRun = {
 export type MethodData = { run: MethodRun | null; judges: StoredJudge[]; failed: boolean };
 
 const RunSettings = z.object({
+  pipelines: z.array(z.string()),
+  sonnetLeftOut: z.literal(true).optional(),
   briefs: z.array(z.object({ id: z.string(), set: z.enum(["dev", "test"]) })),
   batchPipelines: z.array(z.string()).default([]),
   reviewSweep: z.object({ depth: z.number(), api: z.enum(["batch", "live"]), costUsd: z.number() }).optional(),
@@ -112,6 +117,8 @@ export async function readMethodRun(site: Kysely<SiteDatabase>): Promise<MethodR
     runId: published.id,
     set,
     briefs: scored.length,
+    sonnet: settings.pipelines.includes("full_funnel_sonnet"),
+    sonnetLeftOut: settings.sonnetLeftOut === true,
     batchPipelines: settings.batchPipelines.map(pipelineLabel),
     agreement: [...totals.values()].filter((total) => total.scored > 0),
     reviews: scored.length > 0 ? await readReviews(site, published.id, settings, scored) : null,

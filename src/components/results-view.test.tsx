@@ -157,6 +157,17 @@ describe("the Results page", () => {
     expect(html).toContain("Left out. The run stores no R-precision for Full funnel (Haiku), adaptive review on brief T1.");
   });
 
+  it("reads without Sonnet when the run left it out: three comparisons, none shown missing, and no word of Sonnet", () => {
+    const run = runOf(["keyword", "funnel", "hybrid", "full_funnel_haiku"]);
+    const html = render({ ...run, settings: { ...run.settings, sonnetLeftOut: true } }, noExtras);
+    expect(headings(html)).toContain("Three comparisons fixed before the test");
+    expect(html).toContain("all three ranges hold together at least 96% of the time. These three were fixed");
+    expect(html.match(/<li class="grid/g)).toHaveLength(3);
+    expect(html).not.toContain("Sonnet");
+    // Missing without that choice, the comparison is shown as left out.
+    expect(render(run, noExtras)).toContain("Left out. The run stores no R-precision for Full funnel (Sonnet)");
+  });
+
   it("still draws the page for a run naming a pipeline this site has no diagram stages for", () => {
     const html = render(runOf(["keyword", "funnel_a"]), noExtras);
     expect(html).toContain("Not drawn: funnel_a");

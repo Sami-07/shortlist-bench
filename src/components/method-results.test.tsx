@@ -1,13 +1,14 @@
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { JUDGE_CHECK_CAVEATS, JUDGE_CHECK_MEANING, type StoredJudge } from "@/lib/judge-score";
 import type { MethodRun } from "@/lib/method";
 import stored from "@/lib/worked-example.json";
 import { WorkedExample } from "@/lib/worked-example";
-import { resultSections } from "./method-results";
+import { CheckModelRows, FullFunnelTerms, resultSections } from "./method-results";
 import { WorkedExampleView } from "./worked-example-view";
 
-const run: MethodRun = { runId: 7, set: "test", briefs: 30, batchPipelines: [], agreement: [], reviews: null };
+const run: MethodRun = { runId: 7, set: "test", briefs: 30, sonnet: false, sonnetLeftOut: false, batchPipelines: [], agreement: [], reviews: null };
 const rate = { count: 45, of: 50, value: 0.9, low: 0.79, high: 0.96 };
 const split = { pairs: 50, noVerdict: 2, unprovenPasses: 0, accuracy: rate, falsePass: rate, falseFail: rate };
 const judge = (name: "haiku" | "sonnet", model: string): StoredJudge => ({
@@ -112,5 +113,37 @@ describe("the worked example", () => {
     expect(html).toContain(`${newest?.level}, ${newest?.function}: ${newest?.company}`);
     expect(html).toContain(`one of the ${example.answerKeySize} people in its answer key`);
     expect(html).toContain("The profile is stale");
+  });
+});
+
+describe("the Method page without Sonnet", () => {
+  const text = (node: ReactNode) => renderToStaticMarkup(<>{node}</>).replace(/<[^>]*>/g, "");
+
+  it("names Sonnet in the pipelines and models only when the published run has it", () => {
+    expect(text(<dl><FullFunnelTerms sonnet /></dl>)).toContain("Sonnet");
+    expect(text(<table><tbody><CheckModelRows sonnet /></tbody></table>)).toContain("Full funnel (Sonnet)");
+    expect(text(<dl><FullFunnelTerms sonnet={false} /></dl>)).not.toContain("Sonnet");
+    expect(text(<table><tbody><CheckModelRows sonnet={false} /></tbody></table>)).not.toContain("Sonnet");
+  });
+
+  it("says nothing of Sonnet in the reviews, and says in the judge check that it answers the model question", () => {
+    const reviews = {
+      fixed: { recallAt100: 0.8, precisionAt10: 0.9, precisionAt30: 0.7, rPrecision: 0.62, reviewed: 50, costUsd: null },
+      adaptive: { recallAt100: 0.85, precisionAt10: 0.9, precisionAt30: 0.7, rPrecision: 0.78, reviewed: 164, costUsd: null, medianLatencyMs: null },
+      sweep: null,
+    };
+    const agreement = [{ label: "Full funnel (Haiku)", agree: 90, scored: 100, falsePass: 6, falseFail: 4 }];
+    const sections = resultSections({
+      run: { ...run, sonnetLeftOut: true, agreement, reviews },
+      judges: [judge("haiku", "claude-haiku-5-5"), judge("sonnet", "claude-sonnet-5-5")],
+      failed: false,
+    });
+    const [agreed, review, judged] = sections.map((section) => text(section.body));
+    expect(agreed).not.toContain("both models");
+    expect(review).not.toContain("Sonnet");
+    expect(judged).toContain("The published run left the Sonnet full funnel out, so this check is what answers whether a dearer model would judge better.");
+    const withSonnet = resultSections({ run: { ...run, sonnet: true, agreement, reviews }, judges: [judge("haiku", "claude-haiku-5-5")], failed: false });
+    expect(text(withSonnet[1]?.body)).toContain("Full funnel (Sonnet) checked the same first 50");
+    expect(text(withSonnet[2]?.body)).not.toContain("left the Sonnet full funnel out");
   });
 });

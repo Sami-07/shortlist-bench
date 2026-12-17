@@ -10,14 +10,20 @@ import { saveMissesAfterRun } from "../src/lib/misses";
 nextEnv.loadEnvConfig(process.cwd(), true);
 
 const usage =
-  "Usage: pnpm bench:complete <run id> --budget D [--depth 300|500|1000] [--plan]\n" +
+  "Usage: pnpm bench:complete <run id> --budget D [--depth 300|500|1000] [--without-sonnet] [--plan]\n" +
   "  Completes a finished run by the batch API, at half price: Haiku on the people adaptive review did not read,\n" +
   "  down to --depth (default 300) on every brief, and Sonnet on the first 50 people of each brief.\n" +
+  "  --without-sonnet  leaves Sonnet out of the run, and comparison 4 of the test plan with it\n" +
   "  --budget  the most completing this run may spend on Anthropic in total, across all tries (ledger job bench-complete-<run id>)\n" +
   "  --plan    prints what it would check and what that may cost, and refuses as the run would, at no cost";
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { budget: { type: "string" }, depth: { type: "string", default: "300" }, plan: { type: "boolean", default: false } },
+  options: {
+    budget: { type: "string" },
+    depth: { type: "string", default: "300" },
+    "without-sonnet": { type: "boolean", default: false },
+    plan: { type: "boolean", default: false },
+  },
 });
 const runId = Number(positionals[0]);
 const budget = Number(values.budget);
@@ -45,7 +51,7 @@ try {
   // stops picks up its batches by their ids.
   // Each run has its own ledger job, so the ledger shows which batches belong to it.
   const job = { name: `bench-complete-${runId}`, budgetUsd: budget, log: console.log, quiet: true };
-  const options = { depth, commit, folder: `.checks/bench-run-${runId}`, job };
+  const options = { depth, commit, folder: `.checks/bench-run-${runId}`, job, withoutSonnet: values["without-sonnet"] };
   if (values.plan) {
     const plan = await planCompletion({ owner, pipeline }, runId, options);
     for (const line of planLines(plan)) console.log(line);

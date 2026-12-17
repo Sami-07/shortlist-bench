@@ -81,7 +81,8 @@ const times = (count: number, { expected, most }: Spread): Spread => ({ expected
 const sum = (parts: Spread[]): Spread => ({ expected: parts.reduce((total, part) => total + part.expected, 0), most: parts.reduce((total, part) => total + part.most, 0) });
 
 // The run pnpm bench would make, and the depth pnpm bench:complete would read Haiku's review to.
-export type RunToPlan = { briefs: Brief[]; pipelines: PipelineName[]; review: Review; depth: number };
+// withoutSonnet plans pnpm bench:complete --without-sonnet, which leaves Sonnet's batch checks out.
+export type RunToPlan = { briefs: Brief[]; pipelines: PipelineName[]; review: Review; depth: number; withoutSonnet: boolean };
 
 export async function planBenchmark(owner: Kysely<Database>, run: RunToPlan): Promise<string[]> {
   const stored = await owner
@@ -137,10 +138,10 @@ export async function planBenchmark(owner: Kysely<Database>, run: RunToPlan): Pr
   const secondStep = run.pipelines.includes("full_funnel_haiku") && !run.pipelines.includes("full_funnel_sonnet") && adaptive;
   const batch = (check: Spread) => times(0.5, check);
   const sweep = { expected: Math.max(0, run.depth - read.expected) * run.briefs.length * batch(haikuCheck).expected, most: run.depth * run.briefs.length * batch(haikuCheck).most };
-  const sonnetBatch = times(REVIEWS.fixed.depth * run.briefs.length, batch(sonnetCheck));
+  const sonnetBatch = run.withoutSonnet ? { expected: 0, most: 0 } : times(REVIEWS.fixed.depth * run.briefs.length, batch(sonnetCheck));
   const stepTwo = sum([sweep, sonnetBatch]);
   // A part reserves its most before it is sent, so step two needs room for one beside what it spends.
-  const partMost = PART * Math.max(batch(haikuCheck).most, batch(sonnetCheck).most);
+  const partMost = PART * Math.max(batch(haikuCheck).most, run.withoutSonnet ? 0 : batch(sonnetCheck).most);
 
   const cap = PROVIDER_CAP_USD.anthropic ?? Infinity;
   const room = cap - (await spentUsd(owner, "anthropic"));
@@ -164,7 +165,9 @@ export async function planBenchmark(owner: Kysely<Database>, run: RunToPlan): Pr
       ? [
           "  Step two, pnpm bench:complete, by batch at half price:",
           `    Haiku, from where adaptive review stopped down to ${run.depth} a brief: ${range(sweep)}`,
-          `    Sonnet, the first ${REVIEWS.fixed.depth} people of each brief, ${sonnet.source}: ${range(sonnetBatch)}`,
+          run.withoutSonnet
+            ? "    Sonnet: left out by --without-sonnet, so comparison 4 of the test plan is not run"
+            : `    Sonnet, the first ${REVIEWS.fixed.depth} people of each brief, ${sonnet.source}: ${range(sonnetBatch)}`,
           `  Anthropic: ${usd(room)} left under its cap of ${usd(cap)}. Step one should spend ${range(stepOne)} of it.`,
           `  Step two needs ${usd(stepTwo.expected + partMost)}, its expected cost and room to reserve one part of ${PART} at its most: after step one's expected cost it ${fits(stepOne.expected)}; after its most it ${fits(stepOne.most)}.`,
         ]

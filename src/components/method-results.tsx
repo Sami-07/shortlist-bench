@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { CHECK_SETTINGS } from "@/lib/criteria-check";
 import { formatLatency, formatUsd } from "@/lib/format";
 import { REVIEWS } from "@/lib/full-funnel";
+import { SEARCH_TIME_LIMIT_MS } from "@/lib/live-search";
 import type { Rate, StoredJudge } from "@/lib/judge-score";
 import type { CheckAgreement, MethodData, MethodRun, ReviewComparison } from "@/lib/method";
 import { NOTES_MODEL } from "@/lib/notes-hive";
@@ -23,7 +24,7 @@ export function resultSections({ run, judges }: MethodData): { id: string; title
     sections.push({ id: "check-agreement", title: "How often the criteria check agrees", body: <Agreement run={run} agreement={run.agreement} /> });
   }
   if (run?.reviews) sections.push({ id: "review", title: "Fixed and adaptive review", body: <Reviews run={run} reviews={run.reviews} /> });
-  if (judges.length > 0) sections.push({ id: "judge-check", title: "Judge check", body: <Judges judges={judges} /> });
+  if (judges.length > 0) sections.push({ id: "judge-check", title: "Judge check", body: <Judges judges={judges} sonnetLeftOut={run?.sonnetLeftOut ?? false} /> });
   return sections;
 }
 
@@ -35,7 +36,7 @@ function Agreement({ run, agreement }: { run: MethodRun; agreement: CheckAgreeme
     <>
       <p className="max-w-2xl leading-7 text-muted-foreground">
         Run {run.runId}, the published run, {briefWords(run)}: each verdict on one criterion for the first {REVIEWS.fixed.depth}{" "}
-        people of each brief, the same people for both models. Refused, cut-off or failed checks and criteria whose truth
+        people of each brief{agreement.length > 1 ? ", the same people for both models" : ""}. Refused, cut-off or failed checks and criteria whose truth
         cannot be told are left out. A misread brief or a company detail missing from the record also counts against
         the check, so this is not judging skill alone.
       </p>
@@ -70,7 +71,8 @@ function Reviews({ run, reviews }: { run: MethodRun; reviews: ReviewComparison }
       <p className="max-w-2xl leading-7 text-muted-foreground">
         Run {run.runId}, the published run, {briefWords(run)}, scored twice over the same verdicts: fixed review is the
         first {REVIEWS.fixed.depth} people, adaptive reads on until matches run out. The Results page&apos;s Full funnel (Haiku)
-        is adaptive; Full funnel (Sonnet) checked the same first {REVIEWS.fixed.depth}, so compare it with the fixed column.
+        is adaptive
+        {run.sonnet ? `; Full funnel (Sonnet) checked the same first ${REVIEWS.fixed.depth}, so compare it with the fixed column.` : "."}{" "}
         People never checked count as not passing.
         {(fixed.rPrecision === null || adaptive.rPrecision === null) &&
           ` R-precision is not known when a brief's answer key holds more than the ${STORED_DEPTH} people a search stores.`}
@@ -105,7 +107,7 @@ function RateCell({ rate, counted = false }: { rate: Rate; counted?: boolean }) 
 }
 const pValue = (p: number) => (p < 0.001 ? "p < 0.001" : `p = ${p.toPrecision(2)}`);
 
-function Judges({ judges }: { judges: StoredJudge[] }) {
+function Judges({ judges, sonnetLeftOut }: { judges: StoredJudge[]; sonnetLeftOut: boolean }) {
   const nameOf = (judge: string) => modelName(judges.find((known) => known.judge === judge)?.model ?? judge);
   // Each judge stores its comparison with every other, so each pair is shown once.
   const comparisons = judges.flatMap((judge) =>
@@ -121,6 +123,8 @@ function Judges({ judges }: { judges: StoredJudge[] }) {
       <p className="max-w-2xl leading-7 text-muted-foreground">
         Apart from any search, each model judged the same people, with the criteria check&apos;s prompt, on criteria
         whose truth is known. Each share has its 95% interval.
+        {sonnetLeftOut &&
+          " The published run left the Sonnet full funnel out, so this check is what answers whether a dearer model would judge better."}
       </p>
       <Table label="Judge check" wide head={["Model", "Accuracy", "Near-misses let through", "False passes", "False fails", "No verdict", "Run"]}>
         {judges.map(({ judge, model, thinking, score, latencyMs }) => (
@@ -181,6 +185,68 @@ function Table({ label, head, wide = false, children }: { label: string; head: s
         <tbody className="tabular-nums">{children}</tbody>
       </table>
     </ScrollBox>
+  );
+}
+
+// The Method page's words on the full funnels, which name Sonnet only when the published run has it.
+export function FullFunnelTerms({ sonnet }: { sonnet: boolean }) {
+  const { haiku, sonnet: sonnetSettings } = CHECK_SETTINGS;
+  return (
+    <>
+      <Term term={sonnet ? "Full funnel (Haiku and Sonnet)" : "Full funnel (Haiku)"}>
+        Funnel retrieval, then a criteria check: per call the model reads one person&apos;s whole record and gives each
+        criterion pass or fail with a quote; a pass whose quote is not in the record becomes a fail. People who pass
+        every must-have come first, then the rest in the funnel&apos;s order.{" "}
+        {sonnet
+          ? `The two differ in model, ${modelName(haiku.model)} or ${modelName(sonnetSettings.model)}, and output limit, ${count(haiku.maxTokens)} or ${count(sonnetSettings.maxTokens)} tokens.`
+          : `The model is ${modelName(haiku.model)}, with an output limit of ${count(haiku.maxTokens)} tokens.`}
+      </Term>
+      <Term term="Adaptive and fixed review">
+        The benchmark&apos;s Full funnel (Haiku) checks pages of {REVIEWS.adaptive.pageSize} until{" "}
+        {REVIEWS.adaptive.pageSize * REVIEWS.adaptive.emptyPages} people judged in a row fail, or{" "}
+        {count(REVIEWS.adaptive.depth)} people. Reviewing until matches run out was the author&apos;s design going in; tuning
+        cut the stop from 5 empty pages to {REVIEWS.adaptive.emptyPages}, as the fifth found one more right person
+        across the dev briefs for 24 more checks a brief. One similarity or rerank-score cut for every search was
+        tested and dropped: scores sit on a different scale for each brief.{" "}
+        {sonnet
+          ? `Full funnel (Sonnet) and live search check the top ${REVIEWS.fixed.depth} at once: on Sonnet, one adaptive search could cost more than the spending cap; live, its check would take about 2 minutes against 13 seconds, past the ${SEARCH_TIME_LIMIT_MS / 1000}-second limit.`
+          : `Live search checks the top ${REVIEWS.fixed.depth} at once: an adaptive check would take about 2 minutes against 13 seconds, past the ${SEARCH_TIME_LIMIT_MS / 1000}-second limit.`}
+      </Term>
+    </>
+  );
+}
+
+// The criteria check's rows of the Method page's table of models, Sonnet's only when the published run has it.
+export function CheckModelRows({ sonnet }: { sonnet: boolean }) {
+  const { haiku, sonnet: sonnetSettings } = CHECK_SETTINGS;
+  return (
+    <>
+      <ModelRow job="Criteria check, Full funnel (Haiku) and live search" model={modelName(haiku.model)} detail={`effort ${haiku.effort}, ${haiku.thinking} thinking`} />
+      {sonnet && (
+        <ModelRow job="Criteria check, Full funnel (Sonnet)" model={modelName(sonnetSettings.model)} detail={`effort ${sonnetSettings.effort}, ${sonnetSettings.thinking} thinking`} />
+      )}
+    </>
+  );
+}
+
+export function Term({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt className="inline font-medium text-foreground">{term}: </dt>
+      <dd className="inline">{children}</dd>
+    </div>
+  );
+}
+
+export function ModelRow({ job, model, detail }: { job: string; model: string; detail?: string }) {
+  return (
+    <tr className="border-b align-top">
+      <th scope="row" className="py-3 pr-4 font-medium">{job}</th>
+      <td className="py-3">
+        {model}
+        {detail && <span className="block text-xs text-muted-foreground">{detail}</span>}
+      </td>
+    </tr>
   );
 }
 

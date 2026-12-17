@@ -283,7 +283,11 @@ export function shapeResults(run: PublishedRun, extras: RunExtras): ResultsView 
       haikuReview("adaptive", "rPrecision"),
       haikuReview("fixed", "rPrecision"),
     ),
-    compare(
+  ];
+  // Left out by choice before the run (pnpm bench:complete --without-sonnet), comparison 4 is not
+  // shown at all, rather than as a comparison missing its numbers.
+  if (!run.settings.sonnetLeftOut) {
+    comparisons.push(compare(
       {
         title: `${pipelineLabel("full_funnel_sonnet")} against ${pipelineLabel("full_funnel_haiku")}, on the same first 50 people`,
         metric: "R-precision",
@@ -292,8 +296,8 @@ export function shapeResults(run: PublishedRun, extras: RunExtras): ResultsView 
       ids,
       { name: pipelineLabel("full_funnel_sonnet"), score: (briefId) => storedRPrecision("full_funnel_sonnet", briefId) },
       haikuReview("fixed", "rPrecision"),
-    ),
-  ];
+    ));
+  }
 
   return {
     runId: run.id,

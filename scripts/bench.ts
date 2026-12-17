@@ -21,7 +21,7 @@ nextEnv.loadEnvConfig(process.cwd(), true);
 
 const usage =
   "Usage: pnpm bench [--set dev|test] [--family N] [--brief ID] [--pipeline keyword,vector,...] [--sample] [--review fixed|adaptive] [--budget D] [--parse-budget D] [--check-budget D] [--voyage-tier free|1]\n" +
-  "       pnpm bench --plan [--set dev|test] [--family N] [--brief ID] [--pipeline keyword,vector,...] [--review fixed|adaptive] [--depth 300|500|1000]\n" +
+  "       pnpm bench --plan [--set dev|test] [--family N] [--brief ID] [--pipeline keyword,vector,...] [--review fixed|adaptive] [--depth 300|500|1000] [--without-sonnet]\n" +
   "       pnpm bench --resume <run id> [--budget D] [--parse-budget D] [--check-budget D] [--voyage-tier free|1]\n" +
   "  --brief        one brief by its id, such as D7, alone or with --set and --family that include it\n" +
   `  --pipeline     one or more of ${PIPELINE_NAMES.join(", ")} (default: all)\n` +
@@ -33,7 +33,8 @@ const usage =
   "  --check-budget the most the full funnels' criteria checks may spend on Anthropic in total, across all runs; needed for a full funnel\n" +
   "  --voyage-tier  the Voyage account's rate-limit tier: free (no payment method, the default) or 1\n" +
   "  --plan         prints what the run, and pnpm bench:complete after it, should cost, from the searches stored before, in totals only; it spends nothing\n" +
-  "  --depth        with --plan, how deep pnpm bench:complete would read Haiku's review (default 300)";
+  "  --depth        with --plan, how deep pnpm bench:complete would read Haiku's review (default 300)\n" +
+  "  --without-sonnet with --plan, plans pnpm bench:complete --without-sonnet, which leaves Sonnet's checks out";
 const { values } = parseArgs({
   options: {
     set: { type: "string" },
@@ -49,6 +50,7 @@ const { values } = parseArgs({
     "voyage-tier": { type: "string", default: "free" },
     plan: { type: "boolean", default: false },
     depth: { type: "string", default: "300" },
+    "without-sonnet": { type: "boolean", default: false },
   },
 });
 const requested = values.pipeline?.split(",") ?? [...PIPELINE_NAMES];
@@ -77,6 +79,7 @@ if (
   (resume !== null && (!Number.isInteger(resume) || resume < 1 || choosesSearches)) ||
   !isVoyageTier(tier) ||
   (values.review !== undefined && review === undefined) ||
+  (values["without-sonnet"] && !values.plan) ||
   !(budget >= 0) ||
   briefs.length === 0
 ) {
@@ -93,7 +96,7 @@ if (values.plan) {
   }
   const owner = connectDatabase(ownerUrl.value);
   try {
-    for (const line of await planBenchmark(owner, { briefs, pipelines, review: review ?? REVIEWS.adaptive, depth })) console.log(line);
+    for (const line of await planBenchmark(owner, { briefs, pipelines, review: review ?? REVIEWS.adaptive, depth, withoutSonnet: values["without-sonnet"] })) console.log(line);
   } finally {
     await owner.destroy();
   }

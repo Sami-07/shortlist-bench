@@ -18,8 +18,9 @@ import { readRecords } from "./visible-record";
 
 // The benchmark's second step, pnpm bench:complete: on a run whose Haiku full funnel reviewed
 // adaptively live, it checks by batch, at half price, Haiku's people past where that review stopped
-// and Sonnet's first 50, then saves both reviews' scores, Sonnet's rows and what the pages read. A
-// batch is sent once, whatever stops the job: run it again and it picks each one up by its id.
+// and, unless the owner leaves Sonnet out, Sonnet's first 50, then saves both reviews' scores,
+// Sonnet's rows and what the pages read. A batch is sent once, whatever stops the job: run it again
+// and it picks each one up by its id.
 
 // How deep the Haiku check reads every brief: 300 (where fixed review matched adaptive review on
 // the dev briefs, docs/tuning.md), 500, adaptive review's limit before, or 1,000, its own limit.
@@ -58,8 +59,9 @@ export function reviewScores(ranking: number[], answerKey: number[], reviewed: n
 
 type Connections = { owner: Kysely<Database>; pipeline: Kysely<PipelineDatabase> };
 // depth is one of SWEEP_DEPTHS; folder keeps the batches' state and raw replies; job is the ledger
-// job every batch of this run is reserved and settled in, with its budget.
-export type CompletionOptions = { depth: number; commit: string; folder: string; job: Job };
+// job every batch of this run is reserved and settled in, with its budget; withoutSonnet leaves the
+// Sonnet full funnel out of the run, and comparison 4 of docs/test-plan.md with it.
+export type CompletionOptions = { depth: number; commit: string; folder: string; job: Job; withoutSonnet: boolean };
 
 // One round of one part of a brief's checks on one model. A part is up to PART people at fixed
 // places in the funnel's order, so a deeper sweep only adds parts; a round sends again the people
@@ -89,6 +91,7 @@ export type CompletionPlan = {
   runId: number;
   settings: RunSettings;
   depth: number;
+  withoutSonnet: boolean;
   briefs: BriefWork[];
   batches: Batch[];
   liveChecks: number;
@@ -185,6 +188,13 @@ export async function planCompletion({ owner, pipeline }: Connections, runId: nu
       }
     }
   }
+  // Sonnet's batches are planned either way, so a completion begun with Sonnet is not carried on
+  // without it: what its batches sent cost would be spent for nothing. Begun without it, carrying
+  // on with it collects Haiku's batches by their ids and pays for none twice.
+  if (options.withoutSonnet && batches.some((batch) => batch.model === "sonnet" && batch.state !== "new")) {
+    throw new Error(`Run ${runId}'s completion has sent Sonnet's batches already: carry it on with Sonnet, without --without-sonnet, so none is paid for in vain`);
+  }
+  const planned = options.withoutSonnet ? batches.filter((batch) => batch.model === "haiku") : batches;
 
   // Each batch sent is in the ledger. More there than saved here means they were sent from another
   // checkout, and sending them again would pay twice.
@@ -194,7 +204,7 @@ export async function planCompletion({ owner, pipeline }: Connections, runId: nu
     .where("job", "=", options.job.name)
     .where((eb) => eb.or([eb("settled_at", "is", null), eb("cost_usd", ">", 0)]))
     .executeTakeFirstOrThrow();
-  const saved = batches.filter((batch) => batch.state !== "new").length;
+  const saved = planned.filter((batch) => batch.state !== "new").length;
   if (Number(paid) > saved) {
     throw new Error(
       `The spend ledger holds ${Number(paid)} batches under job ${options.job.name}, but ${options.folder} has ${saved}: ` +
@@ -217,15 +227,15 @@ export async function planCompletion({ owner, pipeline }: Connections, runId: nu
     .where("settled_at", "is", null)
     .executeTakeFirstOrThrow();
   const heldUsd = Number(held);
-  const sentCostUsd = batches.filter((batch) => batch.state === "sent").reduce((sum, batch) => sum + (batch.expectedUsd ?? batch.mostUsd), 0);
-  const unsent = batches.filter((batch) => batch.state === "new");
+  const sentCostUsd = planned.filter((batch) => batch.state === "sent").reduce((sum, batch) => sum + (batch.expectedUsd ?? batch.mostUsd), 0);
+  const unsent = planned.filter((batch) => batch.state === "new");
   const neededUsd = unsent.reduce((sum, batch) => sum + (batch.expectedUsd ?? batch.mostUsd), 0) + Math.max(0, ...unsent.map((batch) => batch.mostUsd));
   const problem =
     neededUsd > roomUsd + heldUsd - sentCostUsd
       ? `The batches not sent yet need ${usd(neededUsd)}, but ${usd(roomUsd + heldUsd - sentCostUsd)} is left under job ${options.job.name}'s budget of ${usd(budget)} ` +
         `and Anthropic's cap of ${usd(cap)}, once those sent before settle as expected: raise --budget, or the cap if the account allows it`
       : null;
-  return { runId, settings, depth: options.depth, briefs, batches, liveChecks: liveChecks.length, sonnetSource: sonnet.source, roomUsd, heldUsd, neededUsd, problem };
+  return { runId, settings, depth: options.depth, withoutSonnet: options.withoutSonnet, briefs, batches: planned, liveChecks: liveChecks.length, sonnetSource: sonnet.source, roomUsd, heldUsd, neededUsd, problem };
 }
 
 // The plan as the owner reads it before paying: totals only, so no test brief's size is shown.
@@ -240,9 +250,9 @@ export function planLines(plan: CompletionPlan): string[] {
   return [
     `Completing run ${plan.runId} by the batch API, at half price, on its ${plan.briefs.length} briefs:`,
     `  Haiku, from where adaptive review stopped down to ${plan.depth} a brief: ${total(of("haiku"))}`,
-    `  Sonnet, the first ${FIRST} people of each brief: ${total(of("sonnet"))}`,
+    plan.withoutSonnet ? "  Sonnet: left out by --without-sonnet, so comparison 4 of the test plan is not run" : `  Sonnet, the first ${FIRST} people of each brief: ${total(of("sonnet"))}`,
     `  In all: ${total(plan.batches)}`,
-    `  Expected: Haiku's from the mean tokens of the run's ${plan.liveChecks} live Haiku checks; Sonnet's ${plan.sonnetSource}. At most: every check using its whole token limit.`,
+    `  Expected: Haiku's from the mean tokens of the run's ${plan.liveChecks} live Haiku checks${plan.withoutSonnet ? "" : `; Sonnet's ${plan.sonnetSource}`}. At most: every check using its whole token limit.`,
     `  ${sent} batches were sent before and hold ${usd(plan.heldUsd)} reserved: they are collected first, which frees it.`,
     `  The rest need ${usd(plan.neededUsd)}: their expected cost, and room to reserve the dearest at its most. ${usd(plan.roomUsd)} is left now.`,
     `  Every brief's answer key holds ${STORED_DEPTH} people or fewer: ${plan.briefs.every((brief) => brief.answerKey.length <= STORED_DEPTH) ? "yes" : "no"}.`,
@@ -397,6 +407,7 @@ function scoreCompletion(plan: CompletionPlan, verdicts: Map<string, Map<number,
     const haikuFirst = { ...detail, checked: haikuChecked.slice(0, FIRST) };
     haikuAgreement[work.briefId] = agreementOf(haikuFirst, searchTruth(haikuFirst, work.rule, facts));
 
+    if (plan.withoutSonnet) continue;
     // Sonnet: the first 50, ranked as a fixed review ranks them. Its search reuses Haiku's parse and
     // embedding, so it counts their cost too. Its checks are at batch price, and it has no latency:
     // latency_ms cannot be null, so it holds 0, which no page reads for a pipeline in batchPipelines.
@@ -432,15 +443,18 @@ function scoreCompletion(plan: CompletionPlan, verdicts: Map<string, Map<number,
     });
   }
 
-  const settings: RunSettings = {
-    ...plan.settings,
-    pipelines: [...plan.settings.pipelines, SONNET],
-    // Sonnet's model settings beside Haiku's; it read the first 50 of each brief, not the review above.
-    criteriaCheck: { ...check, pipelines: { ...check.pipelines, [SONNET]: CHECK_SETTINGS.sonnet } },
-    batchPipelines: [...(plan.settings.batchPipelines ?? []), SONNET],
-    reviewSweep: { depth: plan.depth, api: "batch", costUsd: sweepCostUsd, commit },
-    modelAgreement: { [HAIKU]: haikuAgreement, [SONNET]: sonnetAgreement },
-  };
+  const reviewSweep = { depth: plan.depth, api: "batch" as const, costUsd: sweepCostUsd, commit };
+  const settings: RunSettings = plan.withoutSonnet
+    ? { ...plan.settings, reviewSweep, modelAgreement: { [HAIKU]: haikuAgreement }, sonnetLeftOut: true }
+    : {
+        ...plan.settings,
+        pipelines: [...plan.settings.pipelines, SONNET],
+        // Sonnet's model settings beside Haiku's; it read the first 50 of each brief, not the review above.
+        criteriaCheck: { ...check, pipelines: { ...check.pipelines, [SONNET]: CHECK_SETTINGS.sonnet } },
+        batchPipelines: [...(plan.settings.batchPipelines ?? []), SONNET],
+        reviewSweep,
+        modelAgreement: { [HAIKU]: haikuAgreement, [SONNET]: sonnetAgreement },
+      };
   return { sweeps, sonnetRows, settings };
 }
 
@@ -456,7 +470,7 @@ async function saveCompletion(owner: Kysely<Database>, runId: number, { sweeps, 
         .where("pipeline", "=", HAIKU)
         .execute();
     }
-    await trx.insertInto("bench.result").values(sonnetRows).execute();
+    if (sonnetRows.length > 0) await trx.insertInto("bench.result").values(sonnetRows).execute();
     await trx.updateTable("bench.run").set({ settings: JSON.stringify(settings) }).where("id", "=", runId).execute();
   });
 }
@@ -485,8 +499,8 @@ export async function completeRun(
     await saveCompletion(owner, runId, completion);
     const sonnetCostUsd = completion.sonnetRows.reduce((sum, row) => sum + row.cost_usd, 0);
     options.job.log(
-      `Saved run ${runId}'s completion: Haiku's batch checks cost ${usd(completion.settings.reviewSweep?.costUsd ?? 0)}, ` +
-        `Sonnet's searches ${usd(sonnetCostUsd)} with the parses and embeddings they reuse.`,
+      `Saved run ${runId}'s completion: Haiku's batch checks cost ${usd(completion.settings.reviewSweep?.costUsd ?? 0)}` +
+        (plan.withoutSonnet ? "; Sonnet was left out." : `, Sonnet's searches ${usd(sonnetCostUsd)} with the parses and embeddings they reuse.`),
     );
   });
 }

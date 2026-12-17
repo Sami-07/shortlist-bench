@@ -61,6 +61,9 @@ const RunSettings = z.object({
   // Also saved by it: each full funnel's agreement with the hidden facts on each brief, over its
   // first 50 people, the same people for both models, so the two are compared like for like.
   modelAgreement: ModelAgreement.optional(),
+  // Saved by pnpm bench:complete --without-sonnet: the owner chose to leave the Sonnet full funnel
+  // out, so the pages and publishing read its absence as that choice, not as a missing pipeline.
+  sonnetLeftOut: z.literal(true).optional(),
   // Saved when the run finishes: for each live full funnel, by brief, how many of the answer key were
   // in the order its review could reach, so the page can tell who the search never ranked from who
   // the review did not get to. Runs saved before have none.
@@ -449,7 +452,8 @@ function checkSummary(detail: SearchDetail, truth: CriteriaTruth): string {
 export const WHOLE_RUN = { briefs: BRIEFS.filter((brief) => brief.set === "test").map((brief) => brief.id), pipelines: [...PIPELINE_NAMES] };
 
 // Makes a finished run of the whole test set, on the whole firm, the one the site shows, with its
-// findings. The database also allows at most one published run, and only a finished one. whole is
+// findings. The Sonnet full funnel may be missing only when pnpm bench:complete left it out by choice.
+// The database also allows at most one published run, and only a finished one. whole is
 // what counts as the whole run, which only a test of the publishing itself makes smaller.
 export async function publishRun(
   owner: Kysely<Database>,
@@ -466,12 +470,14 @@ export async function publishRun(
     const adaptive = settings.criteriaCheck?.pageSize !== undefined && settings.criteriaCheck.pageSize < settings.criteriaCheck.depth;
     if (settings.pipelines.includes("full_funnel_haiku") && adaptive && !settings.reviewSweep) {
       throw new Error(
-        `Run ${runId} lacks its second step: the batch checks past adaptive review and Sonnet's. ` +
+        `Run ${runId} lacks its second step: the batch checks past adaptive review, and Sonnet's unless it is left out with --without-sonnet. ` +
           `See what they cost with pnpm bench:complete ${runId} --plan --budget D, run them without --plan, then publish`,
       );
     }
     const missingBriefs = whole.briefs.filter((id) => !settings.briefs.some((brief) => brief.id === id));
-    const missingPipelines = whole.pipelines.filter((name) => !settings.pipelines.includes(name));
+    const missingPipelines = whole.pipelines.filter(
+      (name) => !settings.pipelines.includes(name) && !(name === "full_funnel_sonnet" && settings.sonnetLeftOut),
+    );
     if (missingBriefs.length > 0 || missingPipelines.length > 0) {
       throw new Error(
         `Run ${runId} searched ${whole.briefs.length - missingBriefs.length} of the ${whole.briefs.length} test briefs, ` +

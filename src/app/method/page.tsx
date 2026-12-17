@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
 import { cache, Suspense, type ReactNode } from "react";
-import { modelName, resultSections, ScrollBox } from "@/components/method-results";
+import { CheckModelRows, FullFunnelTerms, ModelRow, modelName, resultSections, ScrollBox, Term } from "@/components/method-results";
 import { WorkedExampleView } from "@/components/worked-example-view";
 import { DEPTH } from "@/lib/bench";
 import { BRIEFS } from "@/lib/briefs";
@@ -20,11 +20,9 @@ import {
   TITLE_VARIANT_RATE,
 } from "@/lib/firm-visible";
 import { formatDate } from "@/lib/format";
-import { REVIEWS } from "@/lib/full-funnel";
 import { FUNNEL_SETTINGS } from "@/lib/funnel";
 import { PARSE_EFFORT, PARSE_MODEL } from "@/lib/funnel-criteria";
 import { JUDGE_HIVE_THINKING } from "@/lib/judge-hive";
-import { SEARCH_TIME_LIMIT_MS } from "@/lib/live-search";
 import { loadMethodData } from "@/lib/method";
 import { NOTES_MODEL } from "@/lib/notes-hive";
 import { SPOT_CHECK_MODEL } from "@/lib/notes-spot-check";
@@ -262,24 +260,10 @@ export default function MethodPage() {
             lane&apos;s 1, merges them into a pool of {FUNNEL_SETTINGS.poolSize.toLocaleString("en-US")}. A must-have past search keeps only people with a past-search line. No reranker: on
             the dev briefs it did not beat the merged order.
           </Term>
-          <Term term="Full funnel (Haiku and Sonnet)">
-            Funnel retrieval, then a criteria check: per call the model reads one person&apos;s whole record and gives each
-            criterion pass or fail with a quote; a pass whose quote is not in the record becomes a fail. People who pass
-            every must-have come first, then the rest in the funnel&apos;s order. The two differ in model,{" "}
-            {modelName(CHECK_SETTINGS.haiku.model)} or {modelName(CHECK_SETTINGS.sonnet.model)}, and output limit,{" "}
-            {CHECK_SETTINGS.haiku.maxTokens.toLocaleString("en-US")} or {CHECK_SETTINGS.sonnet.maxTokens.toLocaleString("en-US")}{" "}
-            tokens.
-          </Term>
-          <Term term="Adaptive and fixed review">
-            The benchmark&apos;s Full funnel (Haiku) checks pages of {REVIEWS.adaptive.pageSize} until{" "}
-            {REVIEWS.adaptive.pageSize * REVIEWS.adaptive.emptyPages} people judged in a row fail, or{" "}
-            {REVIEWS.adaptive.depth.toLocaleString("en-US")} people. Reviewing until matches run out was the author&apos;s design going in; tuning
-            cut the stop from 5 empty pages to {REVIEWS.adaptive.emptyPages}, as the fifth found one more right person
-            across the dev briefs for 24 more checks a brief. One similarity or rerank-score cut for every search was
-            tested and dropped: scores sit on a different scale for each brief. Full funnel (Sonnet) and live search check
-            the top {REVIEWS.fixed.depth} at once: on Sonnet, one adaptive search could cost more than the spending cap; live, its
-            check would take about 2 minutes against 13 seconds, past the {SEARCH_TIME_LIMIT_MS / 1000}-second limit.
-          </Term>
+          {/* Sonnet is named only when the published run has it. */}
+          <Suspense fallback={<FullFunnelTerms sonnet={false} />}>
+            <PublishedFullFunnelTerms />
+          </Suspense>
         </dl>
       </Section>
 
@@ -385,8 +369,9 @@ export default function MethodPage() {
               <ModelRow job="Write notes, read them back blind" model={modelName(NOTES_MODEL)} detail="on Hive; the blind reading at temperature 0" />
               <ModelRow job="Leak check of 500 notes" model={modelName(SPOT_CHECK_MODEL)} />
               <ModelRow job="Read a search into criteria" model={modelName(PARSE_MODEL)} detail={`effort ${PARSE_EFFORT}`} />
-              <ModelRow job="Criteria check, Full funnel (Haiku) and live search" model={modelName(CHECK_SETTINGS.haiku.model)} detail={`effort ${CHECK_SETTINGS.haiku.effort}, ${CHECK_SETTINGS.haiku.thinking} thinking`} />
-              <ModelRow job="Criteria check, Full funnel (Sonnet)" model={modelName(CHECK_SETTINGS.sonnet.model)} detail={`effort ${CHECK_SETTINGS.sonnet.effort}, ${CHECK_SETTINGS.sonnet.thinking} thinking`} />
+              <Suspense fallback={<CheckModelRows sonnet={false} />}>
+                <PublishedCheckModelRows />
+              </Suspense>
               <ModelRow
                 job="Judge check"
                 model={[CHECK_SETTINGS.haiku.model, CHECK_SETTINGS.sonnet.model, NOTES_MODEL].map(modelName).join(", ")}
@@ -490,6 +475,16 @@ async function StoredResults() {
   ));
 }
 
+async function PublishedFullFunnelTerms() {
+  const { run } = await methodData();
+  return <FullFunnelTerms sonnet={run?.sonnet ?? false} />;
+}
+
+async function PublishedCheckModelRows() {
+  const { run } = await methodData();
+  return <CheckModelRows sonnet={run?.sonnet ?? false} />;
+}
+
 async function BatchPipelines() {
   const { run } = await methodData();
   if (!run || run.batchPipelines.length === 0) return null;
@@ -534,23 +529,3 @@ function Figure({ value, label }: { value: string; label: string }) {
   );
 }
 
-function Term({ term, children }: { term: string; children: ReactNode }) {
-  return (
-    <div>
-      <dt className="inline font-medium text-foreground">{term}: </dt>
-      <dd className="inline">{children}</dd>
-    </div>
-  );
-}
-
-function ModelRow({ job, model, detail }: { job: string; model: string; detail?: string }) {
-  return (
-    <tr className="border-b align-top">
-      <th scope="row" className="py-3 pr-4 font-medium">{job}</th>
-      <td className="py-3">
-        {model}
-        {detail && <span className="block text-xs text-muted-foreground">{detail}</span>}
-      </td>
-    </tr>
-  );
-}
