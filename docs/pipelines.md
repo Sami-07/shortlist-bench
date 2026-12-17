@@ -132,8 +132,9 @@ lane and the criteria check see.
 
 ## Full funnel
 
-`full_funnel_haiku` and `full_funnel_sonnet`, in `src/lib/full-funnel.ts`. The funnel's
-three steps, then two more; the two differ only in the model that checks.
+`full_funnel_haiku`, `full_funnel_sonnet` and `full_funnel_deepseek`, in `src/lib/full-funnel.ts`. The funnel's
+three steps, then two more; the three differ only in the model that checks: Claude Haiku 5.5, Claude Sonnet 5.5, or
+DeepSeek V4.1 Flash on Hive.
 
 4. **Check.** The pool is checked in pages, in the funnel's order, the people of a page at the same time (`Review`,
    saved with the run as `criteriaCheck`). The review stops at the end of a page once the last people it judged,
@@ -152,7 +153,7 @@ three steps, then two more; the two differ only in the model that checks.
    quote is not there becomes a fail marked unproven, and a fail keeps its quote only if it is there. A refusal, a
    reply cut off at its token limit, or a request that got no answer is reported for that person and passes nothing;
    the search goes on. An error answer (a 4xx, or a 429 or 5xx still there after retries), which every person would
-   hit, or a bug stops the search. The records of everyone the review can reach are read first. Before each page the spend
+   hit, or a bug stops the search. The records of everyone the review can reach are read first. On Claude, before each page the spend
    ledger reserves the most its checks could cost, and settles it at the real cost before the next page, so nothing is
    paid for without a reservation. A page the budget cannot cover stops the search, which is then not saved, though the
    pages before it are paid for: leave `--check-budget` room. On Sonnet one adaptive review could pass the account's
@@ -160,6 +161,16 @@ three steps, then two more; the two differ only in the model that checks.
    `--pipeline`. Checks run 20 at a time, live search's 25: the account refuses with a 429 beyond 25 requests in
    flight, which its rate-limit headers do not show, and the check waits each one out. Each person's check is handed to the caller as soon as it is
    read, so a live search can show it.
+
+   On DeepSeek (`hiveChecker` in `src/lib/judge-hive.ts`) the check sends the judge check's request
+   ([judge-check.md](judge-check.md)): the same instructions and criteria, with the reply's json shape asked for in
+   words and json mode on, since Hive documents no json schema output, thinking at high effort with up to 12,000
+   thinking tokens and 16,000 output tokens. Its reply is read as Claude's is, quotes and all, and a pass whose quote
+   is not in the record is a fail. All the people of a page are sent at once, paced to 4 requests a second, under
+   Hive's limit of 5, and each call is reserved in the spend ledger at its most as it starts, not a page at a time, so
+   a run does not refuse an adaptive review on DeepSeek up front as it does on Sonnet. Hive's client waits out a 429, a timeout or a 5xx and tries again, pausing every call while it
+   does ([benchmark.md](benchmark.md#latency-and-what-a-run-stores)). Any other error answer, a refused account, the
+   budget or a bug stops the search once the calls in flight are settled.
 5. **Order.** The checked people who pass every must-have criterion come first, then everyone else, each in the
    funnel's order.
 

@@ -29,7 +29,7 @@ Each one is paired over the same 30 test briefs: for every brief, the first pipe
 | 1 | Full funnel (Haiku, adaptive review) against Funnel retrieval | Recall in the top 100 | What checking people one by one with an LLM adds |
 | 2 | Funnel retrieval against Hybrid | Recall in the top 100 | What breaking the brief into criteria adds. The funnel was tuned on the dev briefs, Hybrid hardly at all, and the page says so beside it |
 | 3 | Adaptive review against the fixed review of the first 50, same order and same verdicts | R-precision | What reading past 50 people adds. On recall this would repeat comparison 1: a review inside the top 100 cannot change who is in it |
-| 4 | Sonnet against Haiku, both checking the same first 50 people | R-precision | Whether the dearer model ranks better |
+| 4 | Full funnel (DeepSeek) against Full funnel (Haiku), both with adaptive review | R-precision | Whether a different checker ranks better. DeepSeek V4.1 Flash also wrote the notes the checkers read, and the page says so beside it |
 
 No other pair is tested.
 
@@ -67,6 +67,18 @@ compressed first pass, which scored in full only the 6,000 chunks nearest by the
 scoring of every chunk ([pipelines.md](pipelines.md#vector)). Vector, Hybrid, Hybrid + rerank and the funnels use it,
 so they changed with it.
 
+On 17 December 2026, also before any pipeline in the comparisons had run on a test brief, comparison 4 changed. It
+was Sonnet against Haiku, both checking the same first 50 people, on R-precision: whether the dearer model ranks
+better. It is now Full funnel (DeepSeek) against Full funnel (Haiku), both with adaptive review, on R-precision:
+whether a different checker ranks better. Two reasons. The stored judge check ([judge-check.md](judge-check.md)) had
+already measured Sonnet's accuracy below both others' on people whose truth is known: Haiku 96.4%, Sonnet 93.0%,
+DeepSeek V4.1 Flash 97.9%. And checking the first 50 people of each test brief on Sonnet would cost about $3.55.
+DeepSeek V4.1 Flash also wrote the recruiter notes the checkers read, so it may find its own wording easier; who truly
+matches comes from the hidden facts, not the notes, so the scoring is not circular. Each full funnel parses the brief
+and retrieves on its own, so the two may review slightly different orders. There are still four comparisons, so each
+interval stays 98.75% wide. Sonnet is in none of them, and a test run may leave it out with
+`pnpm bench:complete --without-sonnet`.
+
 Nothing else in this plan changed.
 
 ## What the run stores for this
@@ -75,5 +87,5 @@ Nothing else in this plan changed.
 - On the Haiku full funnel: recall by review depth, plus the scores of both reviews, `fixed` (the first 50 people of
   the same order, with the same verdicts) and `adaptive`. Each holds how many people it reviewed, recall in the top
   100, precision in the top 10 and 30, and R-precision. The row's own scores are those of the adaptive review.
-- Sonnet checks the same first 50 people as Haiku's fixed review, so comparison 4 uses Haiku's fixed numbers, never its
-  adaptive ones.
+- On the DeepSeek full funnel: its adaptive review's ranking, each person's verdicts, and its R-precision, worked out
+  from its whole order as Haiku's is. Comparison 4 takes each full funnel's own row, both from adaptive review.

@@ -19,7 +19,7 @@ pnpm notes           notes      2 to 4 recruiter notes per person, written by a 
       |
 pnpm embed           index      every chunk embedded with Voyage; Postgres full-text search over the same chunks
       |
-search()             pipelines  Keyword, Vector, Hybrid, Hybrid + rerank, Funnel retrieval, Full funnel (Haiku, Sonnet)
+search()             pipelines  Keyword, Vector, Hybrid, Hybrid + rerank, Funnel retrieval, Full funnel (Haiku, Sonnet, DeepSeek)
       |
 pnpm bench           benchmark  every brief through every pipeline, scored against its answer key, saved as a run
       |
@@ -58,7 +58,7 @@ Requires Node 22 and pnpm 11. Every command works in PowerShell; no Unix shell i
 | --- | --- | --- |
 | [Neon](https://neon.com) | The Postgres database, with pgvector and lakebase_text (BM25 for Keyword) | Yes: 1 GB of storage per project. The database sleeps after 5 idle minutes and wakes on the next connection in a few hundred milliseconds |
 | [Voyage AI](https://www.voyageai.com) | Embeddings and the reranker | 200 million free tokens, but without a payment method only 3 requests a minute: enough for a run with `--voyage-tier free`, too few for live search |
-| [Hive](https://thehive.ai) | DeepSeek V4.1 Flash, which writes and reads back the notes | No |
+| [Hive](https://thehive.ai) | DeepSeek V4.1 Flash, which writes and reads back the notes and is the DeepSeek full funnel's criteria check | No |
 | [Anthropic](https://platform.claude.com) | Claude Haiku 5.5 and Sonnet 5.5: query parsing and the criteria check | No; credits from $5 |
 | [Vercel](https://vercel.com) | Hosting the site | Yes (Hobby): functions up to 300 seconds, one region |
 
@@ -104,16 +104,17 @@ pnpm notes --all --budget D         # writes and checks every person's notes
 pnpm embed --all --budget D         # embeds every chunk
 ```
 
-**Run the test set in two steps.** The first runs every search live and measures its latency. The second finishes
-the full funnel's review by the batch API at half price: Haiku reads further down each ranking, and Sonnet checks the
-first 50 people of each brief.
+**Run the test set in two steps.** The first runs every search live and measures its latency, the DeepSeek full
+funnel's checks included. The second finishes the Haiku full funnel's review by the batch API at half price: Haiku
+reads further down each ranking, and Sonnet, unless left out, checks the first 50 people of each brief. Sonnet is in
+none of the test plan's comparisons.
 
 ```powershell
-$pipelines = "keyword,vector,hybrid,hybrid_rerank,funnel,full_funnel_haiku"
-pnpm bench --plan --set test --pipeline $pipelines   # what both steps should cost; spends nothing
-pnpm bench --set test --pipeline $pipelines --budget D --parse-budget P --check-budget C
-pnpm bench:complete <run id> --plan --budget D       # what the second step will check and cost; spends nothing
-pnpm bench:complete <run id> --budget D
+$pipelines = "keyword,vector,hybrid,hybrid_rerank,funnel,full_funnel_haiku,full_funnel_deepseek"
+pnpm bench --plan --set test --pipeline $pipelines --without-sonnet   # what both steps should cost; spends nothing
+pnpm bench --set test --pipeline $pipelines --budget D --parse-budget P --check-budget C --deepseek-budget K
+pnpm bench:complete <run id> --plan --budget D --without-sonnet       # what the second step will check and cost; spends nothing
+pnpm bench:complete <run id> --budget D --without-sonnet
 pnpm bench:publish <run id> --findings findings.json
 ```
 

@@ -57,7 +57,8 @@ Sources: [models overview](https://platform.claude.com/docs/en/about-claude/mode
 
 The notes model, DeepSeek V4.1 Flash, is served by **Hive** (thehive.ai, now branded Deploy at deploy.com), not by
 DeepSeek's own API. It writes the notes and reads them back blind as their quality gate, and it is a different model
-family from the judge (Claude Haiku 5.5 and Sonnet 5.5) on purpose, so no model marks its own work. The key is a Hive key, kept in `DEEPSEEK_API_KEY`; the ledger
+family from the Claude checks (Haiku 5.5 and Sonnet 5.5) on purpose, so they never read their own model's writing. It is also the
+criteria check of Full funnel (DeepSeek), which does read notes its own model wrote; the test plan says so. The key is a Hive key, kept in `DEEPSEEK_API_KEY`; the ledger
 records the spend under the provider name `deepseek`, capped at $30.
 
 Sources: [OpenAI-compatible chat completions](https://docs.thehive.ai/docs/chat-completions-openai-compatible-llms),

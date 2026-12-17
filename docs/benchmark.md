@@ -33,7 +33,13 @@ end of a run includes. A search that still fails stops the run, which `pnpm benc
 running total then starts from what its saved searches cost. A rerank split over several
 requests on the free tier counts the time of each request, added up. The funnel's two branches run at the same
 time, so its latency is the slower branch, each less its own left-out time, plus the merge: a rate-limit
-wait in one branch does not hide time spent in the other. A run stores its settings (code commit, firm seed
+wait in one branch does not hide time spent in the other. The DeepSeek full funnel's checks go to Hive through the
+notes job's client (`openHive` in `src/lib/notes-hive.ts`), paced to 4 requests a second, under Hive's limit of 5. A
+429, a timeout after 120 seconds or a 5xx pauses every call, then one is tried again after a wait that doubles up to a
+minute, for up to 30 minutes in one outage, after which the run stops. So a DeepSeek check's latency is only its
+answered request's: the pacing, the ledger and every unanswered try with the wait after it are left out. Each
+unanswered try stays in the ledger at its maximum, not in the search's cost. A page's checks run at the same time, so
+a page takes as long as its slowest check, and the pages add up. A run stores its settings (code commit, firm seed
 and size, the people searched, briefs, pipelines, a hash of the chunks and embeddings it searched, when it was carried
 on, and how many Voyage requests got no answer over all its attempts), every brief's scores, latency, cost, each paid call's tokens, cost,
 latency and the time its latency leaves out, and the ranking. A run with `--sample` searches only the 200 people of
@@ -49,9 +55,10 @@ The full funnel's live row is adaptive review's: the ranking, the top 100, the m
 funnel deeper, and checking on Sonnet as well, would cost twice as much live, so a test run is finished by the batch
 API at half price:
 
-1. `pnpm bench --set test --pipeline keyword,vector,hybrid,hybrid_rerank,funnel,full_funnel_haiku --budget D
-   --parse-budget P --check-budget C` runs every search live and measures its latency. The full funnel also saves its
-   whole order (`detail.reachable`), so the second step knows who it would have read next.
+1. `pnpm bench --set test --pipeline keyword,vector,hybrid,hybrid_rerank,funnel,full_funnel_haiku,full_funnel_deepseek
+   --budget D --parse-budget P --check-budget C --deepseek-budget K` runs every search live and measures its latency.
+   Each full funnel also saves its whole order (`detail.reachable`), so the second step knows who it would have read
+   next. The DeepSeek full funnel's adaptive review is done here, live on Hive; it has no second step.
 2. `pnpm bench:complete <run id> --budget D [--depth 300|500|1000] [--plan]` then, from that order:
    - checks on Haiku, by batch, the people adaptive review did not read, down to 300 (or 500 or 1,000) a brief, so the first 50
      are always read;
@@ -64,8 +71,8 @@ API at half price:
      `reviewSweep.commit` is the second step's.
 
    With `--without-sonnet` it skips Sonnet: no Sonnet rows, `modelAgreement` for Haiku alone, and `sonnetLeftOut: true`
-   in the settings, so publishing takes the run as whole and the pages leave Sonnet and comparison 4 out instead of
-   showing them missing. A completion that has sent Sonnet's batches refuses `--without-sonnet`; one begun without it
+   in the settings, so publishing takes the run as whole and the pages leave Sonnet out instead of showing it missing.
+   Sonnet is in none of the test plan's comparisons. A completion that has sent Sonnet's batches refuses `--without-sonnet`; one begun without it
    and run again with Sonnet collects Haiku's batches by their ids and pays for none twice.
 
    `--plan` spends nothing: it prints, from the run's own records and the mean tokens of its live Haiku checks, how many
@@ -135,7 +142,8 @@ settling it again at the same cost, as a retry after a lost reply does, changes 
 described in [site.md](site.md). The ledger refuses an amount that is negative, NaN or infinite.
 
 The caps are $15 in total for Anthropic and $30 in total for DeepSeek V4.1 Flash on Hive (recorded in the ledger
-under the provider name `deepseek`). Because the ledger lives in the database, the
+under the provider name `deepseek`). The DeepSeek full funnel's checks are their own ledger job,
+`criteria-check-deepseek`, held to `--deepseek-budget`; each call is reserved at its most as it starts. Because the ledger lives in the database, the
 totals hold across separate processes, reruns and machines, including the deployed site. A call that fails part way
 stays counted at its maximum, because the provider may have billed it. Prices and their sources are in
 [providers.md](providers.md), which also lists the limits to set on each provider's side.

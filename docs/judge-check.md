@@ -3,8 +3,9 @@
 How often each model is right when it judges a person against a criterion whose truth is known, apart from any
 search. Three judges see the same pairs with the criteria check's own prompt: Haiku and Sonnet through the batch API
 with the criteria check's settings (`CHECK_SETTINGS`: adaptive thinking at medium effort), and DeepSeek V4.1 Flash on
-Hive, live, thinking at high effort. It is an extra row beside the pipelines, not a seventh pipeline, and it does not
-replace Haiku in live search. Its results never change the criteria check's prompt or settings.
+Hive, live, thinking at high effort. It is an extra row beside the pipelines, apart from any search; DeepSeek's
+setting here is also the criteria check of Full funnel (DeepSeek) ([pipelines.md](pipelines.md#full-funnel)), and
+nothing replaces Haiku in live search. Its results never change the criteria check's prompt or settings.
 
 What it means: it is measured only on records that hold the answer, with people chosen because they meet or miss one
 criterion, so it is likely higher than in a real search, and it is not the Results page's criteria-check accuracy.
