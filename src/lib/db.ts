@@ -1073,7 +1073,7 @@ const migrations: Record<string, Migration> = {
     },
   },
   // The judge check: each model's accuracy when it judges people against criteria whose truth is
-  // known. Numbered after the migrations other work has taken.
+  // known.
   "0014_judge_check": {
     async up(db) {
       await sql`create table bench.judge_check (judge text primary key, result jsonb not null)`.execute(db);
