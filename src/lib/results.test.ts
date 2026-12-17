@@ -29,6 +29,7 @@ function runOf(briefs: Brief[], scores: Record<string, Record<string, Score>>): 
         costUsd: score.costUsd,
         usage: [],
         rankedPersonIds: [],
+        stoppedAtLimit: false,
       })),
     ),
   };

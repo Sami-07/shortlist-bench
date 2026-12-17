@@ -11,6 +11,9 @@ export type SearchChoice = {
   briefs: { id: string; sentence: string; answerKeySize: number; found: number }[];
   pipeline: string;
   briefId: string;
+  // How many people the chosen search's adaptive review checked when it stopped because it had read
+  // as many as it may, not because people stopped passing; null when it did not stop so.
+  stoppedAtLimit: number | null;
 };
 
 // Which search of the published run the Misses page shows: the pipeline and brief the link names,
@@ -42,6 +45,9 @@ export function chooseSearch(run: PublishedRun, wanted: { pipeline?: string; bri
   });
   const [mostMissed] = briefs.toSorted((a, b) => b.answerKeySize - b.found - (a.answerKeySize - a.found));
   const briefId = briefs.find((brief) => brief.id === wanted.brief)?.id ?? mostMissed.id;
+  const stopped = resultOf(pipeline, briefId).stoppedAtLimit;
+  const limit = run.settings.criteriaCheck?.depth ?? null;
+  if (stopped && limit === null) throw new Error(`Run ${run.id} has a review that stopped at its limit, but no review settings`);
 
   return {
     runId: run.id,
@@ -50,6 +56,7 @@ export function chooseSearch(run: PublishedRun, wanted: { pipeline?: string; bri
     briefs,
     pipeline,
     briefId,
+    stoppedAtLimit: stopped ? limit : null,
   };
 }
 

@@ -27,6 +27,7 @@ function runOf(briefs: Brief[], sizes: Record<string, number>, scores: Record<st
         costUsd: 0,
         usage: [],
         rankedPersonIds: [],
+        stoppedAtLimit: false,
       })),
     ),
   };
@@ -65,6 +66,14 @@ describe("choosing the search the Misses page shows", () => {
     expect(chooseSearch(run, { pipeline: "keyword", brief: "T1" })).toMatchObject({ pipeline: "keyword", briefId: "T1" });
     expect(chooseSearch(run, { pipeline: "keyword" })).toMatchObject({ pipeline: "keyword", briefId: "T2" });
     expect(chooseSearch(run, { pipeline: "nope", brief: "D1" })).toMatchObject({ pipeline: "vector", briefId: "T2" });
+  });
+
+  it("gives the limit of a review that stopped there, so the page can say more people may match", () => {
+    const criteriaCheck = { pageSize: 10, emptyPages: 4, depth: 1000, pipelines: {} };
+    const stopped = { ...run, settings: { ...run.settings, criteriaCheck }, results: run.results.map((result) => ({ ...result, stoppedAtLimit: result.briefId === "T2" })) };
+    expect(chooseSearch(stopped, { brief: "T2" }).stoppedAtLimit).toBe(1000);
+    expect(chooseSearch(stopped, { brief: "T1" }).stoppedAtLimit).toBeNull();
+    expect(chooseSearch(run, {}).stoppedAtLimit).toBeNull();
   });
 
   it("scores the dev briefs when the run has no test briefs", () => {

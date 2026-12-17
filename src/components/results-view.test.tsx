@@ -34,6 +34,7 @@ function runOf(pipelines: string[], people: number[] | null = null): PublishedRu
       costUsd: 0.01,
       usage: [],
       rankedPersonIds: [],
+      stoppedAtLimit: false,
     })),
   };
 }

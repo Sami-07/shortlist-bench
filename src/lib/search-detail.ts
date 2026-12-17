@@ -58,6 +58,10 @@ export const SearchDetail = z.object({
   // A full funnel's whole order, everyone its review could reach, so the benchmark can check people
   // past where the review stopped (src/lib/bench-complete.ts). Searches saved before have none.
   reachable: z.array(z.number()).optional(),
+  // Whether a full funnel's adaptive review ended because it had read as many people as it may, not
+  // because people stopped passing, so more may match. Fixed reviews, which always read their number,
+  // hold false; searches saved before have none.
+  stoppedAtLimit: z.boolean().optional(),
   // A full funnel's checkRequestsHash over everyone in reachable. Searches saved before have none.
   requestsHash: z.string().optional(),
   // Where a full funnel search's latency went: retrieval (parsing, both lanes and the merge),

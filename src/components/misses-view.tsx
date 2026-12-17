@@ -64,6 +64,12 @@ export function MissesView({ choice, misses }: { choice: SearchChoice; misses: M
           From run {choice.runId}, the published run
           {choice.set === "dev" ? ", scored on the practice briefs used for tuning, not the test briefs kept back for results" : ""}.
         </p>
+        {choice.stoppedAtLimit !== null && (
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
+            This search checked its top {choice.stoppedAtLimit.toLocaleString("en-US")} people and stopped there while
+            people were still passing, so more people may match; a narrower search will help.
+          </p>
+        )}
       </section>
 
       {missedCount > 0 && missed.length === 0 ? (

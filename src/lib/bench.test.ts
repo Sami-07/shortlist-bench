@@ -118,6 +118,7 @@ describe("the benchmark harness", () => {
         costUsd: 0,
         usage: [],
         rankedPersonIds: [3, 2, 1],
+        stoppedAtLimit: false,
       },
     ]);
     expect(run?.results[0]?.latencyMs).toBeGreaterThan(0);

@@ -403,7 +403,12 @@ function scoreCompletion(plan: CompletionPlan, verdicts: Map<string, Map<number,
     const sonnetChecked = checkedBy("sonnet", order.slice(0, FIRST));
     const ranking = reviewRanking(order, passesOf(sonnetChecked), FIRST);
     const rankOf = new Map(ranking.map((personId, i) => [personId, i + 1]));
-    const sonnetDetail = SearchDetail.parse({ ...detail, checked: sonnetChecked.map((person) => ({ ...person, rank: rankOf.get(person.personId) ?? 0 })), timing: undefined });
+    const sonnetDetail = SearchDetail.parse({
+      ...detail,
+      checked: sonnetChecked.map((person) => ({ ...person, rank: rankOf.get(person.personId) ?? 0 })),
+      stoppedAtLimit: false,
+      timing: undefined,
+    });
     const truth = searchTruth(sonnetDetail, work.rule, facts);
     sonnetAgreement[work.briefId] = agreementOf(sonnetDetail, truth);
     const top = ranking.slice(0, DEPTH);

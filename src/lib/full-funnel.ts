@@ -120,6 +120,7 @@ export async function fullFunnel(
       lanes: found.lanes,
       checked,
       reachable: reachable.map((person) => person.personId),
+      stoppedAtLimit: review.pageSize < review.depth && checks.length === review.depth && !reviewDone(review, found.criteria, checks),
       requestsHash: checkRequestsHash(deps.checker.settings, request.query, found.criteria, reachableRecords),
       timing: { retrievalMs: found.latencyMs, readMs, checkMs: run.latencyMs },
     },

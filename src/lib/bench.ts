@@ -487,6 +487,8 @@ export type PublishedRun = {
     costUsd: number;
     usage: ProviderCall[];
     rankedPersonIds: number[];
+    // Whether a full funnel's adaptive review stopped at its limit (SearchDetail.stoppedAtLimit).
+    stoppedAtLimit: boolean;
   }[];
 };
 
@@ -520,6 +522,7 @@ export async function readPublishedRun(site: Kysely<SiteDatabase>): Promise<Publ
       costUsd: row.cost_usd,
       usage: z.array(ProviderCall).parse(row.usage),
       rankedPersonIds: row.ranked_person_ids,
+      stoppedAtLimit: row.detail !== null && SearchDetail.pick({ stoppedAtLimit: true }).parse(row.detail).stoppedAtLimit === true,
     })),
   };
 }

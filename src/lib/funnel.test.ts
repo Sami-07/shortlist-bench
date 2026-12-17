@@ -7,7 +7,7 @@ import type { PersonFacts } from "./facts";
 import { writeFirm, type Firm } from "./firm";
 import type { VisiblePerson } from "./firm-visible";
 import { CHECK_SETTINGS, type CheckPages, type CriteriaChecker, type PersonCheck } from "./criteria-check";
-import { fullFunnel, REVIEWS, reviewDone } from "./full-funnel";
+import { fullFunnel, REVIEWS, reviewDone, type Review } from "./full-funnel";
 import { FUNNEL_SETTINGS, funnel, mergeLanes } from "./funnel";
 import { queryParser, QueryParseError, type Criterion, type QueryParser } from "./funnel-criteria";
 import { search } from "./pipelines";
@@ -427,6 +427,22 @@ describe("the funnel", () => {
     expect(pages.map((page) => page?.size)).toEqual([2]);
     // Saved in its order, so people past where the review stopped can be checked later.
     expect(result.detail.reachable).toEqual(ids(plain.people).slice(0, 3));
+  });
+
+  it("says an adaptive review stopped at its limit only when people were still passing there", async () => {
+    const plain = await funnel(pipeline, { query: PAST_SEAT_QUERY, people: null }, { voyage, parse: parsingAs(pastSeat), clock: () => performance.now() });
+    const third = ids(plain.people)[2];
+    if (third === undefined) throw new Error("The funnel found fewer than three people");
+    const stoppedAtLimit = async (passing: number[], review: Review) => {
+      const deps = { voyage, parse: parsingAs(pastSeat), checker: checkingAs(passing).checker, clock: () => performance.now() };
+      return (await fullFunnel(pipeline, { query: PAST_SEAT_QUERY, limit: 10, people: null }, deps, undefined, review)).detail.stoppedAtLimit;
+    };
+
+    expect(await stoppedAtLimit([third], { pageSize: 1, emptyPages: 2, depth: 3 })).toBe(true);
+    // Its last two people failed, so it ended because people stopped passing.
+    expect(await stoppedAtLimit([], { pageSize: 1, emptyPages: 2, depth: 3 })).toBe(false);
+    // A fixed review always reads its number.
+    expect(await stoppedAtLimit([third], { pageSize: 3, emptyPages: 1, depth: 3 })).toBe(false);
   });
 
   it("ends a review once the last pageSize × emptyPages people the check judged all failed", () => {
