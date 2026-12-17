@@ -13,7 +13,8 @@ export const ProviderCall = z.object({
   model: z.string(),
   inputTokens: z.number(),
   outputTokens: z.number(),
-  // Of inputTokens, those read from and written to Anthropic's prompt cache. Other calls have none.
+  // Of inputTokens, those read from and written to Anthropic's prompt cache, or for a DeepSeek
+  // check those Hive read from its cache, which writes none. Other calls have none.
   cacheReadTokens: z.number().optional(),
   cacheWriteTokens: z.number().optional(),
   costUsd: z.number(),

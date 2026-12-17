@@ -9,6 +9,8 @@ import type { HiddenFacts } from "./facts";
 import { REVIEWS, reviewRanking, type Review } from "./full-funnel";
 import { FUNNEL_SETTINGS, FunnelSettings } from "./funnel";
 import { PARSE_EFFORT, PARSE_MODEL, type QueryParser } from "./funnel-criteria";
+import { HiveCheckSettings } from "./judge-hive";
+import { NOTES_MODEL } from "./notes-hive";
 import { isFullFunnel, isPipelineName, PIPELINE_NAMES, pipelineLabel, search, type FullFunnelName, type PipelineName } from "./pipelines";
 import { Findings, ModelAgreement, rPrecision, type Finding } from "./results";
 import { CriteriaTruth, SearchDetail } from "./search-detail";
@@ -49,9 +51,14 @@ const RunSettings = z.object({
   // The funnel's depths and weights, and the model and effort that parsed its queries, when the run includes it.
   funnel: FunnelSettings.extend({ parseModel: z.string(), parseEffort: z.string() }).optional(),
   // How the criteria check reads each ranking (see Review), and the model, effort, thinking and
-  // token limit of each full funnel in the run. Runs saved before pages checked the top depth people at once.
+  // token limits of each full funnel in the run. Runs saved before pages checked the top depth people at once.
   criteriaCheck: z
-    .object({ pageSize: z.number().optional(), emptyPages: z.number().optional(), depth: z.number(), pipelines: z.record(z.string(), CheckSettings) })
+    .object({
+      pageSize: z.number().optional(),
+      emptyPages: z.number().optional(),
+      depth: z.number(),
+      pipelines: z.record(z.string(), z.union([CheckSettings, HiveCheckSettings])),
+    })
     .optional(),
   // The pipelines whose model calls went through the batch API, whose latency is not measured.
   batchPipelines: z.array(z.string()).optional(),
@@ -185,24 +192,27 @@ const usesFunnel = (pipelines: PipelineName[]) => pipelines.some((name) => name 
 
 // The criteria check's settings for the run's full funnels: the review, and each one's model from
 // its checker. It refuses a full funnel with no checker, or with no hidden facts to score its check against.
-// It refuses a review whose one search could pass Anthropic's cap: a review reserves each page at its
-// most before paying for it, and a check of an empty record reserves the least a check can.
+// It refuses a review whose one search could pass Anthropic's cap: a Claude review reserves each page at
+// its most before paying for it, and a check of an empty record reserves the least a check can. The
+// DeepSeek checker reserves each call only as it starts, so it has no such page to refuse.
 function criteriaCheckSettings(pipelines: PipelineName[], { checkers, hidden }: Connections, review: Review): Pick<RunSettings, "criteriaCheck"> {
   const fullFunnels = pipelines.filter(isFullFunnel);
   if (fullFunnels.length === 0) return {};
   if (!hidden) throw new Error("Scoring the criteria check needs the firm's hidden facts");
-  const models: Record<string, CheckSettings> = {};
+  const models: NonNullable<RunSettings["criteriaCheck"]>["pipelines"] = {};
   for (const name of fullFunnels) {
     const checker = checkers?.[name];
     if (!checker) throw new Error(`The ${pipelineLabel(name)} pipeline needs a criteria checker`);
-    const leastCheck = maxCheckCostUsd(checker.settings, checkRequest(checker.settings, "", [], { personId: 0, name: "", headline: "", parts: [] }), "standard");
+    const { settings } = checker;
+    models[name] = settings;
+    if (settings.model === NOTES_MODEL) continue;
+    const leastCheck = maxCheckCostUsd(settings, checkRequest(settings, "", [], { personId: 0, name: "", headline: "", parts: [] }), "standard");
     const cap = PROVIDER_CAP_USD.anthropic;
     if (cap !== undefined && review.depth * leastCheck > cap) {
       throw new Error(
         `A review of up to ${review.depth} people on ${pipelineLabel(name)} could reserve ${usd(review.depth * leastCheck)} or more in one search, more than Anthropic's cap of ${usd(cap)}: choose the fixed review, or leave that pipeline out`,
       );
     }
-    models[name] = checker.settings;
   }
   return { criteriaCheck: { ...review, pipelines: models } };
 }

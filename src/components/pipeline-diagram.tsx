@@ -23,6 +23,11 @@ const CHECK_SONNET: Stage = {
   name: "Criteria check (Sonnet)",
   detail: "Claude Sonnet reads each of the top people's whole record and passes or fails them on every criterion, quoting the record",
 };
+const CHECK_DEEPSEEK: Stage = {
+  name: "Criteria check (DeepSeek)",
+  detail:
+    "DeepSeek V4.1 Flash, thinking at high effort, reads each of the top people's whole record and passes or fails them on every criterion, quoting the record",
+};
 
 // The stages of each pipeline, in order. Stages in one inner list run side by side.
 const PIPELINE_STAGES: Record<PipelineName, Stage[][]> = {
@@ -33,6 +38,7 @@ const PIPELINE_STAGES: Record<PipelineName, Stage[][]> = {
   funnel: [[CRITERIA, VECTOR], [MERGE]],
   full_funnel_haiku: [[CRITERIA, VECTOR], [MERGE], [CHECK_HAIKU]],
   full_funnel_sonnet: [[CRITERIA, VECTOR], [MERGE], [CHECK_SONNET]],
+  full_funnel_deepseek: [[CRITERIA, VECTOR], [MERGE], [CHECK_DEEPSEEK]],
 };
 
 // How the run's pipelines build on one another: each row is one pipeline and its stages. A stored

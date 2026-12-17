@@ -14,7 +14,9 @@ import { embedChunks } from "./embed";
 import { writeFirm } from "./firm";
 import { REVIEWS, reviewRanking } from "./full-funnel";
 import type { QueryParser } from "./funnel-criteria";
+import { HIVE_CHECK_SETTINGS } from "./judge-hive";
 import { JUDGE_CHECK_CAVEATS, JUDGE_CHECK_MEANING, type StoredJudge } from "./judge-score";
+import { NOTES_MODEL } from "./notes-hive";
 import { anthropicCostUsd } from "./prices";
 import { readRunExtras, shapeResults } from "./results";
 import { SearchDetail } from "./search-detail";
@@ -134,10 +136,10 @@ describe("completing a run by the batch API", () => {
   const haikuCall = anthropicCostUsd("claude-haiku-5-5", usage, "batch");
   const sonnetCall = anthropicCostUsd("claude-sonnet-5-5", usage, "batch");
 
-  // The live step: T1 through the Haiku full funnel, whose adaptive review here stops at the first
-  // person it fails, and it fails everyone, each check costing call. Returns the run, the funnel's
-  // order and the search's calls.
-  const liveRun = async (call: ProviderCall = liveCall) => {
+  // The live step: T1 through the Haiku full funnel, or the one named, whose adaptive review here
+  // stops at the first person it fails, and it fails everyone, each check costing call. Returns the
+  // run, the funnel's order and the search's calls.
+  const liveRun = async (call: ProviderCall = liveCall, name: "full_funnel_haiku" | "full_funnel_deepseek" = "full_funnel_haiku") => {
     const voyage = voyageClient({ fetch: fakeVoyage().fetch, apiKey: "k", ledger: owner, job: { name: "bench", budgetUsd: 1, log: () => {} }, tier: "1" });
     await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
     const parse: QueryParser = async () => ({
@@ -145,7 +147,7 @@ describe("completing a run by the batch API", () => {
       call: { provider: "anthropic", model: "claude-haiku-5-5", inputTokens: 2000, outputTokens: 100, costUsd: 0.00025, latencyMs: 800, excludedMs: 2 },
     });
     const checker: CriteriaChecker = {
-      settings: CHECK_SETTINGS.haiku,
+      settings: name === "full_funnel_haiku" ? CHECK_SETTINGS.haiku : HIVE_CHECK_SETTINGS,
       check: async (_query, criteria, records, _onCheck, pages) => {
         const checks: PersonCheck[] = [];
         for (const record of records) {
@@ -156,8 +158,8 @@ describe("completing a run by the batch API", () => {
       },
     };
     const runId = await runBenchmark(
-      { owner, pipeline, voyage, parse, checkers: { full_funnel_haiku: checker }, hidden: fixture },
-      { briefs: BRIEFS.filter((brief) => brief.id === "T1"), pipelines: ["full_funnel_haiku"], commit: "abc123", people: null, review: { pageSize: 1, emptyPages: 1, depth: 500 } },
+      { owner, pipeline, voyage, parse, checkers: { [name]: checker }, hidden: fixture },
+      { briefs: BRIEFS.filter((brief) => brief.id === "T1"), pipelines: [name], commit: "abc123", people: null, review: { pageSize: 1, emptyPages: 1, depth: 500 } },
     );
     const row = await owner.selectFrom("bench.result").select(["detail", "usage"]).where("run_id", "=", runId).executeTakeFirstOrThrow();
     const detail = SearchDetail.parse(row.detail);
@@ -463,9 +465,35 @@ describe("completing a run by the batch API", () => {
 
     // Without Sonnet, step two is the sweep alone.
     const without = await planBenchmark(owner, { ...toPlan, withoutSonnet: true });
-    expect(without[7]).toBe("    Sonnet: left out by --without-sonnet, so comparison 4 of the test plan is not run");
+    expect(without[7]).toBe("    Sonnet: left out by --without-sonnet; it is in none of the test plan's comparisons");
     expect(without[9]).toBe(
       `  Step two needs ${usd((111 * liveCall.costUsd) / 2 + (50 * liveCall.costUsd) / 2)}, its expected cost and room to reserve one part of 50 at its most: after step one's expected cost it fits; after its most it fits.`,
+    );
+  });
+
+  it("projects DeepSeek's checks from the judge check, or from its own stored checks, and what is left under its cap", async () => {
+    // The live Haiku run stores the funnel's retrieval to expect from, and none of DeepSeek's checks.
+    await liveRun();
+    const toPlan = { briefs: BRIEFS.filter((brief) => brief.id === "T1"), pipelines: ["full_funnel_deepseek" as const], review: REVIEWS.adaptive, depth: 300, withoutSonnet: true };
+    await expect(planBenchmark(owner, toPlan)).rejects.toThrow("Neither a finished run nor the judge check has stored a DeepSeek check to expect from");
+    const judged = { ...storedJudge("haiku", 0.079), judge: "deepseek" as const, model: NOTES_MODEL, latencyMs: { median: 5800, p90: 15200 } };
+    await owner.insertInto("bench.judge_check").values({ judge: "deepseek", result: JSON.stringify(judged) }).execute();
+    await owner.insertInto("spend").values({ provider: "deepseek", job: "notes", model: NOTES_MODEL, reserved_usd: 1.5, cost_usd: 1.5 }).execute();
+
+    // One brief and the warm-up: 189 people expected and 1,000 at most, and the warm-up's one person.
+    const fromJudge = await planBenchmark(owner, toPlan);
+    const perCall = 0.079 / 158;
+    expect(fromJudge.slice(4)).toEqual([
+      `    DeepSeek's checks on Hive, 189 people a brief expected, as adaptive review read on the dev briefs, 1000 at most, ${usd(perCall)} a check, the mean of the stored judge check's 158 DeepSeek calls: expected ${usd(190 * perCall)}, at most ${usd(1001 * perCall)}`,
+      `  Anthropic: ${usd(15)} left under its cap of ${usd(15)}. The run should spend expected ${usd(2 * 0.00025)}, at most ${usd(2 * 0.00025)} of it, and has no second step.`,
+      `  DeepSeek: ${usd(28.5)} left under its cap of ${usd(30)}. The run should spend expected ${usd(190 * perCall)}, at most ${usd(1001 * perCall)} of it: its expected cost fits; its most fits.`,
+      "  Every brief's answer key holds 100 people or fewer: yes.",
+    ]);
+
+    await liveRun({ ...liveCall, provider: "deepseek", model: NOTES_MODEL, costUsd: 0.0006 }, "full_funnel_deepseek");
+    const fromRuns = await planBenchmark(owner, toPlan);
+    expect(fromRuns[4]).toBe(
+      `    DeepSeek's checks on Hive, 189 people a brief expected, as adaptive review read on the dev briefs, 1000 at most, ${usd(0.0006)} a check, the mean of 1 DeepSeek checks in stored runs: expected ${usd(190 * 0.0006)}, at most ${usd(1001 * 0.0006)}`,
     );
   });
 
@@ -474,7 +502,7 @@ describe("completing a run by the batch API", () => {
     const api = fakeBatches((_model, personId) => (personId === 3 ? "pass" : "fail"));
 
     expect(planLines(await planCompletion({ owner, pipeline }, runId, options(5, "abc123", true)))).toContain(
-      "  Sonnet: left out by --without-sonnet, so comparison 4 of the test plan is not run",
+      "  Sonnet: left out by --without-sonnet; it is in none of the test plan's comparisons",
     );
     await complete(runId, api.fetch, options(5, "abc123", true));
 

@@ -60,7 +60,7 @@ export function reviewScores(ranking: number[], answerKey: number[], reviewed: n
 type Connections = { owner: Kysely<Database>; pipeline: Kysely<PipelineDatabase> };
 // depth is one of SWEEP_DEPTHS; folder keeps the batches' state and raw replies; job is the ledger
 // job every batch of this run is reserved and settled in, with its budget; withoutSonnet leaves the
-// Sonnet full funnel out of the run, and comparison 4 of docs/test-plan.md with it.
+// Sonnet full funnel out of the run, which none of docs/test-plan.md's comparisons uses.
 export type CompletionOptions = { depth: number; commit: string; folder: string; job: Job; withoutSonnet: boolean };
 
 // One round of one part of a brief's checks on one model. A part is up to PART people at fixed
@@ -250,7 +250,7 @@ export function planLines(plan: CompletionPlan): string[] {
   return [
     `Completing run ${plan.runId} by the batch API, at half price, on its ${plan.briefs.length} briefs:`,
     `  Haiku, from where adaptive review stopped down to ${plan.depth} a brief: ${total(of("haiku"))}`,
-    plan.withoutSonnet ? "  Sonnet: left out by --without-sonnet, so comparison 4 of the test plan is not run" : `  Sonnet, the first ${FIRST} people of each brief: ${total(of("sonnet"))}`,
+    plan.withoutSonnet ? "  Sonnet: left out by --without-sonnet; it is in none of the test plan's comparisons" : `  Sonnet, the first ${FIRST} people of each brief: ${total(of("sonnet"))}`,
     `  In all: ${total(plan.batches)}`,
     `  Expected: Haiku's from the mean tokens of the run's ${plan.liveChecks} live Haiku checks${plan.withoutSonnet ? "" : `; Sonnet's ${plan.sonnetSource}`}. At most: every check using its whole token limit.`,
     `  ${sent} batches were sent before and hold ${usd(plan.heldUsd)} reserved: they are collected first, which frees it.`,

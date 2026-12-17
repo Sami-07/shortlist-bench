@@ -1,6 +1,7 @@
 import { sql } from "kysely";
 import { describe, expect, it } from "vitest";
 import type { PublishedRun } from "./bench";
+import { REVIEWS } from "./full-funnel";
 import { formatPercent, readRunExtras, rPrecision, shapeResults, type ReviewScores, type RunExtras } from "./results";
 import { openTestDatabases } from "../test-helpers/test-database";
 
@@ -185,15 +186,17 @@ describe("recall by review depth", () => {
     });
   });
 
-  it("says the swept pipeline's list came from its adaptive review, and Sonnet's from the fixed one", () => {
+  it("says the swept pipeline's list came from its adaptive review, Sonnet's from the fixed one, and DeepSeek's from the run's", () => {
     const score: Score = { recall: 0.5, p10: 0.5, latencyMs: 10, costUsd: 0 };
-    const run = runOf([brief("T1", "test", 1)], { T1: { keyword: score, full_funnel_haiku: score, full_funnel_sonnet: score } });
+    const run = runOf([brief("T1", "test", 1)], { T1: { keyword: score, full_funnel_haiku: score, full_funnel_sonnet: score, full_funnel_deepseek: score } });
+    const adaptive = { ...run, settings: { ...run.settings, criteriaCheck: { ...REVIEWS.adaptive, pipelines: {} } } };
     const row = { ...depthRow("T1", [0.2, 0.6], reviewScores(50, 0.6, 0.5), reviewScores(30, 0.7, 0.75)), pipeline: "full_funnel_haiku" };
-    const reviews = shapeResults(run, { ...noExtras, recallByDepth: [row] }).pipelines.map((summary) => [summary.pipeline, summary.review]);
+    const reviews = shapeResults(adaptive, { ...noExtras, recallByDepth: [row] }).pipelines.map((summary) => [summary.pipeline, summary.review]);
     expect(reviews).toEqual([
       ["keyword", null],
       ["full_funnel_haiku", "adaptive"],
       ["full_funnel_sonnet", "fixed"],
+      ["full_funnel_deepseek", "adaptive"],
     ]);
   });
 
@@ -325,36 +328,44 @@ describe("the four comparisons", () => {
     expect(comparison(run, noExtras, "Full funnel (Haiku), adaptive review, against")).toMatchObject({
       missing: "The run stores no recall in the top 100 for Full funnel (Haiku), adaptive review on brief T1.",
     });
-    const sonnetOnSome = {
-      ...noExtras,
-      rPrecision: thirty.slice(0, 29).map((b) => ({ briefId: b.id, pipeline: "full_funnel_sonnet", rPrecision: 0.5 })),
-    };
-    const fourth = comparison(run, sonnetOnSome, "Full funnel (Sonnet) against");
-    expect(fourth).toMatchObject({ missing: "The run stores no R-precision for Full funnel (Haiku), fixed review on brief T1." });
   });
 
-  it("pairs Sonnet with Haiku's fixed review, never its adaptive one", () => {
-    const score: Score = { recall: 0.5, p10: 0.5, latencyMs: 10, costUsd: 0 };
-    const briefs = thirty.slice(0, 2);
-    const run = runOf(briefs, Object.fromEntries(briefs.map((b) => [b.id, { full_funnel_haiku: score, full_funnel_sonnet: score }])));
-    const extras: RunExtras = {
-      ...noExtras,
-      recallByDepth: briefs.map((b) => ({
-        briefId: b.id,
-        pipeline: "full_funnel_haiku",
-        recallByDepth: {
-          points: [
-            { reviewed: 10, recall: 0.5 },
-            { reviewed: 20, recall: 0.5 },
-          ],
-          fixed: reviewScores(50, 0.5, 0.25),
-          adaptive: reviewScores(80, 0.5, 0.75),
-        },
-      })),
-      rPrecision: briefs.map((b) => ({ briefId: b.id, pipeline: "full_funnel_sonnet", rPrecision: 0.5 })),
-    };
-    expect(comparison(run, extras, "Full funnel (Sonnet) against")).toMatchObject({ meanDifference: 0.25 });
-    expect(comparison(run, extras, "Full funnel (Haiku): adaptive review against the fixed")).toMatchObject({ meanDifference: 0.5 });
+  // Both full funnels of a run that reviewed adaptively, with R-precision set by pipeline and brief.
+  const score: Score = { recall: 0.5, p10: 0.5, latencyMs: 10, costUsd: 0 };
+  const checkersRun = (pipelines: string[], review = REVIEWS.adaptive) => {
+    const run = runOf(thirty, Object.fromEntries(thirty.map((b) => [b.id, Object.fromEntries(pipelines.map((pipeline) => [pipeline, score]))])));
+    return { ...run, settings: { ...run.settings, criteriaCheck: { ...review, pipelines: {} } } };
+  };
+  const rPrecisions = (pipeline: string, of: (i: number) => number, briefs = thirty) => briefs.map((b, i) => ({ briefId: b.id, pipeline, rPrecision: of(i) }));
+
+  it("compares DeepSeek with Haiku, both with adaptive review, on each one's own R-precision, beside the caveat of who wrote the notes", () => {
+    const extras = { ...noExtras, rPrecision: [...rPrecisions("full_funnel_deepseek", (i) => (i % 2 === 0 ? 0.75 : 0.5)), ...rPrecisions("full_funnel_haiku", () => 0.5)] };
+
+    const fourth = comparison(checkersRun(["full_funnel_haiku", "full_funnel_deepseek"]), extras, "Full funnel (DeepSeek) against Full funnel (Haiku), both with adaptive review");
+
+    expect(fourth).toMatchObject({ metric: "R-precision", meanDifference: 0.125, interval: { settled: true } });
+    expect(fourth.question).toContain("DeepSeek V4.1 Flash also wrote the recruiter notes the checkers read, so it may find its own wording easier");
+    expect(fourth.question).toContain("who truly matches comes from the hidden facts, not the notes");
+    expect(shapeResults(checkersRun(["full_funnel_haiku", "full_funnel_deepseek"]), extras).comparisons).toHaveLength(4);
+  });
+
+  it("says plainly that comparison 4 was not run on a run without DeepSeek, such as one with Sonnet, or one reviewed fixed", () => {
+    const sonnetRun = checkersRun(["full_funnel_haiku", "full_funnel_sonnet"]);
+    const sonnetExtras = { ...noExtras, rPrecision: [...rPrecisions("full_funnel_sonnet", () => 0.5), ...rPrecisions("full_funnel_haiku", () => 0.5)] };
+    expect(comparison(sonnetRun, sonnetExtras, "Full funnel (DeepSeek) against")).toMatchObject({
+      missing: "This run has no Full funnel (DeepSeek), so this comparison was not run.",
+    });
+    expect(shapeResults(sonnetRun, sonnetExtras).comparisons).toHaveLength(4);
+
+    const fixed = checkersRun(["full_funnel_haiku", "full_funnel_deepseek"], REVIEWS.fixed);
+    expect(comparison(fixed, noExtras, "Full funnel (DeepSeek) against")).toMatchObject({
+      missing: "This run's full funnels did not review adaptively, so this comparison was not run.",
+    });
+
+    const someBriefs = { ...noExtras, rPrecision: [...rPrecisions("full_funnel_deepseek", () => 0.5), ...rPrecisions("full_funnel_haiku", () => 0.5, thirty.slice(1))] };
+    expect(comparison(checkersRun(["full_funnel_haiku", "full_funnel_deepseek"]), someBriefs, "Full funnel (DeepSeek) against")).toMatchObject({
+      missing: "The run stores no R-precision for Full funnel (Haiku) on brief T1.",
+    });
   });
 });
 

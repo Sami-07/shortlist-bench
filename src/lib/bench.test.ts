@@ -9,13 +9,16 @@ import { writeFirm } from "./firm";
 import { REVIEWS } from "./full-funnel";
 import { FUNNEL_SETTINGS } from "./funnel";
 import type { QueryParser } from "./funnel-criteria";
+import { HIVE_CHECK_SETTINGS, hiveChecker } from "./judge-hive";
+import { NOTES_MODEL, openHive } from "./notes-hive";
 import { PIPELINE_NAMES } from "./pipelines";
 import { readRunExtras } from "./results";
 import { CriteriaTruth, SearchDetail } from "./search-detail";
 import { openTestDatabases } from "../test-helpers/test-database";
 import { fixture } from "../test-helpers/test-firm";
+import { fakeHive } from "../test-helpers/test-hive";
 import { fakeVoyage } from "../test-helpers/test-voyage";
-import { usd } from "./spend";
+import { ProviderCall, usd } from "./spend";
 import { voyageClient } from "./voyage";
 
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
@@ -332,12 +335,12 @@ describe("the benchmark harness", () => {
         };
       },
     };
-    const checkers = { full_funnel_haiku: checker, full_funnel_sonnet: { ...checker, settings: CHECK_SETTINGS.sonnet } };
+    const checkers = { full_funnel_haiku: checker, full_funnel_sonnet: { ...checker, settings: CHECK_SETTINGS.sonnet }, full_funnel_deepseek: { ...checker, settings: HIVE_CHECK_SETTINGS } };
 
     const logged: string[] = [];
     const runId = await runBenchmark({ owner, pipeline, voyage, parse, checkers, hidden: fixture }, limited, (line) => logged.push(line));
     // Each full funnel passed Lars Jensen and failed Mei Tanaka, who both work at fintechs.
-    expect(logged.at(-1)).toMatch(/^Agreement with the hidden facts over the run: .+ 50\.0% \(1 of 2 verdicts\), .+ 50\.0% \(1 of 2 verdicts\)\.$/);
+    expect(logged.at(-1)).toMatch(/^Agreement with the hidden facts over the run: .+ 50\.0% \(1 of 2 verdicts\), .+ 50\.0% \(1 of 2 verdicts\), .+ 50\.0% \(1 of 2 verdicts\)\.$/);
     // Had it stopped, it could not be carried on with the Haiku funnel checking on Sonnet.
     await owner.updateTable("bench.run").set({ status: "failed" }).where("id", "=", runId).execute();
     const otherModel = { ...checkers, full_funnel_haiku: { ...checker, settings: CHECK_SETTINGS.sonnet } };
@@ -349,7 +352,7 @@ describe("the benchmark harness", () => {
     await owner.updateTable("bench.run").set({ published: true }).where("id", "=", runId).execute();
 
     // Each full funnel's warm-up checks one person; its search of T1 checks both people in play.
-    expect(reads).toEqual([1, 1, 2, 2]);
+    expect(reads).toEqual([1, 1, 1, 2, 2, 2]);
     const saved = await owner
       .selectFrom("bench.result")
       .select(["detail", "criteria_truth"])
@@ -369,7 +372,10 @@ describe("the benchmark harness", () => {
     const run = await readPublishedRun(site);
     expect(run?.settings.people).toEqual([2, 3]);
     expect(run?.settings.funnel).toEqual({ ...FUNNEL_SETTINGS, parseModel: "claude-haiku-5-5", parseEffort: "low" });
-    expect(run?.settings.criteriaCheck).toEqual({ ...REVIEWS.fixed, pipelines: { full_funnel_haiku: CHECK_SETTINGS.haiku, full_funnel_sonnet: CHECK_SETTINGS.sonnet } });
+    expect(run?.settings.criteriaCheck).toEqual({
+      ...REVIEWS.fixed,
+      pipelines: { full_funnel_haiku: CHECK_SETTINGS.haiku, full_funnel_sonnet: CHECK_SETTINGS.sonnet, full_funnel_deepseek: HIVE_CHECK_SETTINGS },
+    });
     // What the Results page reads beside the scores: no batched pipeline, every result's R-precision
     // (T1's answer key here is Mei Tanaka (3) alone, so it is whether she ranks first), and no recall
     // by review depth, which pnpm bench:complete adds once it has checked past the live review.
@@ -427,6 +433,54 @@ describe("the benchmark harness", () => {
     expect((await readRun(owner, runId))?.settings.rightInReach).toEqual({ full_funnel_haiku: { T1: 1 } });
     // The warm-up reviews one person; the brief's search reads pages of 10.
     expect(pageSizes).toEqual([1, REVIEWS.adaptive.pageSize]);
+  });
+
+  it("saves the DeepSeek full funnel's checker settings, verdicts, tokens and cost, and carries it on after a stop", async () => {
+    const voyage = voyageClient({ fetch: fakeVoyage().fetch, apiKey: "k", ledger: owner, job: { name: "bench", budgetUsd: 1, log: () => {} }, tier: "1" });
+    await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
+    const parse: QueryParser = async () => ({
+      criteria: [{ kind: "structured", field: "industry", value: ["fintech"], mustHave: true }],
+      call: { provider: "anthropic", model: "claude-haiku-5-5", inputTokens: 2000, outputTokens: 100, costUsd: 0.00025, latencyMs: 800, excludedMs: 2 },
+    });
+    await owner.insertInto("hidden.answer_key").values({ brief_id: "T2", person_id: 2 }).execute();
+    const t2 = BRIEFS.filter((brief) => brief.id === "T2");
+    // Hive answers every check of T2 with an error until the run is carried on.
+    const hive = fakeHive(() => false);
+    let refusing = true;
+    const fetch: typeof globalThis.fetch = async (input, init) =>
+      refusing && t2[0] && String(init?.body).includes(t2[0].sentence) ? new Response("Bad Request", { status: 400 }) : hive.fetch(input, init);
+    // Each process opens Hive afresh, as the bench script does.
+    const connections = () => {
+      const job = { name: "criteria-check-deepseek", budgetUsd: 1, log: () => {}, quiet: true };
+      const opened = openHive({ db: owner, job, fetch, apiKey: "test", requestsPerSecond: 1000, sleep: async () => {}, now: Date.now, log: () => {} });
+      return { owner, pipeline, voyage, parse, checkers: { full_funnel_deepseek: hiveChecker(opened, Date.now) }, hidden: fixture };
+    };
+
+    await expect(runBenchmark(connections(), { ...plan, briefs: [...t1, ...t2], pipelines: ["full_funnel_deepseek"] })).rejects.toThrow("Hive answered HTTP 400");
+    const [stopped] = await owner.selectFrom("bench.run").select(["id", "status"]).execute();
+    expect(stopped?.status).toBe("failed");
+    refusing = false;
+    const askedBefore = hive.asked.length;
+    await resumeBenchmark(connections(), stopped?.id ?? 0, "abc123");
+
+    const run = await readRun(owner, stopped?.id ?? 0);
+    expect(run?.status).toBe("finished");
+    expect(run?.settings.criteriaCheck).toEqual({ ...REVIEWS.adaptive, pipelines: { full_funnel_deepseek: HIVE_CHECK_SETTINGS } });
+    expect(run?.settings.resumedAt).toEqual([expect.any(String)]);
+    const rows = await owner.selectFrom("bench.result").select(["brief_id", "usage", "detail", "criteria_truth", "r_precision"]).where("run_id", "=", stopped?.id ?? 0).orderBy("brief_id").execute();
+    expect(rows.map((row) => row.brief_id)).toEqual(["T1", "T2"]);
+    for (const row of rows) {
+      const detail = SearchDetail.parse(row.detail);
+      const checks = ProviderCall.array().parse(row.usage).filter((call) => call.provider === "deepseek");
+      expect(detail.checked.length).toBeGreaterThan(0);
+      expect(detail.checked.every((person) => person.outcome === "checked")).toBe(true);
+      expect(checks.map((call) => [call.model, call.personId])).toEqual(detail.checked.map((person) => [NOTES_MODEL, person.personId]));
+      expect(checks.every((call) => call.inputTokens > 0 && call.outputTokens > 0 && call.costUsd > 0)).toBe(true);
+      expect(row.criteria_truth).not.toBeNull();
+      expect(row.r_precision).not.toBeNull();
+    }
+    // Carrying on searched only T2, after the warm-up's one person: T1's search was kept.
+    expect(hive.asked.length - askedBefore).toBe(1 + SearchDetail.parse(rows[1]?.detail).checked.length);
   });
 
   it("refuses, before any paid call or saving anything, a run using vectors while a chunk of the people in play has no embedding", async () => {
@@ -511,7 +565,7 @@ describe("the benchmark harness", () => {
 
   it("publishes only a whole test run of the whole firm", async () => {
     const t1Run = await runBenchmark({ owner, pipeline }, plan);
-    await expect(publishRun(owner, t1Run)).rejects.toThrow(`Run ${t1Run} searched 1 of the ${WHOLE_RUN.briefs.length} test briefs, without vector, hybrid, hybrid_rerank, funnel, full_funnel_haiku, full_funnel_sonnet: only a whole test run can be published`);
+    await expect(publishRun(owner, t1Run)).rejects.toThrow(`Run ${t1Run} searched 1 of the ${WHOLE_RUN.briefs.length} test briefs, without vector, hybrid, hybrid_rerank, funnel, full_funnel_haiku, full_funnel_sonnet, full_funnel_deepseek: only a whole test run can be published`);
     await expect(publishRun(owner, t1Run, wholeT1("keyword", "vector"))).rejects.toThrow(`Run ${t1Run} searched 1 of the 1 test briefs, without vector`);
 
     const sample = await runBenchmark({ owner, pipeline }, { ...plan, people: [1, 2, 3] });

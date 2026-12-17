@@ -157,15 +157,21 @@ describe("the Results page", () => {
     expect(html).toContain("Left out. The run stores no R-precision for Full funnel (Haiku), adaptive review on brief T1.");
   });
 
-  it("reads without Sonnet when the run left it out: three comparisons, none shown missing, and no word of Sonnet", () => {
-    const run = runOf(["keyword", "funnel", "hybrid", "full_funnel_haiku"]);
+  it("reads without Sonnet when the run left it out: still four comparisons, the fourth with its caveat, and no word of Sonnet", () => {
+    const run = runOf(["keyword", "funnel", "hybrid", "full_funnel_haiku", "full_funnel_deepseek"]);
     const html = render({ ...run, settings: { ...run.settings, sonnetLeftOut: true } }, noExtras);
-    expect(headings(html)).toContain("Three comparisons fixed before the test");
-    expect(html).toContain("all three ranges hold together at least 96% of the time. These three were fixed");
-    expect(html.match(/<li class="grid/g)).toHaveLength(3);
+    expect(headings(html)).toContain("Four comparisons fixed before the test");
+    expect(html).toContain("all four ranges hold together 95% of the time");
+    expect(html.match(/<li class="grid/g)).toHaveLength(4);
+    expect(html).toContain("Full funnel (DeepSeek) against Full funnel (Haiku), both with adaptive review");
+    expect(html).toContain("DeepSeek V4.1 Flash also wrote the recruiter notes the checkers read");
     expect(html).not.toContain("Sonnet");
-    // Missing without that choice, the comparison is shown as left out.
-    expect(render(run, noExtras)).toContain("Left out. The run stores no R-precision for Full funnel (Sonnet)");
+  });
+
+  it("says plainly that the fourth comparison was not run on a run that holds Sonnet rather than DeepSeek", () => {
+    const html = render(runOf(["keyword", "funnel", "hybrid", "full_funnel_haiku", "full_funnel_sonnet"]), noExtras);
+    expect(html.match(/<li class="grid/g)).toHaveLength(4);
+    expect(html).toContain("Left out. This run has no Full funnel (DeepSeek), so this comparison was not run.");
   });
 
   it("still draws the page for a run naming a pipeline this site has no diagram stages for", () => {

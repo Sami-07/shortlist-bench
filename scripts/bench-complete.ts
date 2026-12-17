@@ -13,7 +13,7 @@ const usage =
   "Usage: pnpm bench:complete <run id> --budget D [--depth 300|500|1000] [--without-sonnet] [--plan]\n" +
   "  Completes a finished run by the batch API, at half price: Haiku on the people adaptive review did not read,\n" +
   "  down to --depth (default 300) on every brief, and Sonnet on the first 50 people of each brief.\n" +
-  "  --without-sonnet  leaves Sonnet out of the run, and comparison 4 of the test plan with it\n" +
+  "  --without-sonnet  leaves Sonnet out of the run; none of the test plan's comparisons uses it\n" +
   "  --budget  the most completing this run may spend on Anthropic in total, across all tries (ledger job bench-complete-<run id>)\n" +
   "  --plan    prints what it would check and what that may cost, and refuses as the run would, at no cost";
 const { values, positionals } = parseArgs({

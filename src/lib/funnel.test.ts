@@ -7,14 +7,17 @@ import type { PersonFacts } from "./facts";
 import { writeFirm, type Firm } from "./firm";
 import type { VisiblePerson } from "./firm-visible";
 import { CHECK_SETTINGS, type CheckPages, type CriteriaChecker, type PersonCheck } from "./criteria-check";
-import { fullFunnel, REVIEWS, reviewDone, type Review } from "./full-funnel";
+import { checkRequestsHash, fullFunnel, REVIEWS, reviewDone, type Review } from "./full-funnel";
 import { FUNNEL_SETTINGS, funnel, mergeLanes } from "./funnel";
 import { queryParser, QueryParseError, type Criterion, type QueryParser } from "./funnel-criteria";
+import { HIVE_CHECK_SETTINGS, hiveChecker } from "./judge-hive";
+import { NOTES_MODEL, openHive } from "./notes-hive";
 import { search } from "./pipelines";
 import { openTestDatabases } from "../test-helpers/test-database";
 import { fixture } from "../test-helpers/test-firm";
+import { fakeHive } from "../test-helpers/test-hive";
 import { fakeVoyage } from "../test-helpers/test-voyage";
-import type { VisibleRecord } from "./visible-record";
+import { readRecords, type VisibleRecord } from "./visible-record";
 import { voyageClient, type Voyage } from "./voyage";
 
 const facts = (id: number, seats: PersonFacts["seats"]): PersonFacts => ({
@@ -459,6 +462,35 @@ describe("the funnel", () => {
     expect(reviewDone(review, pastSeat, [judged(1, true), judged(2, false), judged(3, false), judged(4, false), judged(5, false)])).toBe(true);
     // People whose check got no answer were never judged, so they cannot end the review.
     expect(reviewDone(review, pastSeat, [judged(1, false), unanswered(2), unanswered(3), unanswered(4), judged(5, false)])).toBe(false);
+  });
+
+  it("checks on DeepSeek through Hive, putting those it passes first, and records each check's call and its spend", async () => {
+    const plain = await search(pipeline, { pipeline: "funnel", query: PAST_SEAT_QUERY, limit: 10 }, { voyage, parse: parsingAs(pastSeat) });
+    const hive = fakeHive((name) => name === "Ivo Petrov");
+    const job = { name: "criteria-check-deepseek", budgetUsd: 1, log: () => {}, quiet: true };
+    const opened = openHive({ db: owner, job, fetch: hive.fetch, apiKey: "test", requestsPerSecond: 1000, sleep: async () => {}, now: Date.now, log: () => {} });
+
+    const result = await search(
+      pipeline,
+      { pipeline: "full_funnel_deepseek", query: PAST_SEAT_QUERY, limit: 10, review: REVIEWS.fixed },
+      { voyage, parse: parsingAs(pastSeat), checkers: { full_funnel_deepseek: hiveChecker(opened, Date.now) } },
+    );
+
+    const order = ids(plain.people);
+    expect(ids(result.people)).toEqual([5, ...order.filter((id) => id !== 5)]);
+    expect(hive.asked).toHaveLength(order.length);
+    expect(result.detail?.checked.map((person) => [person.personId, person.outcome, person.passesMustHaves])).toEqual(
+      order.map((id) => [id, "checked", id === 5]),
+    );
+    const checks = result.usage.calls.filter((call) => call.provider === "deepseek");
+    expect(checks.map((call) => [call.model, call.personId])).toEqual(order.map((id) => [NOTES_MODEL, id]));
+    expect(result.usage.costUsd).toBeCloseTo(result.usage.calls.reduce((sum, call) => sum + call.costUsd, 0), 12);
+    const spent = await owner.selectFrom("spend").select(["cost_usd"]).where("job", "=", job.name).execute();
+    expect(spent.reduce((sum, row) => sum + (row.cost_usd ?? 0), 0)).toBeCloseTo(checks.reduce((sum, call) => sum + call.costUsd, 0), 12);
+    // The hash of what DeepSeek was sent, so a later step can tell whether it would send the same.
+    const records = await readRecords(pipeline, order);
+    const sent = order.map((id) => records.get(id)).filter((record) => record !== undefined);
+    expect(result.detail?.requestsHash).toBe(checkRequestsHash(HIVE_CHECK_SETTINGS, PAST_SEAT_QUERY, pastSeat, sent));
   });
 
   it("needs a criteria checker for a full funnel", async () => {

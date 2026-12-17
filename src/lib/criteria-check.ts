@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { FIRM_YEAR } from "./facts";
 import type { Criterion } from "./funnel-criteria";
+import type { HiveCheckSettings } from "./judge-hive";
 import { ANTHROPIC_VERSION, LostRequestError, sendWithRetry } from "./http";
 import { anthropicCostUsd, type AnthropicModel } from "./prices";
 import type { CheckOutcome, CriterionResult } from "./search-detail";
@@ -202,7 +203,8 @@ export type CheckRun = { checks: PersonCheck[]; calls: ProviderCall[]; latencyMs
 // done(every check so far, in order) is true. Left out, everyone is one page.
 export type CheckPages = { size: number; done: (checks: PersonCheck[]) => boolean };
 export type CriteriaChecker = {
-  settings: CheckSettings;
+  // A Claude checker's settings, or the DeepSeek checker's on Hive (src/lib/judge-hive.ts).
+  settings: CheckSettings | HiveCheckSettings;
   // Checks the people in the order given, page by page, returning a check for every one it reached
   // in that order, and hands each check to onCheck as soon as it is done, so a live search can show
   // people as their checks finish.

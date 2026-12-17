@@ -91,12 +91,13 @@ export async function planBenchmark(owner: Kysely<Database>, run: RunToPlan): Pr
     .select(["bench.result.pipeline", "bench.result.usage", "bench.run.settings"])
     .where("bench.run.status", "=", "finished")
     .execute();
-  // Each stored live search's paid calls before any check, by the retrieval it ran (both full
-  // funnels retrieve as the funnel does), and every live Haiku check.
+  // Each stored live search's paid calls before any check, by the retrieval it ran (the full
+  // funnels retrieve as the funnel does), and every live Haiku and DeepSeek check.
   const fullFunnel = (pipeline: string) => isPipelineName(pipeline) && isFullFunnel(pipeline);
   const retrievalOf = (pipeline: string) => (fullFunnel(pipeline) ? "funnel" : pipeline);
   const retrievals = new Map<string, { anthropic: number; voyage: number }[]>();
   const haikuChecks: ProviderCall[] = [];
+  const deepseekChecks: ProviderCall[] = [];
   for (const row of stored) {
     const batched = z.object({ batchPipelines: z.array(z.string()).default([]) }).parse(row.settings).batchPipelines;
     // Calls saved before each one recorded its excluded time come from older pipelines, whose cost is not today's.
@@ -107,6 +108,7 @@ export async function planBenchmark(owner: Kysely<Database>, run: RunToPlan): Pr
     const cost = (provider: string) => retrieval.filter((call) => call.provider === provider).reduce((total, call) => total + call.costUsd, 0);
     retrievals.set(retrievalOf(row.pipeline), [...(retrievals.get(retrievalOf(row.pipeline)) ?? []), { anthropic: cost("anthropic"), voyage: cost("voyage") }]);
     if (row.pipeline === "full_funnel_haiku") haikuChecks.push(...checks);
+    if (row.pipeline === "full_funnel_deepseek") deepseekChecks.push(...checks);
   }
 
   // Every pipeline searches each brief, and once more untimed to warm up, which checks one person.
@@ -118,8 +120,8 @@ export async function planBenchmark(owner: Kysely<Database>, run: RunToPlan): Pr
     retrieval.anthropic.push(times(searches, spread(history.map((search) => search.anthropic))));
     retrieval.voyage.push(times(searches, spread(history.map((search) => search.voyage))));
   }
-  const fullFunnels = run.pipelines.filter(isFullFunnel);
-  if (fullFunnels.length > 0 && haikuChecks.length === 0) {
+  const claudeFunnels = run.pipelines.filter((pipeline) => pipeline === "full_funnel_haiku" || pipeline === "full_funnel_sonnet");
+  if (claudeFunnels.length > 0 && haikuChecks.length === 0) {
     throw new Error("No finished run has stored a live Haiku check to expect from: run one brief through full_funnel_haiku first");
   }
   const haikuCheck = haikuChecks.length === 0 ? { expected: 0, most: 0 } : spread(haikuChecks.map((call) => call.costUsd));
@@ -127,11 +129,32 @@ export async function planBenchmark(owner: Kysely<Database>, run: RunToPlan): Pr
   const sonnetCheck = times(sonnet.ratio, haikuCheck);
   const adaptive = run.review.pageSize < run.review.depth;
   const read = { expected: adaptive ? Math.min(ADAPTIVE_READ_ON_DEV, run.review.depth) : run.review.depth, most: run.review.depth };
-  const checks = fullFunnels.map((pipeline) => {
-    const check = pipeline === "full_funnel_haiku" ? haikuCheck : sonnetCheck;
-    return { expected: (read.expected * run.briefs.length + 1) * check.expected, most: (read.most * run.briefs.length + 1) * check.most };
-  });
+  const readText = adaptive ? `${read.expected} people a brief expected, as adaptive review read on the dev briefs, ${read.most} at most` : `${read.most} people a brief`;
+  // Every brief's review, and the warm-up's one person.
+  const reviews = (check: Spread) => ({ expected: (read.expected * run.briefs.length + 1) * check.expected, most: (read.most * run.briefs.length + 1) * check.most });
+  const checks = claudeFunnels.map((pipeline) => reviews(pipeline === "full_funnel_haiku" ? haikuCheck : sonnetCheck));
   const stepOne = sum([...retrieval.anthropic, ...checks]);
+
+  // DeepSeek's checks are live on Hive, at full price: as dear as its own checks in stored runs, or
+  // without them as the stored judge check's DeepSeek calls, which keeps only their total, so its
+  // mean is the most too.
+  let deepseek: { spend: Spread; source: string } | null = null;
+  if (run.pipelines.includes("full_funnel_deepseek")) {
+    if (deepseekChecks.length > 0) {
+      const check = spread(deepseekChecks.map((call) => call.costUsd));
+      deepseek = { spend: reviews(check), source: `${usd(check.expected)} a check, the mean of ${deepseekChecks.length} DeepSeek checks in stored runs` };
+    } else {
+      const judges = (await owner.selectFrom("bench.judge_check").select("result").execute()).map((row) => StoredJudge.parse(row.result));
+      const judge = judges.find((stored) => stored.judge === "deepseek");
+      if (!judge || judge.calls === 0) {
+        throw new Error("Neither a finished run nor the judge check has stored a DeepSeek check to expect from: run one brief through full_funnel_deepseek first");
+      }
+      const perCall = judge.costUsd / judge.calls;
+      deepseek = { spend: reviews({ expected: perCall, most: perCall }), source: `${usd(perCall)} a check, the mean of the stored judge check's ${judge.calls} DeepSeek calls` };
+    }
+  }
+  const deepseekCap = PROVIDER_CAP_USD.deepseek ?? Infinity;
+  const deepseekRoom = deepseekCap - (await spentUsd(owner, "deepseek"));
 
   // Batch checks cost half the live price. The sweep reads from where adaptive review stopped down
   // to the depth; at most it reads from the top.
@@ -158,20 +181,25 @@ export async function planBenchmark(owner: Kysely<Database>, run: RunToPlan): Pr
     "  Step one, live:",
     `    Voyage, for searches and query embeddings: ${range(sum(retrieval.voyage))}`,
     `    Parsing the briefs on Anthropic: ${range(sum(retrieval.anthropic))}`,
-    ...(fullFunnels.length > 0
-      ? [`    Checks, ${adaptive ? `${read.expected} people a brief expected, as adaptive review read on the dev briefs, ${read.most} at most` : `${read.most} people a brief`}: ${range(sum(checks))}`]
-      : []),
+    ...(claudeFunnels.length > 0 ? [`    Checks, ${readText}: ${range(sum(checks))}`] : []),
+    ...(deepseek ? [`    DeepSeek's checks on Hive, ${readText}, ${deepseek.source}: ${range(deepseek.spend)}`] : []),
     ...(secondStep
       ? [
           "  Step two, pnpm bench:complete, by batch at half price:",
           `    Haiku, from where adaptive review stopped down to ${run.depth} a brief: ${range(sweep)}`,
           run.withoutSonnet
-            ? "    Sonnet: left out by --without-sonnet, so comparison 4 of the test plan is not run"
+            ? "    Sonnet: left out by --without-sonnet; it is in none of the test plan's comparisons"
             : `    Sonnet, the first ${REVIEWS.fixed.depth} people of each brief, ${sonnet.source}: ${range(sonnetBatch)}`,
           `  Anthropic: ${usd(room)} left under its cap of ${usd(cap)}. Step one should spend ${range(stepOne)} of it.`,
           `  Step two needs ${usd(stepTwo.expected + partMost)}, its expected cost and room to reserve one part of ${PART} at its most: after step one's expected cost it ${fits(stepOne.expected)}; after its most it ${fits(stepOne.most)}.`,
         ]
       : [`  Anthropic: ${usd(room)} left under its cap of ${usd(cap)}. The run should spend ${range(stepOne)} of it, and has no second step.`]),
+    ...(deepseek
+      ? [
+          `  DeepSeek: ${usd(deepseekRoom)} left under its cap of ${usd(deepseekCap)}. The run should spend ${range(deepseek.spend)} of it: ` +
+            `its expected cost ${deepseekRoom >= deepseek.spend.expected ? "fits" : "does not fit"}; its most ${deepseekRoom >= deepseek.spend.most ? "fits" : "does not fit"}.`,
+        ]
+      : []),
     `  Every brief's answer key holds ${STORED_DEPTH} people or fewer: ${keys.length === run.briefs.length && keys.every((key) => Number(key.people) <= STORED_DEPTH) ? "yes" : "no"}.`,
   ];
 }

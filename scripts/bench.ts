@@ -11,7 +11,9 @@ import { readDatabaseUrl, readProviderEnv } from "../src/lib/env";
 import { readStoredFirm } from "../src/lib/firm";
 import { REVIEWS } from "../src/lib/full-funnel";
 import { queryParser } from "../src/lib/funnel-criteria";
+import { hiveChecker } from "../src/lib/judge-hive";
 import { saveMissesAfterRun } from "../src/lib/misses";
+import { openHive } from "../src/lib/notes-hive";
 import { notesSample } from "../src/lib/notes-job";
 import { isFullFunnel, isPipelineName, PIPELINE_NAMES } from "../src/lib/pipelines";
 import { jobSpentUsd, usd } from "../src/lib/spend";
@@ -19,10 +21,13 @@ import { isVoyageTier, voyageClient } from "../src/lib/voyage";
 
 nextEnv.loadEnvConfig(process.cwd(), true);
 
+// Below Hive's limit of 5 requests a second, which other jobs on the same key share.
+const HIVE_REQUESTS_PER_SECOND = 4;
+
 const usage =
-  "Usage: pnpm bench [--set dev|test] [--family N] [--brief ID] [--pipeline keyword,vector,...] [--sample] [--review fixed|adaptive] [--budget D] [--parse-budget D] [--check-budget D] [--voyage-tier free|1]\n" +
+  "Usage: pnpm bench [--set dev|test] [--family N] [--brief ID] [--pipeline keyword,vector,...] [--sample] [--review fixed|adaptive] [--budget D] [--parse-budget D] [--check-budget D] [--deepseek-budget D] [--voyage-tier free|1]\n" +
   "       pnpm bench --plan [--set dev|test] [--family N] [--brief ID] [--pipeline keyword,vector,...] [--review fixed|adaptive] [--depth 300|500|1000] [--without-sonnet]\n" +
-  "       pnpm bench --resume <run id> [--budget D] [--parse-budget D] [--check-budget D] [--voyage-tier free|1]\n" +
+  "       pnpm bench --resume <run id> [--budget D] [--parse-budget D] [--check-budget D] [--deepseek-budget D] [--voyage-tier free|1]\n" +
   "  --brief        one brief by its id, such as D7, alone or with --set and --family that include it\n" +
   `  --pipeline     one or more of ${PIPELINE_NAMES.join(", ")} (default: all)\n` +
   "  --sample       search only the 200 people of the notes sample, and score against their part of each answer key\n" +
@@ -30,7 +35,8 @@ const usage =
   "  --resume       carry on a run that stopped part way, running only the searches it has no result for, with the same code\n" +
   "  --budget       the most the bench may spend in total, across all its runs; needed when a pipeline calls Voyage\n" +
   "  --parse-budget the most the funnels' query parsing may spend on Anthropic in total, across all runs; needed for a funnel\n" +
-  "  --check-budget the most the full funnels' criteria checks may spend on Anthropic in total, across all runs; needed for a full funnel\n" +
+  "  --check-budget the most the Haiku and Sonnet full funnels' criteria checks may spend on Anthropic in total, across all runs; needed for either\n" +
+  "  --deepseek-budget the most the DeepSeek full funnel's criteria checks may spend on Hive in total, across all runs; needed for full_funnel_deepseek\n" +
   "  --voyage-tier  the Voyage account's rate-limit tier: free (no payment method, the default) or 1\n" +
   "  --plan         prints what the run, and pnpm bench:complete after it, should cost, from the searches stored before, in totals only; it spends nothing\n" +
   "  --depth        with --plan, how deep pnpm bench:complete would read Haiku's review (default 300)\n" +
@@ -47,6 +53,7 @@ const { values } = parseArgs({
     budget: { type: "string" },
     "parse-budget": { type: "string" },
     "check-budget": { type: "string" },
+    "deepseek-budget": { type: "string" },
     "voyage-tier": { type: "string", default: "free" },
     plan: { type: "boolean", default: false },
     depth: { type: "string", default: "300" },
@@ -119,11 +126,13 @@ try {
   // A resumed run searches with the pipelines it was started with.
   const searched = resume === null ? pipelines : ((await readRun(owner, resume))?.settings.pipelines ?? []);
   const paid = searched.some((name) => name !== "keyword");
-  const checking = searched.some((name) => isPipelineName(name) && isFullFunnel(name));
-  const parsing = checking || searched.includes("funnel");
+  const parsing = searched.some((name) => name === "funnel" || (isPipelineName(name) && isFullFunnel(name)));
+  const checking = searched.some((name) => name === "full_funnel_haiku" || name === "full_funnel_sonnet");
+  const deepseekChecking = searched.includes("full_funnel_deepseek");
   const parseBudget = Number(values["parse-budget"] ?? 0);
   const checkBudget = Number(values["check-budget"] ?? 0);
-  if ((paid && !(budget > 0)) || (parsing && !(parseBudget > 0)) || (checking && !(checkBudget > 0))) {
+  const deepseekBudget = Number(values["deepseek-budget"] ?? 0);
+  if ((paid && !(budget > 0)) || (parsing && !(parseBudget > 0)) || (checking && !(checkBudget > 0)) || (deepseekChecking && !(deepseekBudget > 0))) {
     console.error(usage);
     process.exitCode = 1;
   } else {
@@ -131,21 +140,34 @@ try {
     if (voyageKey?.ok === false) throw new Error(voyageKey.problem);
     const anthropicKey = parsing ? readProviderEnv("anthropic", process.env) : null;
     if (anthropicKey?.ok === false) throw new Error(anthropicKey.problem);
+    const deepseekKey = deepseekChecking ? readProviderEnv("deepseek", process.env) : null;
+    if (deepseekKey?.ok === false) throw new Error(deepseekKey.problem);
     // Each line the run prints carries its running total, so the ledger's line per call is left out.
     const job = { name: "bench", budgetUsd: budget, log: console.log, quiet: true };
     const voyage = voyageKey?.ok ? voyageClient({ fetch, apiKey: voyageKey.value, ledger: owner, job, tier }) : undefined;
     // Parsing has its own job, so its Anthropic spend has its own budget in the ledger.
     const parseJob = { name: "funnel-parse", budgetUsd: parseBudget, log: console.log, quiet: true };
     const parse = anthropicKey?.ok ? queryParser({ fetch, apiKey: anthropicKey.value, ledger: owner, job: parseJob }) : undefined;
-    // The criteria checks have their own job too; each search prints what they cost.
+    // The criteria checks have their own job too, and DeepSeek's its own on Hive; each search prints what they cost.
     const checkJob = { name: "criteria-check", budgetUsd: checkBudget, log: console.log, quiet: true };
-    const checkers =
-      anthropicKey?.ok && checking
+    const deepseekJob = { name: "criteria-check-deepseek", budgetUsd: deepseekBudget, log: console.log, quiet: true };
+    const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    const checkers = {
+      ...(anthropicKey?.ok && checking
         ? {
             full_funnel_haiku: liveChecker({ fetch, apiKey: anthropicKey.value, ledger: owner, job: checkJob, settings: CHECK_SETTINGS.haiku }),
             full_funnel_sonnet: liveChecker({ fetch, apiKey: anthropicKey.value, ledger: owner, job: checkJob, settings: CHECK_SETTINGS.sonnet }),
           }
-        : undefined;
+        : {}),
+      ...(deepseekKey?.ok
+        ? {
+            full_funnel_deepseek: hiveChecker(
+              openHive({ db: owner, job: deepseekJob, fetch, apiKey: deepseekKey.value, requestsPerSecond: HIVE_REQUESTS_PER_SECOND, sleep, now: Date.now, log: console.log }),
+              Date.now,
+            ),
+          }
+        : {}),
+    };
     // The sample is drawn from the firm's hidden facts, the criteria check is scored against them,
     // and the misses are worked out from them.
     const firm = await readStoredFirm(owner);
@@ -172,7 +194,7 @@ try {
         : `Publish it, if it is a whole test run, with: pnpm bench:publish ${runId}`;
     console.log(
       `Saved run ${runId}. Voyage's ledger job, ${job.name}, has spent ${usd(await jobSpentUsd(owner, job.name))} in all, over every run; ` +
-        `parsing is under ${parseJob.name} and the checks under ${checkJob.name}. ${next}`,
+        `parsing is under ${parseJob.name}, the Claude checks under ${checkJob.name} and DeepSeek's under ${deepseekJob.name}. ${next}`,
     );
     if (!missesSaved) process.exitCode = 1;
   }

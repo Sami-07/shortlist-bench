@@ -54,7 +54,7 @@ export function ResultsView({ view }: { view: View }) {
         <PipelineTable view={view} />
       </Section>
 
-      <Section title={`${view.comparisons.length === 4 ? "Four" : "Three"} comparisons fixed before the test`}>
+      <Section title="Four comparisons fixed before the test">
         <Comparisons view={view} />
       </Section>
 
@@ -371,16 +371,13 @@ function formatPoints(share: number): string {
 
 function Comparisons({ view }: { view: View }) {
   const withoutInterval = view.comparisons.some((comparison) => "interval" in comparison && comparison.interval === null);
-  // A run that left Sonnet out by choice has three; each range keeps the width set for four.
-  const four = view.comparisons.length === 4;
   return (
     <>
       <p className="max-w-2xl leading-7 text-muted-foreground">
         On each brief we take the first score minus the second. The gap is the average of those differences, and its
-        range is a 98.75% interval from a paired t-test over the briefs, wide enough that all{" "}
-        {four ? "four ranges hold together 95%" : "three ranges hold together at least 96%"} of the time. These{" "}
-        {four ? "four" : "three"} were fixed in the test plan before any pipeline in them ran on a test brief; no other pair is
-        tested.
+        range is a 98.75% interval from a paired t-test over the briefs, wide enough that all four ranges hold together
+        95% of the time. These four were fixed in the test plan before any pipeline in them ran on a test brief; no other
+        pair is tested.
       </p>
       <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
         A gap is settled when its whole range lies on one side of zero. The briefs come in six families, each written

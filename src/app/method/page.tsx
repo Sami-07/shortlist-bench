@@ -354,8 +354,9 @@ export default function MethodPage() {
 
       <Section entry={section("models")}>
         <Lead>
-          {modelName(NOTES_MODEL)} wrote the notes, read them back, and judges its own notes in the judge check. The
-          criteria and leak checks are Claude, another family.
+          {modelName(NOTES_MODEL)} wrote the notes, read them back, and judges its own notes in the judge check and in
+          the criteria check of Full funnel (DeepSeek). The parsing, the leak check and the other criteria checks are
+          Claude, another family.
         </Lead>
         <ScrollBox label="Which model did what">
           <table className="w-full text-left text-sm">

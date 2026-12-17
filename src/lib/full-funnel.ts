@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import type { Kysely } from "kysely";
 import { z } from "zod";
-import { checkRequest, type CheckSettings, type CriteriaChecker, type PersonCheck } from "./criteria-check";
+import { checkRequest, type CriteriaChecker, type PersonCheck } from "./criteria-check";
 import type { PipelineDatabase } from "./db";
 import type { Criterion } from "./funnel-criteria";
 import { FUNNEL_SETTINGS, funnel, type FunnelDeps, type FunnelRequest, type FunnelSettings } from "./funnel";
+import { judgeHiveRequest } from "./judge-hive";
+import { NOTES_MODEL } from "./notes-hive";
 import type { RankedPerson } from "./hybrid";
 import type { CheckedPerson, SearchDetail } from "./search-detail";
 import type { ProviderCall } from "./spend";
@@ -60,8 +62,10 @@ export function reviewRanking(order: number[], passes: Set<number>, reviewed: nu
 // A hash of the check requests a review could send, one for each person it can reach: the
 // benchmark's batch step rebuilds them and must get the same hash, so its checks send what the
 // live review would have, whatever else in the code has changed.
-export function checkRequestsHash(settings: CheckSettings, query: string, criteria: Criterion[], records: VisibleRecord[]): string {
-  const requests = records.map((record) => checkRequest(settings, query, criteria, record));
+export function checkRequestsHash(settings: CriteriaChecker["settings"], query: string, criteria: Criterion[], records: VisibleRecord[]): string {
+  const requests = records.map((record) =>
+    settings.model === NOTES_MODEL ? judgeHiveRequest(query, criteria, record).body : checkRequest(settings, query, criteria, record),
+  );
   return createHash("sha256").update(JSON.stringify(requests)).digest("hex");
 }
 

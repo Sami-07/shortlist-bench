@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { CHECK_SETTINGS } from "@/lib/criteria-check";
 import { formatLatency, formatUsd } from "@/lib/format";
 import { REVIEWS } from "@/lib/full-funnel";
+import { HIVE_CHECK_SETTINGS } from "@/lib/judge-hive";
 import { SEARCH_TIME_LIMIT_MS } from "@/lib/live-search";
 import type { Rate, StoredJudge } from "@/lib/judge-score";
 import type { CheckAgreement, MethodData, MethodRun, ReviewComparison } from "@/lib/method";
@@ -191,18 +192,21 @@ function Table({ label, head, wide = false, children }: { label: string; head: s
 // The Method page's words on the full funnels, which name Sonnet only when the published run has it.
 export function FullFunnelTerms({ sonnet }: { sonnet: boolean }) {
   const { haiku, sonnet: sonnetSettings } = CHECK_SETTINGS;
+  const deepseek = HIVE_CHECK_SETTINGS;
   return (
     <>
-      <Term term={sonnet ? "Full funnel (Haiku and Sonnet)" : "Full funnel (Haiku)"}>
+      <Term term={sonnet ? "Full funnel (Haiku, DeepSeek and Sonnet)" : "Full funnel (Haiku and DeepSeek)"}>
         Funnel retrieval, then a criteria check: per call the model reads one person&apos;s whole record and gives each
         criterion pass or fail with a quote; a pass whose quote is not in the record becomes a fail. People who pass
-        every must-have come first, then the rest in the funnel&apos;s order.{" "}
-        {sonnet
-          ? `The two differ in model, ${modelName(haiku.model)} or ${modelName(sonnetSettings.model)}, and output limit, ${count(haiku.maxTokens)} or ${count(sonnetSettings.maxTokens)} tokens.`
-          : `The model is ${modelName(haiku.model)}, with an output limit of ${count(haiku.maxTokens)} tokens.`}
+        every must-have come first, then the rest in the funnel&apos;s order. They differ only in the model that checks:{" "}
+        {modelName(haiku.model)}, with an output limit of {count(haiku.maxTokens)} tokens
+        {sonnet && `; ${modelName(sonnetSettings.model)}, with ${count(sonnetSettings.maxTokens)}`}; or{" "}
+        {modelName(deepseek.model)} on Hive, thinking at {deepseek.effort} effort for up to{" "}
+        {count(deepseek.maxThinkingTokens)} tokens, with an output limit of {count(deepseek.maxTokens)}, asked for its
+        answer as json in words, as in the judge check, since Hive offers no json schema.
       </Term>
       <Term term="Adaptive and fixed review">
-        The benchmark&apos;s Full funnel (Haiku) checks pages of {REVIEWS.adaptive.pageSize} until{" "}
+        The benchmark&apos;s Full funnel (Haiku) and Full funnel (DeepSeek) check pages of {REVIEWS.adaptive.pageSize} until{" "}
         {REVIEWS.adaptive.pageSize * REVIEWS.adaptive.emptyPages} people judged in a row fail, or{" "}
         {count(REVIEWS.adaptive.depth)} people. Reviewing until matches run out was the author&apos;s design going in; tuning
         cut the stop from 5 empty pages to {REVIEWS.adaptive.emptyPages}, as the fifth found one more right person
@@ -222,6 +226,11 @@ export function CheckModelRows({ sonnet }: { sonnet: boolean }) {
   return (
     <>
       <ModelRow job="Criteria check, Full funnel (Haiku) and live search" model={modelName(haiku.model)} detail={`effort ${haiku.effort}, ${haiku.thinking} thinking`} />
+      <ModelRow
+        job="Criteria check, Full funnel (DeepSeek)"
+        model={modelName(HIVE_CHECK_SETTINGS.model)}
+        detail={`on Hive, ${HIVE_CHECK_SETTINGS.effort}-effort thinking, up to ${count(HIVE_CHECK_SETTINGS.maxThinkingTokens)} thinking tokens`}
+      />
       {sonnet && (
         <ModelRow job="Criteria check, Full funnel (Sonnet)" model={modelName(sonnetSettings.model)} detail={`effort ${sonnetSettings.effort}, ${sonnetSettings.thinking} thinking`} />
       )}

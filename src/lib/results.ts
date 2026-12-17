@@ -214,10 +214,13 @@ export function shapeResults(run: PublishedRun, extras: RunExtras): ResultsView 
     extras.rPrecision.find((row) => row.pipeline === pipeline && row.briefId === briefId)?.rPrecision ?? null;
 
   const depth = reviewDepth(run.id, scored, extras);
-  // The swept pipeline's own scores are its adaptive review's when it made one. The test plan has
-  // Sonnet check the same first 50 people as Haiku's fixed review.
+  const check = run.settings.criteriaCheck;
+  const adaptive = check?.pageSize !== undefined && check.pageSize < check.depth;
+  // The swept pipeline's own scores are its adaptive review's when it made one. Sonnet checks the
+  // same first 50 people as Haiku's fixed review; DeepSeek reviews live as the run says.
   const reviewOf = (pipeline: string): PipelineSummary["review"] => {
     if (pipeline === depth?.pipeline) return depth.adaptive ? "adaptive" : depth.fixed ? "fixed" : null;
+    if (pipeline === "full_funnel_deepseek") return adaptive ? "adaptive" : "fixed";
     return pipeline === "full_funnel_sonnet" ? "fixed" : null;
   };
   const pipelines = run.settings.pipelines.map((pipeline): PipelineSummary => {
@@ -284,20 +287,22 @@ export function shapeResults(run: PublishedRun, extras: RunExtras): ResultsView 
       haikuReview("fixed", "rPrecision"),
     ),
   ];
-  // Left out by choice before the run (pnpm bench:complete --without-sonnet), comparison 4 is not
-  // shown at all, rather than as a comparison missing its numbers.
-  if (!run.settings.sonnetLeftOut) {
-    comparisons.push(compare(
-      {
-        title: `${pipelineLabel("full_funnel_sonnet")} against ${pipelineLabel("full_funnel_haiku")}, on the same first 50 people`,
-        metric: "R-precision",
-        question: "Whether the dearer model ranks better.",
-      },
-      ids,
-      { name: pipelineLabel("full_funnel_sonnet"), score: (briefId) => storedRPrecision("full_funnel_sonnet", briefId) },
-      haikuReview("fixed", "rPrecision"),
-    ));
-  }
+  // Each full funnel's own row is its adaptive review's in a run that reviewed adaptively. A run
+  // made before the DeepSeek full funnel, or without it, says this comparison was not run.
+  const checkers = {
+    title: `${pipelineLabel("full_funnel_deepseek")} against ${pipelineLabel("full_funnel_haiku")}, both with adaptive review`,
+    metric: "R-precision",
+    question:
+      "Whether a different checker ranks better. DeepSeek V4.1 Flash also wrote the recruiter notes the checkers read, so it may find its own wording easier; who truly matches comes from the hidden facts, not the notes.",
+  };
+  const rPrecisionOf = (pipeline: string): Side => ({ name: pipelineLabel(pipeline), score: (briefId) => storedRPrecision(pipeline, briefId) });
+  comparisons.push(
+    !run.settings.pipelines.includes("full_funnel_deepseek")
+      ? { ...checkers, missing: `This run has no ${pipelineLabel("full_funnel_deepseek")}, so this comparison was not run.` }
+      : !adaptive
+        ? { ...checkers, missing: "This run's full funnels did not review adaptively, so this comparison was not run." }
+        : compare(checkers, ids, rPrecisionOf("full_funnel_deepseek"), rPrecisionOf("full_funnel_haiku")),
+  );
 
   return {
     runId: run.id,
