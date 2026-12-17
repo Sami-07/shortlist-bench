@@ -18,8 +18,9 @@ import { isVoyageTier, voyageClient } from "../src/lib/voyage";
 nextEnv.loadEnvConfig(process.cwd(), true);
 
 const usage =
-  "Usage: pnpm bench [--set dev|test] [--family N] [--pipeline keyword,vector,...] [--sample] [--review fixed|adaptive] [--budget D] [--parse-budget D] [--check-budget D] [--voyage-tier free|1]\n" +
+  "Usage: pnpm bench [--set dev|test] [--family N] [--brief ID] [--pipeline keyword,vector,...] [--sample] [--review fixed|adaptive] [--budget D] [--parse-budget D] [--check-budget D] [--voyage-tier free|1]\n" +
   "       pnpm bench --resume <run id> [--budget D] [--parse-budget D] [--check-budget D] [--voyage-tier free|1]\n" +
+  "  --brief        one brief by its id, such as D7, alone or with --set and --family that include it\n" +
   `  --pipeline     one or more of ${PIPELINE_NAMES.join(", ")} (default: all)\n` +
   "  --sample       search only the 200 people of the notes sample, and score against their part of each answer key\n" +
   "  --review       how the full funnels' criteria check reads each ranking: adaptive (pages of 10 until 40 people judged in a row fail, up to 500; the default) or fixed (the top 50, as live search checks)\n" +
@@ -32,6 +33,7 @@ const { values } = parseArgs({
   options: {
     set: { type: "string" },
     family: { type: "string" },
+    brief: { type: "string" },
     pipeline: { type: "string" },
     sample: { type: "boolean", default: false },
     review: { type: "string" },
@@ -48,10 +50,19 @@ const family = values.family === undefined ? null : Number(values.family);
 const resume = values.resume === undefined ? null : Number(values.resume);
 const tier = values["voyage-tier"];
 const budget = Number(values.budget ?? 0);
-const briefs = BRIEFS.filter((brief) => (values.set === undefined || brief.set === values.set) && (family === null || brief.family === family));
+const briefs = BRIEFS.filter(
+  (brief) =>
+    (values.set === undefined || brief.set === values.set) &&
+    (family === null || brief.family === family) &&
+    (values.brief === undefined || brief.id === values.brief),
+);
 // Left out, the run takes the benchmark's default review; a resumed run keeps the review it started with.
 const review = values.review === "fixed" || values.review === "adaptive" ? REVIEWS[values.review] : undefined;
-const choosesSearches = values.set !== undefined || family !== null || values.pipeline !== undefined || values.sample || values.review !== undefined;
+if (values.brief !== undefined && !BRIEFS.some((brief) => brief.id === values.brief)) {
+  console.error(`No brief has the id ${values.brief}`);
+  process.exit(1);
+}
+const choosesSearches = values.set !== undefined || family !== null || values.brief !== undefined || values.pipeline !== undefined || values.sample || values.review !== undefined;
 if (
   pipelines.length !== requested.length ||
   (values.set !== undefined && values.set !== "dev" && values.set !== "test") ||
