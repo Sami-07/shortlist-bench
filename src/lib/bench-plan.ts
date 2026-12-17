@@ -6,7 +6,7 @@ import type { Database } from "./db";
 import { REVIEWS, type Review } from "./full-funnel";
 import { PARSE_MODEL } from "./funnel-criteria";
 import { StoredJudge } from "./judge-score";
-import { isFullFunnel, isPipelineName, type PipelineName } from "./pipelines";
+import { isClaudeFullFunnel, isFullFunnel, isPipelineName, type PipelineName } from "./pipelines";
 import { anthropicCostUsd, type AnthropicUsage } from "./prices";
 import { mean, STORED_DEPTH } from "./results";
 import { PROVIDER_CAP_USD, ProviderCall, spentUsd, usd } from "./spend";
@@ -120,7 +120,7 @@ export async function planBenchmark(owner: Kysely<Database>, run: RunToPlan): Pr
     retrieval.anthropic.push(times(searches, spread(history.map((search) => search.anthropic))));
     retrieval.voyage.push(times(searches, spread(history.map((search) => search.voyage))));
   }
-  const claudeFunnels = run.pipelines.filter((pipeline) => pipeline === "full_funnel_haiku" || pipeline === "full_funnel_sonnet");
+  const claudeFunnels = run.pipelines.filter(isClaudeFullFunnel);
   if (claudeFunnels.length > 0 && haikuChecks.length === 0) {
     throw new Error("No finished run has stored a live Haiku check to expect from: run one brief through full_funnel_haiku first");
   }

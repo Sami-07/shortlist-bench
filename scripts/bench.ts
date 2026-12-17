@@ -15,7 +15,7 @@ import { hiveChecker } from "../src/lib/judge-hive";
 import { saveMissesAfterRun } from "../src/lib/misses";
 import { openHive } from "../src/lib/notes-hive";
 import { notesSample } from "../src/lib/notes-job";
-import { isFullFunnel, isPipelineName, PIPELINE_NAMES } from "../src/lib/pipelines";
+import { isClaudeFullFunnel, isFullFunnel, isPipelineName, PIPELINE_NAMES } from "../src/lib/pipelines";
 import { jobSpentUsd, usd } from "../src/lib/spend";
 import { isVoyageTier, voyageClient } from "../src/lib/voyage";
 
@@ -127,7 +127,7 @@ try {
   const searched = resume === null ? pipelines : ((await readRun(owner, resume))?.settings.pipelines ?? []);
   const paid = searched.some((name) => name !== "keyword");
   const parsing = searched.some((name) => name === "funnel" || (isPipelineName(name) && isFullFunnel(name)));
-  const checking = searched.some((name) => name === "full_funnel_haiku" || name === "full_funnel_sonnet");
+  const checking = searched.some(isClaudeFullFunnel);
   const deepseekChecking = searched.includes("full_funnel_deepseek");
   const parseBudget = Number(values["parse-budget"] ?? 0);
   const checkBudget = Number(values["check-budget"] ?? 0);

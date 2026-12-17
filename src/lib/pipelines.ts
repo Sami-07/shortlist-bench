@@ -11,10 +11,12 @@ import type { Voyage } from "./voyage";
 
 export const PIPELINE_NAMES = ["keyword", "vector", "hybrid", "hybrid_rerank", "funnel", "full_funnel_haiku", "full_funnel_sonnet", "full_funnel_deepseek"] as const;
 export type PipelineName = (typeof PIPELINE_NAMES)[number];
-// The full funnels differ only in the model that runs the criteria check.
+// One full funnel per model that runs the criteria check. Each search also parses the query itself.
 const FULL_FUNNELS = ["full_funnel_haiku", "full_funnel_sonnet", "full_funnel_deepseek"] as const satisfies PipelineName[];
 export type FullFunnelName = (typeof FULL_FUNNELS)[number];
 export const isFullFunnel = (name: PipelineName): name is FullFunnelName => FULL_FUNNELS.some((full) => full === name);
+// The full funnels whose criteria check runs on Claude, under the Anthropic check budget.
+export const isClaudeFullFunnel = (name: string) => name === "full_funnel_haiku" || name === "full_funnel_sonnet";
 const PIPELINE_LABELS: Record<PipelineName, string> = {
   keyword: "Keyword",
   vector: "Vector",
