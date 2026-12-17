@@ -72,8 +72,9 @@ API at half price:
      Haiku's, and saves them as `full_funnel_sonnet` rows ranked as a fixed review ranks them, with the batch cost of
      its checks plus the parse and embedding it reuses, and no latency;
    - with no further paid call, saves `recall_by_depth` on Haiku's rows, and in the run's settings `reviewSweep:
-     { depth, api: "batch", costUsd, commit }`, `batchPipelines: ["full_funnel_sonnet"]` and `modelAgreement`, each
-     model's agreement with the hidden facts on the first 50 people of each brief. The run keeps its own `commit`;
+     { depth, api: "batch", costUsd, commit }`, `batchPipelines: ["full_funnel_sonnet"]` and `modelAgreement`, Haiku's
+     and Sonnet's agreement with the hidden facts on the first 50 people of each brief (the Method page takes
+     DeepSeek's from its own searches' checks). The run keeps its own `commit`;
      `reviewSweep.commit` is the second step's.
 
    With `--without-sonnet` it skips Sonnet: no Sonnet rows, `modelAgreement` for Haiku alone, and `sonnetLeftOut: true`

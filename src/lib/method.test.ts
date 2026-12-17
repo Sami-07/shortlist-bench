@@ -156,6 +156,37 @@ describe("what the Method page reads", () => {
     await expect(readMethodRun(site)).rejects.toThrow("saved Full funnel (Haiku)'s agreement without brief T2");
   });
 
+  it("adds the DeepSeek full funnel's own checks beside the agreement the batch saved", async () => {
+    const counts = { agree: 9, scored: 10, falsePass: 1, falseFail: 0 };
+    const id = await publishRun([{ id: "T1", latencyMs: 1_000 }], {
+      pipelines: ["full_funnel_haiku", "full_funnel_deepseek"],
+      modelAgreement: { full_funnel_haiku: { T1: counts } },
+    });
+    await owner
+      .insertInto("bench.result")
+      .values({
+        run_id: id,
+        brief_id: "T1",
+        pipeline: "full_funnel_deepseek",
+        answer_key_size: 10,
+        found_in_top_100: 5,
+        recall_at_100: 0.5,
+        precision_at_10: 0.5,
+        precision_at_30: 0.25,
+        latency_ms: 1_000,
+        cost_usd: 0.02,
+        ranked_person_ids: [],
+        usage: "[]",
+        detail: JSON.stringify(detail),
+        criteria_truth: JSON.stringify(truth),
+      })
+      .execute();
+    expect((await readMethodRun(site))?.agreement).toEqual([
+      { label: "Full funnel (Haiku)", ...counts },
+      { label: "Full funnel (DeepSeek)", agree: 2, scored: 4, falsePass: 1, falseFail: 1 },
+    ]);
+  });
+
   it("compares fixed and adaptive review over the same verdicts, with adaptive latency only when it ran live", async () => {
     await publishRun([
       { id: "T1", latencyMs: 10_000, replays: replays(0.5, 0.9, 120) },

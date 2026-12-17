@@ -75,8 +75,8 @@ export async function readMethodRun(site: Kysely<SiteDatabase>): Promise<MethodR
   const set = settings.briefs.some((brief) => brief.set === "test") ? "test" : "dev";
   const scored = settings.briefs.filter((brief) => brief.set === set).map((brief) => brief.id);
 
-  // Over the first people of each brief, which every full funnel checked in the same order, so
-  // Haiku's review is compared with Sonnet's on the same people.
+  // Over the first people of each brief. Sonnet checked Haiku's order, so those two read the same
+  // people; DeepSeek parsed and retrieved on its own, so it read the first of its own order.
   const totals = new Map<string, CheckAgreement>();
   const add = (pipeline: string, counts: Agreement) => {
     const total = totals.get(pipeline) ?? { label: pipelineLabel(pipeline), agree: 0, scored: 0, falsePass: 0, falseFail: 0 };
@@ -86,31 +86,31 @@ export async function readMethodRun(site: Kysely<SiteDatabase>): Promise<MethodR
     total.falseFail += counts.falseFail;
     totals.set(pipeline, total);
   };
-  if (settings.modelAgreement) {
-    // Saved when the run was completed by batch, with the people the batch checked past where
-    // adaptive review stopped.
-    for (const [pipeline, byBrief] of Object.entries(settings.modelAgreement).toSorted(([a], [b]) => a.localeCompare(b))) {
-      for (const id of scored) {
-        const counts = byBrief[id];
-        if (!counts) throw new Error(`Run ${published.id} saved ${pipelineLabel(pipeline)}'s agreement without brief ${id}`);
-        add(pipeline, counts);
-      }
+  // Saved when the run was completed by batch, with the people the batch checked past where
+  // adaptive review stopped. It holds Haiku and Sonnet only.
+  const saved = settings.modelAgreement ?? {};
+  for (const [pipeline, byBrief] of Object.entries(saved).toSorted(([a], [b]) => a.localeCompare(b))) {
+    for (const id of scored) {
+      const counts = byBrief[id];
+      if (!counts) throw new Error(`Run ${published.id} saved ${pipelineLabel(pipeline)}'s agreement without brief ${id}`);
+      add(pipeline, counts);
     }
-  } else {
-    // A run saved before then has only each search's own checks.
-    const judged = scored.length === 0 ? [] : await site
-      .selectFrom("bench.result")
-      .select(["pipeline", "detail", "criteria_truth"])
-      .where("run_id", "=", published.id)
-      .where("brief_id", "in", scored)
-      .where("criteria_truth", "is not", null)
-      .orderBy("pipeline")
-      .execute();
-    for (const row of judged) {
-      const detail = SearchDetail.parse(row.detail);
-      const firstChecked = { ...detail, checked: detail.checked.slice(0, REVIEWS.fixed.depth) };
-      for (const field of factAgreement(firstChecked, CriteriaTruth.parse(row.criteria_truth))) add(row.pipeline, field);
-    }
+  }
+  // Every other full funnel, such as DeepSeek's, and every one in a run saved before then, from
+  // each search's own checks.
+  const judged = scored.length === 0 ? [] : await site
+    .selectFrom("bench.result")
+    .select(["pipeline", "detail", "criteria_truth"])
+    .where("run_id", "=", published.id)
+    .where("brief_id", "in", scored)
+    .where("criteria_truth", "is not", null)
+    .orderBy("pipeline")
+    .execute();
+  for (const row of judged) {
+    if (Object.hasOwn(saved, row.pipeline)) continue;
+    const detail = SearchDetail.parse(row.detail);
+    const firstChecked = { ...detail, checked: detail.checked.slice(0, REVIEWS.fixed.depth) };
+    for (const field of factAgreement(firstChecked, CriteriaTruth.parse(row.criteria_truth))) add(row.pipeline, field);
   }
 
   return {
