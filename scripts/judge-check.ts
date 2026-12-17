@@ -168,7 +168,12 @@ try {
     const jobName = trial === null ? `judge-${judge}` : `judge-trial-${judge}-${trial}`;
     const job = { name: jobName, budgetUsd: budget, log: console.log, quiet: true };
     const recordOf = await recordsOf(chosen);
-    const items = chosen.map((judgeCase) => ({ id: caseId(judgeCase), query: searchOf(judgeCase).sentence, criteria: searchOf(judgeCase).criteria, record: recordOf(judgeCase.personId) }));
+    const items = chosen.map((judgeCase) => ({
+      id: caseId(judgeCase),
+      query: searchOf(judgeCase).sentence,
+      criteria: searchOf(judgeCase).criteria,
+      record: recordOf(judgeCase.personId),
+    }));
     await mkdir(`${FOLDER}/${jobName}`, { recursive: true });
 
     let checks: Map<string, PersonCheck>;

@@ -221,7 +221,12 @@ try {
     const callsPerPerson = mean(hivePeople.map((hive) => hive.writes + hive.reads));
     const sentBack = hivePeople.flatMap((hive) => hive.sentBack.flat());
     // What kind of problem sent a draft back, without the note number or detail.
-    const reasonKind = (reason: string) => reason.replace(/^note \d+: /, "").replace(/^(added|lost|missing) ([a-z ]+?)(: .*)?$/, "$1 $2").replace(/^note \d+ has \d+ words$/, "wrong length").replace(/^expected .*/, "wrong notes in the reply");
+    const reasonKind = (reason: string) =>
+      reason
+        .replace(/^note \d+: /, "")
+        .replace(/^(added|lost|missing) ([a-z ]+?)(: .*)?$/, "$1 $2")
+        .replace(/^note \d+ has \d+ words$/, "wrong length")
+        .replace(/^expected .*/, "wrong notes in the reply");
     const starts = hivePeople.flatMap((hive) => hive.startedAt.map((at) => Date.parse(at))).sort((a, b) => a - b);
     const callsMade = starts.length;
     const seconds = ((starts.at(-1) ?? 0) - (starts[0] ?? 0)) / 1000;
@@ -287,8 +292,18 @@ async function checkEveryone(db: Kysely<Database>, firm: Firm, rawDir: string, c
   const rank = (note: Checked) => randomFor(firm.seed, "notes-spot-check", note.personId, note.input.seq).next();
   const chosen = [...checked].sort((a, b) => rank(a) - rank(b)).slice(0, spotCount);
   console.log(`Spot-checking ${chosen.length} of ${checked.length} stored notes with Haiku`);
-  const spotNotes: SpotNote[] = chosen.map((note) => ({ personId: note.personId, seq: note.input.seq, name: note.name, writtenOn: note.input.writtenOn, kind: note.input.kind, text: note.text }));
-  const { results, unread } = await runSpotCheck({ db, fetch, apiKey, cacheDir: join(rawDir, "spot-check"), job: { name: "notes-spot-check", budgetUsd: budget, log: console.log } }, spotNotes);
+  const spotNotes: SpotNote[] = chosen.map((note) => ({
+    personId: note.personId,
+    seq: note.input.seq,
+    name: note.name,
+    writtenOn: note.input.writtenOn,
+    kind: note.input.kind,
+    text: note.text,
+  }));
+  const { results, unread } = await runSpotCheck(
+    { db, fetch, apiKey, cacheDir: join(rawDir, "spot-check"), job: { name: "notes-spot-check", budgetUsd: budget, log: console.log } },
+    spotNotes,
+  );
   for (const result of results) {
     const note = chosen.find((entry) => entry.personId === result.note.personId && entry.input.seq === result.note.seq);
     if (note) note.spot = spotFindings(result.reading, note.input, note.name);

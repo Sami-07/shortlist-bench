@@ -29,7 +29,9 @@ export function chooseSearch(run: PublishedRun, wanted: { pipeline?: string; bri
     scored.reduce((sum, brief) => sum + score(resultOf(pipeline, brief.id)), 0) / scored.length;
 
   const [best] = run.settings.pipelines.toSorted(
-    (a, b) => mean(b, (result) => result.recallAt100) - mean(a, (result) => result.recallAt100) || mean(b, (result) => result.precisionAt10) - mean(a, (result) => result.precisionAt10),
+    (a, b) =>
+      mean(b, (result) => result.recallAt100) - mean(a, (result) => result.recallAt100) ||
+      mean(b, (result) => result.precisionAt10) - mean(a, (result) => result.precisionAt10),
   );
   if (!best || scored.length === 0) throw new Error(`Run ${run.id} has no pipelines or no briefs`);
   const pipeline = run.settings.pipelines.find((name) => name === wanted.pipeline) ?? best;

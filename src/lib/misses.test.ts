@@ -229,7 +229,6 @@ describe("working out a pipeline's misses", () => {
       {
         personId: MEI,
         rank: 3,
-        rerankScore: 0.5,
         outcome: "checked" as const,
         problem: null,
         results: pass.map((passed) => ({ pass: passed, quote: null, source: null, partId: null, unproven: false })),

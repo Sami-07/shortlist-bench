@@ -81,7 +81,9 @@ try {
     );
     const judged = run.results.flatMap((result) => {
       const testCase = cases[result.note.personId - 1];
-      return testCase ? [{ testCase, findings: spotFindings(result.reading, noteOf(testCase), testCase.name).map((finding) => `${finding.problem} ${finding.kind}: ${finding.detail}`), costUsd: result.costUsd }] : [];
+      if (!testCase) return [];
+      const findings = spotFindings(result.reading, noteOf(testCase), testCase.name).map((finding) => `${finding.problem} ${finding.kind}: ${finding.detail}`);
+      return [{ testCase, findings, costUsd: result.costUsd }];
     });
     const bad = judged.filter((result) => result.testCase.error !== null);
     const good = judged.filter((result) => result.testCase.error === null);
