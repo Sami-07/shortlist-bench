@@ -92,7 +92,6 @@ export function recallByDepth(
 }
 
 // people limits the run to those people, such as the 200-person sample; null runs the whole firm.
-// review is how the full funnels' check reads each ranking, the fixed review when left out.
 // review is how the full funnels' criteria check reads each ranking, the adaptive review when left out.
 export type BenchmarkPlan = { briefs: Brief[]; pipelines: PipelineName[]; commit: string | null; people: number[] | null; review?: Review };
 
