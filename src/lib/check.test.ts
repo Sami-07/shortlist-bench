@@ -1,9 +1,10 @@
 import { PGlite } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite-pgvector";
 import { Kysely, PGliteDialect, sql } from "kysely";
+import { Migrator } from "kysely/migration";
 import { describe, expect, it } from "vitest";
 import { runCheck } from "./check";
-import type { Database } from "./db";
+import { migrations, type Database } from "./db";
 import { openTestDatabase } from "../test-helpers/test-database";
 
 const KEYS = {
@@ -13,6 +14,7 @@ const KEYS = {
   DATABASE_URL: "postgresql://neondb_owner:db-pass%40word-0123@ep-quiet-bird-a1b2c3d4.eu-central-1.aws.neon.tech/neondb?sslmode=require",
 };
 const DATABASE_PASSWORD = { raw: "db-pass%40word-0123", decoded: "db-pass@word-0123" };
+const PIPELINE_DATABASE_URL = "postgresql://bench_pipeline:pipeline-pass-0123@ep-quiet-bird-a1b2c3d4.eu-central-1.aws.neon.tech/neondb";
 
 const HIVE_CHAT = "POST https://api-cdn.thehive.ai/api/v3/chat/completions";
 
@@ -81,9 +83,15 @@ function line(report: { lines: string[] }, provider: string) {
 
 describe("runCheck", () => {
   it("reports every provider as working and records the test calls in the spend ledger", async () => {
-    const report = await check(KEYS, fakeFetch());
+    const database = await openTestDatabase();
+    await database.insertInto("visible.person").values({ id: 1, name: "Mei Tanaka", headline: "VP Engineering at Kestrel Labs", location: "New York" }).execute();
+    await database.insertInto("visible.chunk").values({ person_id: 1, kind: "profile", body: "Mei Tanaka · VP Engineering · profile\nVP Engineering at Kestrel Labs" }).execute();
 
+    const report = await check({ ...KEYS, PIPELINE_DATABASE_URL }, fakeFetch(), database);
+
+    expect(report.ok).toBe(true);
     expect(line(report, "Neon")).toMatch(/^Neon\s+working\s+.*pgvector .* available.*spend ledger ready/);
+    expect(line(report, "Keyword")).toMatch(/^Keyword\s+working\s+BM25 search as bench_pipeline found 1 people$/);
     expect(line(report, "Voyage")).toMatch(/^Voyage\s+working\s+voyage-4 returned 512 dimensions; rerank-3 ok/);
     expect(line(report, "Hive")).toMatch(/^Hive\s+working\s+deepseek-ai\/deepseek-v4\.1-flash-1214 test call ok, cost \$0\.000006$/);
     expect(line(report, "Anthropic")).toMatch(
@@ -235,16 +243,21 @@ describe("runCheck", () => {
     expect(line(report, "Spend so far")).toMatch(/^Spend so far: unavailable \(.*relation "spend" does not exist/);
   });
 
-  it("runs a keyword search with the pipeline's login, and fails it without BM25 or without that login", async () => {
-    const env = { ...KEYS, PIPELINE_DATABASE_URL: "postgresql://bench_pipeline:pipeline-pass-0123@ep-quiet-bird-a1b2c3d4.eu-central-1.aws.neon.tech/neondb" };
+  it("fails the keyword search without the BM25 migration, without anyone to find, or without the pipeline's login", async () => {
+    const unmigrated = new Kysely<Database>({ dialect: new PGliteDialect({ pglite: await PGlite.create({ extensions: { vector } }) }) });
+    const before = Object.fromEntries(Object.entries(migrations).filter(([name]) => name < "0017"));
+    const { error } = await new Migrator({ db: unmigrated, provider: { getMigrations: async () => before } }).migrateToLatest();
+    if (error) throw new Error("Migrating to 0016 failed", { cause: error });
+    const env = { ...KEYS, PIPELINE_DATABASE_URL };
 
-    const withLogin = await check(env, fakeFetch());
+    const withoutBm25 = await check(env, fakeFetch(), unmigrated);
+    const withoutPeople = await check(env, fakeFetch());
     const withoutLogin = await check(KEYS, fakeFetch());
 
-    // The test database's stand-in for BM25 searches, but the database has no lakebase_text.
-    expect(line(withLogin, "Keyword")).toMatch(/^Keyword\s+FAILING\s+lakebase_text is not installed, so there is no BM25: run pnpm db:migrate$/);
+    expect(line(withoutBm25, "Keyword")).toMatch(/^Keyword\s+FAILING\s+visible\.bm25_score is missing: run pnpm db:migrate$/);
+    expect(line(withoutPeople, "Keyword")).toMatch(/^Keyword\s+FAILING\s+a search for VP Engineering as bench_pipeline found nobody: run pnpm generate$/);
     expect(line(withoutLogin, "Keyword")).toMatch(/^Keyword\s+FAILING\s+PIPELINE_DATABASE_URL is not set; pnpm db:logins writes it$/);
-    expect(withLogin.ok).toBe(false);
+    expect([withoutBm25.ok, withoutPeople.ok, withoutLogin.ok]).toEqual([false, false, false]);
   });
 
   it("tells the owner to migrate when the spend ledger table is missing", async () => {

@@ -34,7 +34,8 @@ try {
     } else {
       const password = randomBytes(24).toString("base64url");
       // Neon refuses a SCRAM verifier here ("Neon only supports being given plaintext passwords"),
-      // so the password itself is sent, and Neon stores its hash.
+      // so the password itself is sent and Neon stores its hash. It travels over TLS, but may appear
+      // in Neon's own statement logs.
       await sql`alter role ${sql.id(role)} with login password ${sql.lit(password)}`.execute(owner);
       const url = new URL(ownerUrl.value);
       url.username = role;

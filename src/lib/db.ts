@@ -1241,11 +1241,11 @@ export const migrations: Record<string, Migration> = {
   //
   // to_bm25query names its type without a schema, so the extensions schema must be on the search
   // path where it runs. Setting it here rather than on bm25_score lets Postgres inline bm25_score
-  // into this query: on Neon a search took 0.18 s this way and 0.28 s the other.
+  // into this query, which is faster (docs/providers.md).
   "0018_keyword_bm25": {
     async up(db) {
       // The query alone loses the plural s after a word in capitals, as in "VPs" or "CTOs": the
-      // stemmer keeps "VPs" as "vps", which no text holds, while "VP" is in 11,194 of them.
+      // stemmer keeps "VPs" as "vps", which no text holds, where "VP" is in many.
       await sql`
         create or replace function visible.keyword_people(query text, people integer[], max_people integer)
         returns table (person_id integer, score double precision)
@@ -1260,14 +1260,14 @@ export const migrations: Record<string, Migration> = {
             )::tsquery as terms
             from query_words
           ),
-          scored as materialized (
+          scored as (
             select chunk.person_id, visible.bm25_score(chunk.words, query_words.words) as score
             from visible.chunk_search as chunk, terms, query_words
             where chunk.words @@ terms.terms
               and (people is null or chunk.person_id = any(people))
           )
           select scored.person_id,
-            max(scored.score)::float8 * (1 + 0.1 * (count(*) - 1))::float8 as score
+            max(scored.score) * (1 + 0.1 * (count(*) - 1))::float8 as score
           from scored
           group by scored.person_id
           order by score desc, scored.person_id

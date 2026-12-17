@@ -16,8 +16,9 @@ leaves none behind. It needs a connection string that keeps its session: Neon's 
 
 ## Latency and what a run stores
 
-Latency is end to end on the machine running the benchmark. Before its timed searches, a run (and each resume) makes
-one untimed search with each pipeline, so no timed search pays for opening the connection or for reading from disk
+Latency is end to end on the machine running the benchmark. Before its timed searches, a run (and each resume) first
+vacuums `visible.chunk_search`, which brings BM25's word statistics up to date, so Keyword scores the chunks as they
+stand and its scores cannot shift mid-run. It then makes one untimed search with each pipeline, so no timed search pays for opening the connection or for reading from disk
 the tables the searches after it find in memory; the warm-up's cost is in the spend ledger and printed, not in any
 search's cost. Each brief then starts with the next pipeline in turn (D1 with Keyword, D2 with Vector, and so on), so
 no pipeline always runs right after the one that has just read the same tables. Latency leaves out what is not

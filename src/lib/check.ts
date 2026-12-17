@@ -106,17 +106,14 @@ async function checkNeon(db: Kysely<Database>): Promise<Outcome> {
   return { ok: true, detail: `${summary}, spend ledger ready` };
 }
 
-// A keyword search through the pipeline's own login. A database without lakebase_text cannot be
-// migrated, but the tests' stand-in for BM25 searches without it, so this asks for the extension too.
+// A keyword search through the pipeline's own login, once the BM25 migration has run.
 async function checkKeyword(pipeline: Kysely<Database>): Promise<Outcome> {
-  const { rows } = await sql<{ bm25: string | null; people: number }>`
-    select (select extversion from pg_extension where extname = 'lakebase_text') as bm25,
-      (select count(*)::int from visible.keyword_people('VP Engineering', null, 10)) as people
-  `.execute(pipeline);
-  const row = rows[0];
-  if (!row) throw new Error("the database returned no row");
-  if (row.bm25 === null) return { ok: false, detail: "lakebase_text is not installed, so there is no BM25: run pnpm db:migrate" };
-  return { ok: true, detail: `BM25 from lakebase_text ${row.bm25}; a search as bench_pipeline found ${row.people} people` };
+  const migrated = await sql<{ bm25: boolean }>`select to_regprocedure('visible.bm25_score(tsvector,tsvector)') is not null as bm25`.execute(pipeline);
+  if (!migrated.rows[0]?.bm25) return { ok: false, detail: "visible.bm25_score is missing: run pnpm db:migrate" };
+  const found = await sql<{ people: number }>`select count(*)::int as people from visible.keyword_people('VP Engineering', null, 10)`.execute(pipeline);
+  const people = found.rows[0]?.people ?? 0;
+  if (people === 0) return { ok: false, detail: "a search for VP Engineering as bench_pipeline found nobody: run pnpm generate" };
+  return { ok: true, detail: `BM25 search as bench_pipeline found ${people} people` };
 }
 
 type Http = (url: string, init: { method: "GET" | "POST"; headers: Record<string, string>; body?: unknown }) => Promise<unknown>;

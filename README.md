@@ -83,6 +83,8 @@ pnpm check                          # tests every provider and reports each as w
 ```
 
 `pnpm check` never prints a key. Hive has no free endpoint for checking a key, so it makes one tiny paid call there.
+It also runs a keyword search with BM25 through `PIPELINE_DATABASE_URL`, so it needs `pnpm db:logins` first, and
+passes only once `pnpm generate` has stored a firm with someone for it to find.
 Deploying to Vercel, with the variables the site needs, is in [docs/site.md](docs/site.md#deploying-on-vercel).
 
 **Checks.** `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm build`. The tests make no network calls: the

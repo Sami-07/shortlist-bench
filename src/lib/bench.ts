@@ -317,6 +317,11 @@ async function runSearches({ owner, pipeline, voyage, parse, checkers, hidden }:
       log(`Carrying on run ${id}: ${saved.length} of ${settings.briefs.length * pipelines.length} searches were saved before it stopped, costing ${usd(spent)}.`);
     }
 
+    // BM25's word statistics come from its index, which only a vacuum brings up to date, so
+    // without this Keyword could score with stale counts, or with counts that change mid-run when
+    // autovacuum runs. A vacuum cannot run inside a transaction; owner is a plain session here.
+    await sql`vacuum visible.chunk_search`.execute(owner);
+
     // One untimed search by each pipeline first, so no timed search pays for opening the
     // connection or for reading from disk tables that the next searches find in memory. A full
     // funnel checks only one person in it: that reads the record tables and caches the check's

@@ -444,7 +444,11 @@ migrations `0001` to `0016` were applied. Measured on 17 December 2026 unless a 
   which vacuum brings up to date. An index scan ordered by it stops at `lakebase_bm25.default_limit` texts (1,000 by
   default, 65,535 at most), so Keyword scores every text that shares a word with the query, found through the text
   index; on one sentence that was 36,852 texts, with the same scores as the index scan. `to_bm25query` names its type
-  without a schema, so `keyword_people` runs with `extensions` as its search path. The extension's functions need
+  without a schema, so `keyword_people` runs with `extensions` as its search path; that lets Postgres inline
+  `bm25_score` into the search, which took 0.18 seconds where setting the path on `bm25_score` instead took 0.28.
+  The stemmer keeps "VPs" as "vps", which no text holds, while "VP" is in 11,194 texts, so Keyword drops the plural s
+  after a word in capitals from the query. Its step that scores the texts is not materialized as in 0008: on Neon
+  that made no difference (0.19 to 0.20 seconds either way, the same top 200). The extension's functions need
   granting to the pipeline login, as 0002 revoked execute on everything this login creates.
 - **Keyword and Hybrid with BM25**, as the pipeline login in a transaction that was rolled back, for "VPs of
   Engineering at fintech companies in London", in the database only: Keyword's top 200 in 0.18 to 0.19 seconds, and
