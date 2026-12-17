@@ -5,7 +5,9 @@ import { LlmEvalsSummary } from "@/components/llm-evals";
 import { modelName } from "@/components/method-results";
 import { RecallCostChart } from "@/components/recall-cost-chart";
 import { ReviewDepthChart } from "@/components/review-depth-chart";
+import { CHECK_SETTINGS } from "@/lib/criteria-check";
 import { formatDate, formatLatency, formatUsd } from "@/lib/format";
+import { JEV_MODEL } from "@/lib/jev";
 import type { StoredJudge } from "@/lib/judge-score";
 import { PARSE_EFFORT, PARSE_MODEL } from "@/lib/funnel-criteria";
 import { pipelineLabel } from "@/lib/pipelines";
@@ -353,7 +355,7 @@ function MeasuringNotes({ view }: { view: View }) {
 }
 
 function WrongMatches({ accepted }: { accepted: NonNullable<View["accepted"]> }) {
-  const { label, totals, reasons, others } = accepted;
+  const { label, totals, reasons, checks, jevWrongInMisread } = accepted;
   const right = totals.accepted - totals.acceptedWrongly;
   const wrongShare = totals.acceptedWrongly / totals.accepted;
   const count = (value: number) => value.toLocaleString("en-US");
@@ -396,24 +398,77 @@ function WrongMatches({ accepted }: { accepted: NonNullable<View["accepted"]> })
           ))}
         </tbody>
       </table>
+      <WrongByCheck checks={checks} jevWrongInMisread={jevWrongInMisread} />
       <div className="mt-6 max-w-2xl space-y-2 leading-7 text-muted-foreground">
-        {totals.rightRead > 0 && (
-          <p>
-            The opposite mistake: of the {count(totals.rightRead)} right people it read, it turned down{" "}
-            {count(totals.rightTurnedDown)} ({formatPercent(totals.rightTurnedDown / totals.rightRead)}).
-          </p>
-        )}
-        {others.filter((other) => other.totals.accepted > 0).map((other) => (
-          <p key={other.label}>
-            {other.label} accepted {count(other.totals.accepted)}, and {count(other.totals.acceptedWrongly)} of them (
-            {formatPercent(other.totals.acceptedWrongly / other.totals.accepted)}) were wrong.
-          </p>
-        ))}
         <p>
           Fixing these is not in the scores above. Testing a fix needs a new test with new searches, because we have now
           seen this test&apos;s mistakes.
         </p>
       </div>
+    </>
+  );
+}
+
+// Each AI check's totals over the people it read, both kinds of mistake side by side. Jev's row is
+// no search method: it checked the people another check read, as its note says.
+function WrongByCheck({ checks, jevWrongInMisread }: Pick<NonNullable<View["accepted"]>, "checks" | "jevWrongInMisread">) {
+  const count = (value: number) => value.toLocaleString("en-US");
+  const jevCheck = checks.find((check) => check.model === JEV_MODEL);
+  const others = checks.filter((check) => check !== jevCheck);
+  const jev = jevCheck && {
+    totals: jevCheck.totals,
+    // Both sides of the trade, said only when the numbers show it.
+    trade:
+      others.every((other) => jevCheck.totals.acceptedWrongly < other.totals.acceptedWrongly) &&
+      others.every((other) => jevCheck.totals.rightTurnedDown > other.totals.rightTurnedDown),
+  };
+  const cell = "py-3 pl-4 text-right";
+  return (
+    <>
+      <p className="mt-8 max-w-2xl leading-7 text-muted-foreground">
+        Each AI check over the people it read: how many it accepted, how many of those were wrong, and how many right
+        people it turned down.
+      </p>
+      <div role="region" aria-label="Wrong matches by AI check" tabIndex={0} className="relative mt-4 max-w-2xl overflow-x-auto">
+        <table className="w-full text-sm">
+          <caption className="sr-only">Wrong matches and right people turned down, by AI check</caption>
+          <thead className="border-b text-muted-foreground">
+            <tr>
+              <th scope="col" className="sticky left-0 bg-background py-3 pr-4 text-left font-medium">AI check</th>
+              <th scope="col" className={`${cell} font-medium`}>Accepted</th>
+              <th scope="col" className={`${cell} font-medium`}>Wrong</th>
+              <th scope="col" className={`${cell} font-medium`}>Right people turned down</th>
+            </tr>
+          </thead>
+          <tbody className="tabular-nums">
+            {checks.map((check) => (
+              <tr key={check.model} className="border-b">
+                <th scope="row" className="sticky left-0 bg-background py-3 pr-4 text-left font-medium">{modelName(check.model)}</th>
+                <td className={cell}>{count(check.totals.accepted)}</td>
+                <td className={cell}>{count(check.totals.acceptedWrongly)}</td>
+                <td className={cell}>
+                  {count(check.totals.rightTurnedDown)} of {count(check.totals.rightRead)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {jev && (
+        <div className="mt-6 max-w-2xl space-y-2 leading-7 text-muted-foreground">
+          <p>
+            {modelName(JEV_MODEL)} was tried after the main test, on the same people {modelName(CHECK_SETTINGS.haiku.model)}
+            &apos;s check read, with the requirements Haiku&apos;s method read from each sentence. It is not a search
+            method and not one of the planned comparisons. DeepSeek read its own, slightly different set of people.
+          </p>
+          <p>
+            {jev.trade && `${modelName(JEV_MODEL)} accepted the fewest wrong people, but turned down the most right people.`}
+            {jevWrongInMisread !== null &&
+              ` ${count(jevWrongInMisread)} of its ${count(jev.totals.acceptedWrongly)} wrong are in the searches whose sentence Haiku's method misread, which Jev was given.`}{" "}
+            It also gives no quote from the record as proof, so a person cannot check why it said yes.
+          </p>
+        </div>
+      )}
     </>
   );
 }

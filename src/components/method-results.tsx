@@ -1,5 +1,6 @@
 import { CHECK_SETTINGS } from "@/lib/criteria-check";
 import { REVIEWS } from "@/lib/full-funnel";
+import { JEV_MODEL } from "@/lib/jev";
 import type { MethodRun } from "@/lib/method";
 import { NOTES_MODEL } from "@/lib/notes-hive";
 import { pipelineLabel } from "@/lib/pipelines";
@@ -10,6 +11,7 @@ const MODEL_NAMES = new Map<string, string>([
   [CHECK_SETTINGS.haiku.model, "Claude Haiku 5.5"],
   [CHECK_SETTINGS.sonnet.model, "Claude Sonnet 5.5"],
   [NOTES_MODEL, "DeepSeek V4.1 Flash"],
+  [JEV_MODEL, "Jev 1.16"],
 ]);
 export const modelName = (id: string) => MODEL_NAMES.get(id) ?? id;
 

@@ -12,7 +12,7 @@ import { PARSE_EFFORT, PARSE_MODEL, type Criterion, type QueryParser } from "./f
 import { HiveCheckSettings } from "./judge-hive";
 import { NOTES_MODEL } from "./notes-hive";
 import { isFullFunnel, isPipelineName, PIPELINE_NAMES, pipelineLabel, search, type FullFunnelName, type PipelineName } from "./pipelines";
-import { Accepted, Findings, ModelAgreement, Reading, rPrecision, type AcceptedReasons, type AcceptedTotals, type Finding } from "./results";
+import { Accepted, Findings, JevOnRun, ModelAgreement, Reading, rPrecision, type AcceptedReasons, type AcceptedTotals, type Finding } from "./results";
 import { CriteriaTruth, SearchDetail, type CheckedPerson } from "./search-detail";
 import { PROVIDER_CAP_USD, usd } from "./spend";
 import type { Voyage } from "./voyage";
@@ -86,6 +86,9 @@ const RunSettings = z.object({
   // Also saved by it: for each full funnel, which scored searches it read into exactly the right
   // must-haves (readExactly). Older runs have none.
   reading: Reading.optional(),
+  // Saved by pnpm jev --store: Jev 1.16's check of the people one full funnel's check read. Older
+  // runs have none.
+  jev: JevOnRun.optional(),
   // When the run was carried on after it stopped, once for each time.
   resumedAt: z.array(z.string()).default([]),
   // Voyage requests that got no answer, over every attempt at the run. Their cost is in the spend

@@ -148,11 +148,20 @@ export function signTest(firstBetter: number, secondBetter: number): number {
 // What any page showing the judge check must print beside it, stored with every judge.
 export const JUDGE_CHECK_MEANING =
   "Measured only on records that hold the answer, with people chosen because they meet or miss one criterion, so it is likely higher than in a real search. It is not the Results page's criteria-check accuracy. Nobody who meets a whole search is drawn, so the check does not measure how often a right person is wrongly rejected.";
+const NOTES_WRITER_CAVEAT =
+  "DeepSeek V4.1 Flash also wrote the notes the judges read, so it may find its own wording easier to read. Truth comes from the hidden facts, not the notes, so the scoring is not circular.";
 export const JUDGE_CHECK_CAVEATS = [
-  "DeepSeek V4.1 Flash also wrote the notes the judges read, so it may find its own wording easier to read. Truth comes from the hidden facts, not the notes, so the scoring is not circular.",
+  NOTES_WRITER_CAVEAT,
   "The criteria check's prompt was written from Haiku's own mistakes on the dev briefs, which may favour Haiku.",
   "Accuracy counts each criterion by itself, including on people who fail the search anyway. When none of a person's jobs meets every job criterion, the answer depends on which job the model judges them by.",
   "The count of near-misses let through, people who miss exactly one criterion but were passed on all three, was added after Sonnet's and DeepSeek's results had been seen.",
+];
+// Jev's in place of JUDGE_CHECK_CAVEATS: it reads questions written for it, not the criteria check's prompt.
+export const JEV_CHECK_CAVEATS = [
+  NOTES_WRITER_CAVEAT,
+  "Jev 1.16 only answers yes or no. Claude Sonnet 5.5, at high thinking, wrote its questions from each search before any Jev answer was seen, and code compared the years, required one job to meet every job requirement and combined the answers. So its row measures that whole set-up, not Jev alone. It gives no quote from the record as proof, so its yes cannot be checked.",
+  "The instructions Sonnet wrote these questions from held hints learned from earlier mistakes. The questions for the 30 test searches were written without them.",
+  "Accuracy counts each criterion by itself, including on people who fail the search anyway. When none of a person's jobs meets every job criterion, code judges the jobs that come closest, and a criterion they disagree on fails.",
 ];
 
 // What the judge check stores for each judge. thinking is its thinking or effort setting in words.
@@ -160,9 +169,11 @@ export const JUDGE_CHECK_CAVEATS = [
 // none of its pairs a verdict. latencyMs is the median and 90th percentile of live calls, and null
 // for the batch API, whose wait says nothing about a model's speed. comparisons holds this judge
 // against each other judge, on the same pairs. meaning and caveats are JUDGE_CHECK_MEANING and
-// JUDGE_CHECK_CAVEATS, kept with the numbers they qualify.
+// JUDGE_CHECK_CAVEATS, or JEV_CHECK_CAVEATS for Jev, kept with the numbers they qualify. Only Jev
+// has sameQuestions: another model given Jev's questions, its answers combined by the same code, and
+// Jev compared with it on the same pairs, to show how much of Jev's score comes from the questions.
 export const StoredJudge = z.object({
-  judge: z.enum(["haiku", "sonnet", "deepseek"]),
+  judge: z.enum(["haiku", "sonnet", "deepseek", "jev"]),
   model: z.string(),
   settings: z.record(z.string(), z.unknown()),
   thinking: z.string(),
@@ -174,6 +185,7 @@ export const StoredJudge = z.object({
   comparisons: z.record(z.string(), Comparison),
   meaning: z.string(),
   caveats: z.array(z.string()),
+  sameQuestions: z.object({ model: z.string(), thinking: z.string(), score: JudgeScore, comparison: Comparison }).optional(),
 });
 export type StoredJudge = z.infer<typeof StoredJudge>;
 

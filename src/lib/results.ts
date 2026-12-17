@@ -2,6 +2,7 @@ import { sql, type Kysely } from "kysely";
 import { z } from "zod";
 import type { PublishedRun } from "./bench";
 import type { SiteDatabase } from "./db";
+import { JEV_MODEL } from "./jev";
 import { signTest } from "./judge-score";
 import { pipelineLabel } from "./pipelines";
 
@@ -24,7 +25,7 @@ const count = z.number().int().min(0);
 // pnpm bench:publish counts it from the answer keys (docs/benchmark.md): those it accepted, by
 // passing every must-have, those of them not in the answer key, and the answer-key people it read
 // and did not accept.
-const AcceptedTotals = z.strictObject({
+export const AcceptedTotals = z.strictObject({
   searches: count,
   searchesNoneWrong: count,
   accepted: count,
@@ -48,6 +49,11 @@ export type AcceptedReasons = z.infer<typeof AcceptedReasons>;
 // exactly the right must-haves (readExactly in src/lib/bench.ts), saved when the run is published.
 export const Reading = z.record(z.string(), z.strictObject({ searches: count, misread: z.array(z.string()) }));
 export type Reading = z.infer<typeof Reading>;
+// Saved by pnpm jev --store (docs/jev-check.md): Jev 1.16's check of the people one full funnel's
+// check read, with that full funnel's criteria, counted like that full funnel's totals, and how many
+// it accepted wrongly in each search. It is no search method of its own.
+export const JevOnRun = z.strictObject({ pipeline: z.string(), totals: AcceptedTotals, wrongBySearch: z.record(z.string(), count) });
+export type JevOnRun = z.infer<typeof JevOnRun>;
 // Saved in the run's settings when it is published.
 export const Accepted = z.object({ totals: z.record(z.string(), AcceptedTotals), reasons: AcceptedReasons.nullable() });
 // The file pnpm bench:publish --findings reads: the findings alone, or with the reasons too.
@@ -220,14 +226,18 @@ export type ResultsView = {
   // 100. Null when the run did not save who was in reach, or its review was not adaptive.
   reach: { label: string; depth: number; right: number; inReach: number; found: number } | null;
   findings: Finding[] | null;
-  // How many people one full funnel's check accepted wrongly, and why, with the other full funnels'
-  // totals. Null unless the run was published with the reasons.
+  // How many people one full funnel's check accepted wrongly, and why. checks holds every full
+  // funnel's totals, then Jev's when the run saved it, each with the model that checked (its API
+  // id, or the method's name when the run did not save it); jevWrongInMisread is how many of Jev's
+  // wrong accepts were in searches whose sentence the full funnel it followed misread, null when
+  // the run did not save which. Null unless the run was published with the reasons.
   accepted: {
     pipeline: string;
     label: string;
     totals: AcceptedTotals;
     reasons: AcceptedReasons["reasons"];
-    others: { label: string; totals: AcceptedTotals }[];
+    checks: { model: string; totals: AcceptedTotals }[];
+    jevWrongInMisread: number | null;
   } | null;
   // How many scored searches each full funnel read into exactly the right must-haves, with the
   // sentences it misread, and, for two of them, the sign test over the searches only one misread.
@@ -402,14 +412,21 @@ function acceptedOf(run: PublishedRun): ResultsView["accepted"] {
   const reasons = saved?.reasons;
   const totals = reasons && saved.totals[reasons.pipeline];
   if (!saved || !reasons || !totals) return null;
+  const jev = run.settings.jev;
+  const misread = jev && run.settings.reading?.[jev.pipeline]?.misread;
   return {
     pipeline: reasons.pipeline,
     label: pipelineLabel(reasons.pipeline),
     totals,
     reasons: reasons.reasons,
-    others: Object.entries(saved.totals)
-      .filter(([pipeline]) => pipeline !== reasons.pipeline)
-      .map(([pipeline, others]) => ({ label: pipelineLabel(pipeline), totals: others })),
+    checks: [
+      ...Object.entries(saved.totals).map(([pipeline, checked]) => ({
+        model: run.settings.criteriaCheck?.pipelines[pipeline]?.model ?? pipelineLabel(pipeline),
+        totals: checked,
+      })),
+      ...(jev ? [{ model: JEV_MODEL, totals: jev.totals }] : []),
+    ],
+    jevWrongInMisread: jev && misread ? misread.reduce((sum, id) => sum + (jev.wrongBySearch[id] ?? 0), 0) : null,
   };
 }
 

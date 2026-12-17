@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { modelName } from "@/components/method-results";
+import { CHECK_SETTINGS } from "@/lib/criteria-check";
 import { formatLatency } from "@/lib/format";
 import { JUDGE_SEARCHES } from "@/lib/judge-searches";
 import type { Rate, StoredJudge } from "@/lib/judge-score";
@@ -33,6 +34,32 @@ function comparisonWords(judges: StoredJudge[]): string[] {
   );
 }
 
+// Jev answers questions written for it, so its row needs its set-up, its limit, and the same
+// questions answered by another model beside it.
+function JevNote({ jev }: { jev: StoredJudge }) {
+  const same = jev.sameQuestions;
+  const name = modelName(jev.model);
+  const sameName = same ? `${modelName(same.model)} given the same questions` : "";
+  return (
+    <>
+      <p>
+        {name} only answers yes or no, with a score. {modelName(CHECK_SETTINGS.sonnet.model)}, at high thinking, wrote its
+        questions from each search, and code compared the years and combined the answers. So its row measures that whole
+        set-up, not {name} alone.
+        {same &&
+          ` ${sameName} got ${outOf(same.score.accuracy)} right, wrongly said yes to ${count(same.score.falsePass.count)} and no to ${count(same.score.falseFail.count)}, so part of the gain is from the questions. ` +
+            (same.comparison.pValue >= 0.05
+              ? `${name} and ${sameName} are too close to call (${pValue(same.comparison.pValue)}).`
+              : `${same.comparison.difference > 0 ? name : sameName} got more right (${pValue(same.comparison.pValue)}).`)}
+      </p>
+      <p>
+        Its limit: it gives no quote from the record as proof, so a person cannot check why it said yes. The other models
+        must quote the record.
+      </p>
+    </>
+  );
+}
+
 function EvalsTable({ label, head, children }: { label: string; head: string[]; children: ReactNode }) {
   return (
     <div role="region" aria-label={label} tabIndex={0} className="relative mt-6 overflow-x-auto">
@@ -59,6 +86,7 @@ export function LlmEvalsSummary({ judges }: { judges: StoredJudge[] }) {
   const dearest = judges.toSorted((a, b) => b.costUsd - a.costUsd)[0];
   const dearestNotBetter = dearest && judges.length > 1 && judges.some((judge) => judge !== dearest && (judge.score.accuracy.value ?? 0) >= (dearest.score.accuracy.value ?? 0));
   const notesWriter = judges.find((judge) => judge.judge === "deepseek");
+  const jev = judges.find((judge) => judge.judge === "jev");
   return (
     <>
       <p className="max-w-2xl leading-7 text-muted-foreground">
@@ -86,6 +114,7 @@ export function LlmEvalsSummary({ judges }: { judges: StoredJudge[] }) {
         ))}
       </EvalsTable>
       <div className="mt-6 max-w-2xl space-y-2 leading-7 text-muted-foreground">
+        {jev && <JevNote jev={jev} />}
         {comparisonWords(judges).map((words) => (
           <p key={words}>{words}</p>
         ))}
@@ -122,6 +151,7 @@ function RateCell({ rate, counted = false }: { rate: Rate; counted?: boolean }) 
 }
 
 export function LlmEvalsDetail({ judges }: { judges: StoredJudge[] }) {
+  const jev = judges.find((judge) => judge.judge === "jev");
   // Every stored model carries the same words; they are printed once.
   const meanings = [...new Set(judges.map((judge) => judge.meaning))];
   const caveats = [...new Set(judges.flatMap((judge) => judge.caveats))];
@@ -130,7 +160,8 @@ export function LlmEvalsDetail({ judges }: { judges: StoredJudge[] }) {
       <p className="max-w-2xl leading-7 text-muted-foreground">
         The short version is on the{" "}
         <Link href="/results" className="text-primary underline-offset-4 hover:underline">Results page</Link>. Here each
-        model used the AI check&apos;s own instructions, and each share has its 95% range.
+        model{jev ? ` but ${modelName(jev.model)}` : ""} used the AI check&apos;s own instructions, and each share has its 95% range.
+        {jev && ` ${modelName(jev.model)} answered yes-or-no questions written for each search, as the caveats below say.`}
       </p>
       <EvalsTable
         label="LLM evals with ranges"
