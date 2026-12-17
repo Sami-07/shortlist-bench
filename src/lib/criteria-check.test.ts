@@ -216,6 +216,31 @@ describe("the live checker", () => {
     expect(most).toBe(25);
   });
 
+  it("waits out a 429 for too many requests in flight, which comes with no retry-after, and leaves the wait out of the call's latency", async () => {
+    let now = 0;
+    const waits: number[] = [];
+    let attempts = 0;
+    const fetch: typeof globalThis.fetch = async () => {
+      now += 300;
+      if (++attempts > 2) return ok();
+      // As the API answered on 2026-12-17.
+      const message = "Number of concurrent requests across all models has exceeded your organization's limit. Wait for in-flight requests to complete and retry.";
+      return new Response(JSON.stringify({ type: "error", error: { type: "rate_limit_error", message } }), { status: 429 });
+    };
+    const sleep = async (ms: number) => {
+      waits.push(ms);
+      now += ms;
+    };
+    const job = { name: "check-test", budgetUsd: 1, log: () => {} };
+    const checker = liveChecker({ fetch, apiKey: "k", ledger, job, settings: CHECK_SETTINGS.haiku, clock: () => now, sleep });
+
+    const run = await checker.check("VPs at logistics companies", criteria, [record(1)]);
+
+    expect(run.checks.map((check) => check.outcome)).toEqual(["checked"]);
+    expect(waits).toEqual([1000, 2000]);
+    expect(run.calls.map((call) => [call.latencyMs, call.excludedMs])).toEqual([[300, 3600]]);
+  });
+
   it("stops the search on an error answer or a bug, which would come again for everyone, rather than reporting one person as failed", async () => {
     const job = { name: "check-test", budgetUsd: 1, log: () => {} };
     const answering = (person3: () => Response): typeof globalThis.fetch => async (_input, init) => (String(init?.body).includes("Person 3") ? person3() : ok());
