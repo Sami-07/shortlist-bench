@@ -152,7 +152,10 @@ export type ReviewDepthView = {
 
 // One of the four comparisons fixed in docs/test-plan.md before the test run: the first's score
 // minus the second's on each scored brief. Left out, with the reason, when the run lacks a number.
-export type Comparison = { title: string; metric: string; question: string } & (
+// id names what the comparison asks, for a page that quotes one: what the criteria check adds, what
+// splitting the brief into criteria adds, what reading past the first 50 adds, and which checker is better.
+type About = { id: "check" | "criteria" | "depth" | "checker"; title: string; metric: string; question: string };
+export type Comparison = About & (
   | { missing: string }
   | {
       differences: { briefId: string; difference: number }[];
@@ -261,6 +264,7 @@ export function shapeResults(run: PublishedRun, extras: RunExtras): ResultsView 
   const comparisons = [
     compare(
       {
+        id: "check",
         title: `${pipelineLabel("full_funnel_haiku")}, adaptive review, against ${pipelineLabel("funnel")}`,
         metric: recall,
         question: "What checking people one by one with an LLM adds.",
@@ -271,6 +275,7 @@ export function shapeResults(run: PublishedRun, extras: RunExtras): ResultsView 
     ),
     compare(
       {
+        id: "criteria",
         title: `${pipelineLabel("funnel")} against ${pipelineLabel("hybrid")}`,
         metric: recall,
         question: "What breaking the brief into criteria adds. The funnel was tuned on the dev briefs, Hybrid hardly at all.",
@@ -281,6 +286,7 @@ export function shapeResults(run: PublishedRun, extras: RunExtras): ResultsView 
     ),
     compare(
       {
+        id: "depth",
         title: `${pipelineLabel("full_funnel_haiku")}: adaptive review against the fixed review of the first 50`,
         metric: "R-precision",
         question: "What reading past the first 50 people adds, with the same order and the same verdicts.",
@@ -292,7 +298,8 @@ export function shapeResults(run: PublishedRun, extras: RunExtras): ResultsView 
   ];
   // Each full funnel's own row is its adaptive review's in a run that reviewed adaptively. A run
   // made before the DeepSeek full funnel, or without it, says this comparison was not run.
-  const checkers = {
+  const checkers: About = {
+    id: "checker",
     title: `${pipelineLabel("full_funnel_deepseek")} against ${pipelineLabel("full_funnel_haiku")}, both with adaptive review`,
     metric: "R-precision",
     question:
@@ -350,7 +357,7 @@ const INTERVAL_BRIEFS = 30;
 
 type Side = { name: string; score: (briefId: string) => number | null };
 
-function compare(about: { title: string; metric: string; question: string }, briefIds: string[], first: Side, second: Side): Comparison {
+function compare(about: About, briefIds: string[], first: Side, second: Side): Comparison {
   const differences = [];
   for (const briefId of briefIds) {
     const a = first.score(briefId);

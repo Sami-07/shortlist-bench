@@ -19,8 +19,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="en" className={`${geist.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col">
         <header className="mx-auto w-full max-w-5xl px-5 sm:px-8">
-          <nav aria-label="Pages" className="flex items-center gap-4 border-b py-4 text-sm sm:gap-6">
-            <span className="font-semibold">Shortlist Bench</span>
+          {/* On a phone the site's name takes its own line, so the five links fit beneath it. */}
+          <nav aria-label="Pages" className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b py-4 text-sm sm:gap-x-6">
+            <span className="w-full font-semibold sm:w-auto">Shortlist Bench</span>
+            <Link href="/tldr" className="text-muted-foreground hover:text-foreground">
+              TL;DR
+            </Link>
             <Link href="/" className="text-muted-foreground hover:text-foreground">
               Results
             </Link>

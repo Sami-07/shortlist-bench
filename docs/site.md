@@ -1,6 +1,6 @@
 # The site
 
-The Results, Method, Misses and Search pages, live search with access links, and how the site is deployed.
+The TL;DR, Results, Method, Misses and Search pages, live search with access links, and how the site is deployed.
 
 ## Search page
 
