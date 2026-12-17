@@ -3,5 +3,6 @@
   "regions": ["fra1"],
   "functions": {
     "src/app/api/search/route.ts": { "supportsCancellation": true }
-  }
+  },
+  "crons": [{ "path": "/api/keep-awake", "schedule": "0 6 * * *" }]
 }
