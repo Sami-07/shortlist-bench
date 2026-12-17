@@ -90,6 +90,14 @@ describe("the criteria check by batch", () => {
     expect(lines).toEqual([succeeded("D7-1"), { custom_id: "D7-2", result: { type: "expired" } }]);
   });
 
+  it("fails, so passes nothing, a request the batch's results leave out", async () => {
+    const deps = { fetch: fakeBatches().fetch, apiKey: "k", ledger, job, settings: CHECK_SETTINGS.haiku, statePath: join(folder, "state.json"), sleep: async () => {} };
+
+    const done = await batchCheck(deps, [item(1), item(2), item(3)]);
+
+    expect(done.checks.get("D7-3")).toEqual({ personId: 3, outcome: "failed", problem: "the batch returned no result for it", results: [] });
+  });
+
   it("keeps waiting for the batch when a look at it gets no answer", async () => {
     const api = fakeBatches();
     let lost = false;

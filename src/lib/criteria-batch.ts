@@ -55,8 +55,15 @@ const ResultLine = z.object({
   ]),
 });
 
+// The most a batch of these checks can cost, which it reserves before it is sent. Errored, canceled
+// and expired requests are not billed, so it is every request at its most, at the batch price.
+export function maxBatchCostUsd(settings: CheckSettings, items: BatchItem[]): number {
+  return items.reduce((sum, item) => sum + maxCheckCostUsd(settings, checkRequest(settings, item.query, item.criteria, item.record), "batch"), 0);
+}
+
 // Checks everyone in one batch and returns each person's check by customId, and one call per
-// answered request with latency 0: a batch's wait is not a search's latency.
+// answered request with latency 0: a batch's wait is not a search's latency. A request the batch
+// did not answer comes back as a failed check, which passes nothing.
 export async function batchCheck(deps: BatchDeps, items: BatchItem[]): Promise<{ checks: Map<string, PersonCheck>; calls: ProviderCall[] }> {
   const { settings, job } = deps;
   const sleep = deps.sleep ?? wait;
@@ -66,12 +73,7 @@ export async function batchCheck(deps: BatchDeps, items: BatchItem[]): Promise<{
   const requests = items.map((item) => ({ custom_id: item.customId, params: checkRequest(settings, item.query, item.criteria, item.record) }));
   const body = JSON.stringify({ requests });
   const requestsHash = createHash("sha256").update(body).digest("hex");
-  // Errored, canceled and expired requests are not billed, so the batch costs at most this.
-  const ledgerSpec = {
-    provider: "anthropic" as const,
-    model: settings.model,
-    maxCostUsd: requests.reduce((sum, request) => sum + maxCheckCostUsd(settings, request.params, "batch"), 0),
-  };
+  const ledgerSpec = { provider: "anthropic" as const, model: settings.model, maxCostUsd: maxBatchCostUsd(settings, items) };
 
   let state = await readState(deps.statePath);
   if (state && state.requestsHash !== requestsHash) throw new Error(`${deps.statePath} belongs to a different batch: use another job name`);
@@ -145,6 +147,9 @@ export async function batchCheck(deps: BatchDeps, items: BatchItem[]): Promise<{
     costUsd += cost;
     calls.push(usageCall(settings.model, result.message.usage, cost, 0));
     checks.set(custom_id, readCheckReply(result.message, item.criteria, item.record));
+  }
+  for (const item of items) {
+    if (!checks.has(item.customId)) checks.set(item.customId, { personId: item.record.personId, outcome: "failed", problem: "the batch returned no result for it", results: [] });
   }
   if (!state.settled) {
     await settleSpend(deps.ledger, job, ledgerSpec, state.reservationId, costUsd);
