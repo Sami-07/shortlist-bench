@@ -54,8 +54,8 @@ import { randomFor, zip, type Random } from "./random";
 // 3. Slates. Each past search contacts more people than it places, and narrows at every stage.
 
 // Companies and past searches are fixed universes, the same at every firm size.
-const COMPANY_COUNT = 3000;
-const SEARCH_COUNT = 300;
+export const COMPANY_COUNT = 3000;
+export const SEARCH_COUNT = 300;
 // The size of the full firm. A smaller firm is its first people.
 export const FULL_SIZE = 20_000;
 const FIRST_SEARCH_YEAR = 2014;

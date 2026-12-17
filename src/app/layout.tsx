@@ -30,6 +30,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <Link href="/misses" className="text-muted-foreground hover:text-foreground">
               Misses
             </Link>
+            <Link href="/method" className="text-muted-foreground hover:text-foreground">
+              Method
+            </Link>
           </nav>
         </header>
         {children}

@@ -55,11 +55,11 @@ export type VisiblePerson = {
 };
 
 // Shares of company records whose funding stage, ownership or revenue band the CRM is missing.
-const MISSING_STAGE_RATE = 0.2;
-const MISSING_OWNERSHIP_RATE = 0.1;
-const MISSING_REVENUE_RATE = 0.25;
+export const MISSING_STAGE_RATE = 0.2;
+export const MISSING_OWNERSHIP_RATE = 0.1;
+export const MISSING_REVENUE_RATE = 0.25;
 
-const TITLE_VARIANT_RATE = 0.5;
+export const TITLE_VARIANT_RATE = 0.5;
 // A profile is stale when the person's newest seat is missing from it. A recent move is far more
 // likely to be missing, so the chance is high for a seat started since STALE_RECENT_FROM.
 const STALE_RECENT_RATE = 0.34;
