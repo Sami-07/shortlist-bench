@@ -167,7 +167,10 @@ try {
       saved && completionProblem(saved.settings) === null
         ? `Complete it by batch, after seeing the cost with: pnpm bench:complete ${runId} --plan --budget D`
         : `Publish it, if it is a whole test run, with: pnpm bench:publish ${runId}`;
-    console.log(`Saved run ${runId}. The bench job has spent ${usd(await jobSpentUsd(owner, job.name))} in all. ${next}`);
+    console.log(
+      `Saved run ${runId}. Voyage's ledger job, ${job.name}, has spent ${usd(await jobSpentUsd(owner, job.name))} in all, over every run; ` +
+        `parsing is under ${parseJob.name} and the checks under ${checkJob.name}. ${next}`,
+    );
     if (!missesSaved) process.exitCode = 1;
   }
 } finally {

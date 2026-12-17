@@ -39,19 +39,39 @@ export function meanUsage(calls: ProviderCall[]): AnthropicUsage {
   };
 }
 
-// How many times a Haiku check's cost a Sonnet check costs, and where that comes from: what each
-// model really spent on the same calls of the stored judge check, both by batch, or failing that
-// Haiku's tokens at Sonnet's price, which is likely low, as Sonnet thinks at more length.
+// How many times a Haiku check's cost a Sonnet check costs, and where that comes from. Two stored
+// sources: what each model really spent on the same calls of the stored judge check, both by batch,
+// and what Sonnet's own full funnel checks cost by batch in completed runs; with both, the dearer,
+// so the budget is not short. Failing both, Haiku's tokens at Sonnet's price, which is likely low,
+// as Sonnet thinks at more length.
 export async function sonnetPerHaiku(owner: Kysely<Database>, haikuUsage: AnthropicUsage): Promise<{ ratio: number; source: string }> {
+  const haikuBatchUsd = anthropicCostUsd(CHECK_SETTINGS.haiku.model, haikuUsage, "batch");
+  const sources: { ratio: number; source: string }[] = [];
   const judges = (await owner.selectFrom("bench.judge_check").select("result").execute()).map((row) => StoredJudge.parse(row.result));
   const haiku = judges.find((judge) => judge.model === CHECK_SETTINGS.haiku.model && judge.latencyMs === null);
   const sonnet = judges.find((judge) => judge.model === CHECK_SETTINGS.sonnet.model && judge.latencyMs === null);
   if (haiku && sonnet && haiku.calls === sonnet.calls && haiku.costUsd > 0) {
     const ratio = sonnet.costUsd / haiku.costUsd;
-    return { ratio, source: `${ratio.toFixed(1)} times Haiku's, as in the stored judge check, where both checked the same ${sonnet.calls} calls by batch` };
+    sources.push({ ratio, source: `${ratio.toFixed(1)} times Haiku's, as in the stored judge check, where both checked the same ${sonnet.calls} calls by batch` });
   }
-  const ratio = anthropicCostUsd(CHECK_SETTINGS.sonnet.model, haikuUsage, "batch") / anthropicCostUsd(CHECK_SETTINGS.haiku.model, haikuUsage, "batch");
-  return { ratio, source: "at Haiku's tokens at Sonnet's price, likely low, as no judge check by batch is stored" };
+  const sonnetRows = await owner
+    .selectFrom("bench.result")
+    .innerJoin("bench.run", "bench.run.id", "bench.result.run_id")
+    .select(["bench.result.usage", "bench.run.settings"])
+    .where("bench.result.pipeline", "=", "full_funnel_sonnet")
+    .where("bench.run.status", "=", "finished")
+    .execute();
+  const sonnetChecks = sonnetRows
+    .filter((row) => z.object({ batchPipelines: z.array(z.string()).default([]) }).parse(row.settings).batchPipelines.includes("full_funnel_sonnet"))
+    .flatMap((row) => splitCalls(z.array(ProviderCall).parse(row.usage)).checks);
+  if (sonnetChecks.length > 0 && haikuBatchUsd > 0) {
+    const perCheck = mean(sonnetChecks.map((call) => call.costUsd));
+    sources.push({ ratio: perCheck / haikuBatchUsd, source: `${usd(perCheck)} a check, as Sonnet's ${sonnetChecks.length} full funnel checks by batch in stored runs cost` });
+  }
+  const dearest = sources.toSorted((a, b) => b.ratio - a.ratio)[0];
+  if (dearest) return sources.length > 1 ? { ...dearest, source: `the dearer of two stored sources, ${dearest.source}` } : dearest;
+  const ratio = anthropicCostUsd(CHECK_SETTINGS.sonnet.model, haikuUsage, "batch") / haikuBatchUsd;
+  return { ratio, source: "at Haiku's tokens at Sonnet's price, likely low, as nothing Sonnet spent by batch is stored" };
 }
 
 type Spread = { expected: number; most: number };
