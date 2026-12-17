@@ -403,7 +403,7 @@ index with the name as a phrase matched profiles too, and joining to `visible.ch
 text: 78 to 110 MB from an idle database on the local copy, for companies of one industry up to every company.
 `chunk_note_words`, a text index over notes alone, finds the notes holding every word of the name (`plainto_tsquery`)
 before the whole-word pattern checks the name as before: the same notes for each of the copy's 3,000 companies, 23 to
-52 MB read once and none after, and 2.6 to 3.3 times faster from an idle database. No query uses it until the funnel's note seats do.
+52 MB read once and none after, and 2.6 to 3.3 times faster from an idle database. The funnel's note seats use it.
 
 Storage added by the migration, on the local copy (the real database held 324 MB before it):
 
