@@ -2,11 +2,25 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Kysely } from "kysely";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { batchCheck, type BatchItem } from "./criteria-batch";
 import { CHECK_SETTINGS } from "./criteria-check";
 import type { Database } from "./db";
 import { openTestDatabase } from "./test-database";
+
+// Lets a test cut a file write half way, as a process killed mid-write or a full disk would.
+const cut = vi.hoisted(() => ({ when: null as ((path: string, data: string) => boolean) | null }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  const writeFile: typeof fs.writeFile = async (path, data, options) => {
+    if (typeof data === "string" && cut.when?.(String(path), data)) {
+      await fs.writeFile(path, data.slice(0, data.length / 2));
+      throw new Error("The disk filled up");
+    }
+    return fs.writeFile(path, data, options);
+  };
+  return { ...fs, writeFile };
+});
 
 const item = (personId: number): BatchItem => ({
   customId: `D7-${personId}`,
@@ -29,7 +43,7 @@ const succeeded = (customId: string) => ({
 const counts = { processing: 0, succeeded: 1, errored: 0, canceled: 0, expired: 1 };
 
 // Stands in for the Message Batches API: the batch is in progress at its first look, then ended.
-const fakeBatches = () => {
+const fakeBatches = (lines: unknown[] = [succeeded("D7-1"), { custom_id: "D7-2", result: { type: "expired" } }]) => {
   const calls: string[] = [];
   let looks = 0;
   const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -40,7 +54,7 @@ const fakeBatches = () => {
       looks++;
       return Response.json({ id: "msgbatch_1", processing_status: looks > 1 ? "ended" : "in_progress", request_counts: counts, results_url: "https://api.anthropic.com/v1/messages/batches/msgbatch_1/results" });
     }
-    return new Response([succeeded("D7-1"), { custom_id: "D7-2", result: { type: "expired" } }].map((line) => JSON.stringify(line)).join("\n"));
+    return new Response(lines.map((line) => JSON.stringify(line)).join("\n"));
   };
   return { fetch, calls };
 };
@@ -53,6 +67,7 @@ describe("the criteria check by batch", () => {
     folder = await mkdtemp(join(tmpdir(), "batch-"));
   });
   afterEach(async () => {
+    cut.when = null;
     await ledger.destroy();
     await rm(folder, { recursive: true });
   });
@@ -67,8 +82,9 @@ describe("the criteria check by batch", () => {
 
     expect(first.checks.get("D7-1")).toMatchObject({ personId: 1, outcome: "checked", results: [{ pass: true, source: { kind: "profile" } }] });
     expect(first.checks.get("D7-2")).toEqual({ personId: 2, outcome: "failed", problem: "the batch request expired", results: [] });
+    expect(first.unanswered).toEqual(["D7-2"]);
     const cost = (800 * 0.1 + 1200 * 0.01 + 200 * 0.5) / 2 / 1e6;
-    expect(first.calls).toEqual([expect.objectContaining({ inputTokens: 2000, outputTokens: 200, cacheReadTokens: 1200, latencyMs: 0 })]);
+    expect(first.calls).toEqual([expect.objectContaining({ personId: 1, inputTokens: 2000, outputTokens: 200, cacheReadTokens: 1200, latencyMs: 0 })]);
     expect(first.calls[0]?.costUsd).toBeCloseTo(cost, 12);
     expect(await spend()).toEqual([{ cost_usd: expect.closeTo(cost, 12), settled_at: expect.any(Date) }]);
 
@@ -96,6 +112,40 @@ describe("the criteria check by batch", () => {
     const done = await batchCheck(deps, [item(1), item(2), item(3)]);
 
     expect(done.checks.get("D7-3")).toEqual({ personId: 3, outcome: "failed", problem: "the batch returned no result for it", results: [] });
+    expect(done.unanswered).toEqual(["D7-2", "D7-3"]);
+  });
+
+  it("settles a batch that answers an id it was not asked, or one id twice, counting each billed request once", async () => {
+    const cost = (800 * 0.1 + 1200 * 0.01 + 200 * 0.5) / 2 / 1e6;
+    const api = fakeBatches([succeeded("D7-1"), succeeded("D7-1"), succeeded("D7-9"), succeeded("D7-2")]);
+    const logged: string[] = [];
+    const deps = { fetch: api.fetch, apiKey: "k", ledger, job: { ...job, log: (line: string) => void logged.push(line) }, settings: CHECK_SETTINGS.haiku, statePath: join(folder, "state.json"), sleep: async () => {} };
+
+    const done = await batchCheck(deps, [item(1), item(2)]);
+
+    expect([...done.checks.keys()]).toEqual(["D7-1", "D7-2"]);
+    expect(done.calls.map((call) => call.personId)).toEqual([1, 2]);
+    // The stray answer was billed, so it is counted in the ledger, but read for nobody.
+    expect(await spend()).toEqual([{ cost_usd: expect.closeTo(3 * cost, 12), settled_at: expect.any(Date) }]);
+    expect(logged).toEqual(expect.arrayContaining([
+      "Batch msgbatch_1 answered D7-1 a second time: that answer is left out.",
+      "Batch msgbatch_1 answered D7-9, which it was not asked: its cost is counted, its answer left out.",
+    ]));
+  });
+
+  it("keeps its last saved state whole when a write to it is cut half way", async () => {
+    const api = fakeBatches();
+    const statePath = join(folder, "state.json");
+    const deps = { fetch: api.fetch, apiKey: "k", ledger, job, settings: CHECK_SETTINGS.haiku, statePath, sleep: async () => {} };
+    cut.when = (_path, data) => data.includes('"settled": true');
+
+    await expect(batchCheck(deps, [item(1), item(2)])).rejects.toThrow("The disk filled up");
+    cut.when = null;
+    const done = await batchCheck(deps, [item(1), item(2)]);
+
+    expect(done.checks.get("D7-1")).toMatchObject({ outcome: "checked" });
+    expect(api.calls.filter((call) => call.startsWith("POST"))).toHaveLength(1);
+    expect(await spend()).toHaveLength(1);
   });
 
   it("keeps waiting for the batch when a look at it gets no answer", async () => {

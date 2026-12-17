@@ -19,6 +19,9 @@ export const ProviderCall = z.object({
   costUsd: z.number(),
   latencyMs: z.number(),
   excludedMs: z.number(),
+  // The person a criteria check's call was about, so a review of some of them can be costed.
+  // Other calls, and checks saved before it was kept, have none.
+  personId: z.number().optional(),
 });
 export type ProviderCall = z.infer<typeof ProviderCall>;
 

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Kysely } from "kysely";
 import { z } from "zod";
@@ -35,8 +35,16 @@ export type BatchDeps = {
   sleep?: (ms: number) => Promise<void>;
 };
 
-const BatchState = z.object({ requestsHash: z.string(), reservationId: z.number(), batchId: z.string().nullable(), settled: z.boolean() });
-type BatchState = z.infer<typeof BatchState>;
+// unanswered, saved once the batch is settled, holds the requests it did not answer: errored,
+// canceled, expired or left out. Files saved before it was kept have none.
+const BatchState = z.object({
+  requestsHash: z.string(),
+  reservationId: z.number(),
+  batchId: z.string().nullable(),
+  settled: z.boolean(),
+  unanswered: z.array(z.string()).optional(),
+});
+export type BatchState = z.infer<typeof BatchState>;
 
 const BatchStatus = z.object({
   id: z.string(),
@@ -61,10 +69,13 @@ export function maxBatchCostUsd(settings: CheckSettings, items: BatchItem[]): nu
   return items.reduce((sum, item) => sum + maxCheckCostUsd(settings, checkRequest(settings, item.query, item.criteria, item.record), "batch"), 0);
 }
 
-// Checks everyone in one batch and returns each person's check by customId, and one call per
-// answered request with latency 0: a batch's wait is not a search's latency. A request the batch
-// did not answer comes back as a failed check, which passes nothing.
-export async function batchCheck(deps: BatchDeps, items: BatchItem[]): Promise<{ checks: Map<string, PersonCheck>; calls: ProviderCall[] }> {
+// Checks everyone in one batch and returns each person's check by customId, one call per answered
+// request with latency 0 (a batch's wait is not a search's latency), and the customIds of the
+// requests it did not answer. Those also come back as failed checks, which pass nothing.
+export async function batchCheck(
+  deps: BatchDeps,
+  items: BatchItem[],
+): Promise<{ checks: Map<string, PersonCheck>; calls: ProviderCall[]; unanswered: string[] }> {
   const { settings, job } = deps;
   const sleep = deps.sleep ?? wait;
   const headers = { "x-api-key": deps.apiKey, "anthropic-version": ANTHROPIC_VERSION };
@@ -75,7 +86,7 @@ export async function batchCheck(deps: BatchDeps, items: BatchItem[]): Promise<{
   const requestsHash = createHash("sha256").update(body).digest("hex");
   const ledgerSpec = { provider: "anthropic" as const, model: settings.model, maxCostUsd: maxBatchCostUsd(settings, items) };
 
-  let state = await readState(deps.statePath);
+  let state = await readBatchState(deps.statePath);
   if (state && state.requestsHash !== requestsHash) throw new Error(`${deps.statePath} belongs to a different batch: use another job name`);
   if (state?.batchId === null) {
     throw new Error(`A batch for ${job.name} may have been created without its id being saved. Look for it in the Console, then delete ${deps.statePath}.`);
@@ -132,33 +143,46 @@ export async function batchCheck(deps: BatchDeps, items: BatchItem[]): Promise<{
 
   const byId = new Map(items.map((item) => [item.customId, item]));
   const checks = new Map<string, PersonCheck>();
+  const answered = new Set<string>();
   const calls: ProviderCall[] = [];
   let costUsd = 0;
   const lines = results.text.split("\n").filter((line) => line.trim() !== "");
+  // Neither a stray answer nor a second one stops the batch from being settled: either would stop
+  // it on every run. A stray one was billed, so its cost is counted.
   for (const line of lines) {
     const { custom_id, result } = ResultLine.parse(JSON.parse(line));
     const item = byId.get(custom_id);
-    if (!item) throw new Error(`Batch ${batchId} answered ${custom_id}, which it was not asked`);
+    if (checks.has(custom_id)) {
+      job.log(`Batch ${batchId} answered ${custom_id} a second time: that answer is left out.`);
+      continue;
+    }
+    const cost = result.type === "succeeded" ? anthropicCostUsd(settings.model, result.message.usage, "batch") : 0;
+    costUsd += cost;
+    if (!item) {
+      job.log(`Batch ${batchId} answered ${custom_id}, which it was not asked: its cost is counted, its answer left out.`);
+      continue;
+    }
     if (result.type !== "succeeded") {
       checks.set(custom_id, { personId: item.record.personId, outcome: "failed", problem: `the batch request ${result.type}`, results: [] });
       continue;
     }
-    const cost = anthropicCostUsd(settings.model, result.message.usage, "batch");
-    costUsd += cost;
-    calls.push(usageCall(settings.model, result.message.usage, cost, 0));
+    answered.add(custom_id);
+    calls.push({ ...usageCall(settings.model, result.message.usage, cost, 0), personId: item.record.personId });
     checks.set(custom_id, readCheckReply(result.message, item.criteria, item.record));
   }
+  const unanswered = items.filter((item) => !answered.has(item.customId)).map((item) => item.customId);
   for (const item of items) {
     if (!checks.has(item.customId)) checks.set(item.customId, { personId: item.record.personId, outcome: "failed", problem: "the batch returned no result for it", results: [] });
   }
   if (!state.settled) {
     await settleSpend(deps.ledger, job, ledgerSpec, state.reservationId, costUsd);
-    await writeState(deps.statePath, { ...state, settled: true });
+    await writeState(deps.statePath, { ...state, settled: true, unanswered });
   }
-  return { checks, calls };
+  return { checks, calls, unanswered };
 }
 
-async function readState(path: string): Promise<BatchState | null> {
+// A batch's saved state, or null when it has none.
+export async function readBatchState(path: string): Promise<BatchState | null> {
   const text = await readFile(path, "utf8").catch((error: unknown) => {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
     throw error;
@@ -166,7 +190,10 @@ async function readState(path: string): Promise<BatchState | null> {
   return text === null ? null : BatchState.parse(JSON.parse(text));
 }
 
+// Written whole to a file beside it, then renamed over it, so a write cut half way leaves the last
+// state as it was, batch id included.
 async function writeState(path: string, state: BatchState): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, JSON.stringify(state, null, 2));
+  await writeFile(`${path}.tmp`, JSON.stringify(state, null, 2));
+  await rename(`${path}.tmp`, path);
 }

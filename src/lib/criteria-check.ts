@@ -275,7 +275,11 @@ export function liveChecker(deps: LiveCheckerDeps): CriteriaChecker {
             const { message, latencyMs } = await sendCheck(deps, clock, request);
             const callCostUsd = anthropicCostUsd(settings.model, message.usage, "standard");
             costUsd += callCostUsd;
-            const call = { ...usageCall(settings.model, message.usage, callCostUsd, latencyMs), excludedMs: clock() - callStarted - latencyMs };
+            const call = {
+              ...usageCall(settings.model, message.usage, callCostUsd, latencyMs),
+              excludedMs: clock() - callStarted - latencyMs,
+              personId: record.personId,
+            };
             calls.push(call);
             excludedMs += call.excludedMs;
             check = readCheckReply(message, criteria, record);
