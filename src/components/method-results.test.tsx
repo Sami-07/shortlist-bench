@@ -47,6 +47,18 @@ describe("the LLM evals in full", () => {
     expect(shown).toContain("Batch");
     expect(shown.match(/Measured only on records that hold the answer\./g)).toHaveLength(1);
     expect(shown.match(/DeepSeek also wrote the notes\./g)).toHaveLength(1);
+
+    // Jev's set-up in full, the same questions given to Haiku, and every pair's p-value.
+    const comparison = (difference: number, pValue: number) => ({ calls: 158, pairs: 474, difference, firstBetter: 0, secondBetter: 0, pValue });
+    const sameQuestions = { model: "claude-haiku-5-5", thinking: "adaptive thinking at medium effort", score: { ...judge("haiku", "claude-haiku-5-5").score, accuracy: rate(461, 474, 0.93, 0.99), falsePass: rate(0, 236, 0, 0.03) }, comparison: comparison(0.013, 0.125) };
+    const jev = { ...judge("jev", "jev-1.16.0"), thinking: "none", comparisons: {}, sameQuestions };
+    const haiku = { ...judge("haiku", "claude-haiku-5-5"), comparisons: { jev: comparison(-0.021, 0.021) } };
+    const withJev = text(renderToStaticMarkup(<LlmEvalsDetail judges={[haiku, jev]} />));
+    expect(withJev).toContain("Here each model but Jev 1.16 used the AI check's own instructions");
+    expect(withJev).toContain("Claude Sonnet 5.5, at high thinking, wrote its questions from each search");
+    expect(withJev).toContain("Claude Haiku 5.5 given the same questions got 461 of 474 right, wrongly said yes to 0 and no to 13");
+    expect(withJev).toContain("Jev 1.16 and Claude Haiku 5.5 given the same questions are too close to call (p = 0.13).");
+    expect(withJev).toContain("Jev 1.16 got more right than Claude Haiku 5.5 (p = 0.021).");
   });
 });
 

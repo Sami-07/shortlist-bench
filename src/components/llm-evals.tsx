@@ -19,8 +19,12 @@ const thinkingLevel = (judge: StoredJudge) => /at (\w+) effort/.exec(judge.think
 const cell = "py-3 pl-4 text-right";
 const firstCell = "sticky left-0 bg-background py-3 pr-4 text-left font-medium";
 
-// What the stored comparisons support, each pair once: a gap that could be chance, or which model
-// got more right. A p-value under 0.05 counts as clear.
+// Most right answers first.
+const byRight = (judges: StoredJudge[]) => judges.toSorted((a, b) => b.score.accuracy.count - a.score.accuracy.count);
+const list = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
+// Every stored pair once, each a gap that could be chance or which model got more right. A p-value
+// under 0.05 counts as more right.
 function comparisonWords(judges: StoredJudge[]): string[] {
   const nameOf = (judge: string) => modelName(judges.find((known) => known.judge === judge)?.model ?? judge);
   return judges.flatMap((judge) =>
@@ -34,8 +38,26 @@ function comparisonWords(judges: StoredJudge[]): string[] {
   );
 }
 
-// Jev answers questions written for it, so its row needs its set-up, its limit, and the same
-// questions answered by another model beside it.
+// The model with the most right answers, against each other stored model: too close to call, or
+// more right by the sign test (p under 0.05).
+function leaderWords(judges: StoredJudge[]): string | null {
+  const [leader, ...others] = byRight(judges);
+  if (!leader || others.length === 0) return null;
+  const versus = others.flatMap((other) => {
+    const comparison = leader.comparisons[other.judge];
+    return comparison ? [{ name: modelName(other.model), close: comparison.pValue >= 0.05 }] : [];
+  });
+  const close = versus.filter((other) => other.close).map((other) => other.name);
+  const beaten = versus.filter((other) => !other.close).map((other) => other.name);
+  const parts = [
+    ...(close.length > 0 ? [`is too close to call against ${list(close)}`] : []),
+    ...(beaten.length > 0 ? [`got more right than ${list(beaten)} (sign test, p under 0.05)`] : []),
+  ];
+  return `${modelName(leader.model)} got the most right.${parts.length > 0 ? ` It ${parts.join(", and ")}.` : ""}`;
+}
+
+// Jev's set-up in full: who wrote its questions, the same questions given to another model, and
+// its limit.
 function JevNote({ jev }: { jev: StoredJudge }) {
   const same = jev.sameQuestions;
   const name = modelName(jev.model);
@@ -99,7 +121,7 @@ export function LlmEvalsSummary({ judges }: { judges: StoredJudge[] }) {
         label="How often each AI model answered right"
         head={["Model", "Thinking", "Right answers", "Wrongly said yes", "Wrongly said no", "Accepted though one requirement is missed"]}
       >
-        {judges.map((judge) => (
+        {byRight(judges).map((judge) => (
           <tr key={judge.judge} className="border-b">
             <th scope="row" className={firstCell}>{modelName(judge.model)}</th>
             <td className={cell}>{thinkingLevel(judge)}</td>
@@ -114,10 +136,16 @@ export function LlmEvalsSummary({ judges }: { judges: StoredJudge[] }) {
         ))}
       </EvalsTable>
       <div className="mt-6 max-w-2xl space-y-2 leading-7 text-muted-foreground">
-        {jev && <JevNote jev={jev} />}
-        {comparisonWords(judges).map((words) => (
-          <p key={words}>{words}</p>
-        ))}
+        {leaderWords(judges) && <p>{leaderWords(judges)}</p>}
+        {jev && (
+          <p>
+            {modelName(jev.model)} only answers yes or no. {modelName(CHECK_SETTINGS.sonnet.model)} wrote its questions and
+            code compared the years, so its row scores that whole set-up
+            {jev.sameQuestions &&
+              `; ${modelName(jev.sameQuestions.model)} given the same questions got ${count(jev.sameQuestions.score.accuracy.count)}`}
+            . It gives no quote, so a person cannot check why it said yes.
+          </p>
+        )}
         {dearest && dearestNotBetter && (
           <p>
             {modelName(dearest.model)}, at {thinkingLevel(dearest)} thinking, cost the most and did not do better.
@@ -167,7 +195,7 @@ export function LlmEvalsDetail({ judges }: { judges: StoredJudge[] }) {
         label="LLM evals with ranges"
         head={["Model", "Right answers", "Accepted though one requirement is missed", "Wrongly said yes", "Wrongly said no", "No answer", "How it ran"]}
       >
-        {judges.map(({ judge, model, thinking, score, latencyMs }) => (
+        {byRight(judges).map(({ judge, model, thinking, score, latencyMs }) => (
           <tr key={judge} className="border-b">
             <th scope="row" className={firstCell}>
               {modelName(model)}
@@ -184,6 +212,12 @@ export function LlmEvalsDetail({ judges }: { judges: StoredJudge[] }) {
           </tr>
         ))}
       </EvalsTable>
+      <div className="mt-6 max-w-2xl space-y-2 leading-7 text-muted-foreground">
+        {jev && <JevNote jev={jev} />}
+        {comparisonWords(judges).map((words) => (
+          <p key={words}>{words}</p>
+        ))}
+      </div>
       <div className="mt-6 max-w-2xl space-y-2 text-sm leading-6 text-muted-foreground">
         <p>
           One requirement missed: the person misses exactly one of a search&apos;s three requirements, and the model said

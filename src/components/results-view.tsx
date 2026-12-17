@@ -5,7 +5,6 @@ import { LlmEvalsSummary } from "@/components/llm-evals";
 import { modelName } from "@/components/method-results";
 import { RecallCostChart } from "@/components/recall-cost-chart";
 import { ReviewDepthChart } from "@/components/review-depth-chart";
-import { CHECK_SETTINGS } from "@/lib/criteria-check";
 import { formatDate, formatLatency, formatUsd } from "@/lib/format";
 import { JEV_MODEL } from "@/lib/jev";
 import type { StoredJudge } from "@/lib/judge-score";
@@ -363,9 +362,11 @@ function WrongMatches({ accepted }: { accepted: NonNullable<View["accepted"]> })
     <>
       <p className="max-w-2xl leading-7 text-muted-foreground">
         Across the {totals.searches} test searches, {label} accepted {count(totals.accepted)} people as matches.{" "}
-        {count(right)} were right and {count(totals.acceptedWrongly)} were not: {formatPercent(wrongShare)}, about 1 in{" "}
-        {Math.round(1 / wrongShare)}. In {totals.searchesNoneWrong} of the {totals.searches} searches, nobody was wrongly
-        accepted.
+        {typeof totals.averageRightShare === "number" &&
+          `In an average search, ${formatPercent(totals.averageRightShare)} of the people it accepted were right. `}
+        Counting everyone from all {totals.searches} searches together, it was {formatPercent(1 - wrongShare)}:{" "}
+        {count(right)} right and {count(totals.acceptedWrongly)} wrong. In {totals.searchesNoneWrong} of the{" "}
+        {totals.searches} searches, nobody was wrongly accepted.
       </p>
       <div
         role="img"
@@ -445,7 +446,9 @@ function WrongByCheck({ checks, jevWrongInMisread }: Pick<NonNullable<View["acce
               <tr key={check.model} className="border-b">
                 <th scope="row" className="sticky left-0 bg-background py-3 pr-4 text-left font-medium">{modelName(check.model)}</th>
                 <td className={cell}>{count(check.totals.accepted)}</td>
-                <td className={cell}>{count(check.totals.acceptedWrongly)}</td>
+                <td className={cell}>
+                  {count(check.totals.acceptedWrongly)} ({formatPercent(check.totals.acceptedWrongly / check.totals.accepted)})
+                </td>
                 <td className={cell}>
                   {count(check.totals.rightTurnedDown)} of {count(check.totals.rightRead)}
                 </td>
@@ -457,15 +460,13 @@ function WrongByCheck({ checks, jevWrongInMisread }: Pick<NonNullable<View["acce
       {jev && (
         <div className="mt-6 max-w-2xl space-y-2 leading-7 text-muted-foreground">
           <p>
-            {modelName(JEV_MODEL)} was tried after the main test, on the same people {modelName(CHECK_SETTINGS.haiku.model)}
-            &apos;s check read, with the requirements Haiku&apos;s method read from each sentence. It is not a search
-            method and not one of the planned comparisons. DeepSeek read its own, slightly different set of people.
+            {jev.trade && `${modelName(JEV_MODEL)} accepted the fewest wrong people but turned down the most right people. `}
+            {jevWrongInMisread !== null &&
+              `${jevWrongInMisread >= 0.9 * jev.totals.acceptedWrongly ? `Nearly all its wrong ones (${count(jevWrongInMisread)} of ${count(jev.totals.acceptedWrongly)})` : `${count(jevWrongInMisread)} of its ${count(jev.totals.acceptedWrongly)} wrong ones`} come from sentences Haiku's method misread.`}
           </p>
           <p>
-            {jev.trade && `${modelName(JEV_MODEL)} accepted the fewest wrong people, but turned down the most right people.`}
-            {jevWrongInMisread !== null &&
-              ` ${count(jevWrongInMisread)} of its ${count(jev.totals.acceptedWrongly)} wrong are in the searches whose sentence Haiku's method misread, which Jev was given.`}{" "}
-            It also gives no quote from the record as proof, so a person cannot check why it said yes.
+            {modelName(JEV_MODEL)} was tried after the main test on the people Haiku read, so it is not a search method
+            here. DeepSeek read a slightly different set of people.
           </p>
         </div>
       )}

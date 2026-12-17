@@ -221,7 +221,7 @@ describe("the Results page", () => {
 
   it("shows how many matches were wrong, and why, only when the run was published with the reasons", () => {
     const run = runOf(["keyword", "full_funnel_haiku", "full_funnel_deepseek"]);
-    const totals = { searches: 30, searchesNoneWrong: 17, accepted: 1291, acceptedWrongly: 286, rightRead: 1034, rightTurnedDown: 29 };
+    const totals = { searches: 30, searchesNoneWrong: 17, accepted: 1291, acceptedWrongly: 286, rightRead: 1034, rightTurnedDown: 29, averageRightShare: 0.9 };
     const deepseek = { ...totals, accepted: 1298, acceptedWrongly: 230, rightRead: 1087, rightTurnedDown: 19, searchesNoneWrong: 21 };
     const reasons = [
       { what: "Vague words.", people: 209 },
@@ -233,13 +233,13 @@ describe("the Results page", () => {
     const shown = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
     expect(headings(html)).toContain("How many matches were wrong");
     expect(shown).toContain(
-      "Across the 30 test searches, Criteria search + AI check (Claude Haiku) accepted 1,291 people as matches. 1,005 were right and 286 were not: 22%, about 1 in 5. " +
-        "In 17 of the 30 searches, nobody was wrongly accepted.",
+      "Across the 30 test searches, Criteria search + AI check (Claude Haiku) accepted 1,291 people as matches. In an average search, 90% of the people it accepted were right. " +
+        "Counting everyone from all 30 searches together, it was 78%: 1,005 right and 286 wrong. In 17 of the 30 searches, nobody was wrongly accepted.",
     );
     expect(html).toContain('aria-label="1,005 right and 286 wrong, out of 1,291 accepted."');
     expect(shown).toContain("What went wrong People Vague words. 209 Too senior. 77");
     expect(shown).toContain(
-      "AI check Accepted Wrong Right people turned down Criteria search + AI check (Claude Haiku) 1,291 286 29 of 1,034 Criteria search + AI check (DeepSeek) 1,298 230 19 of 1,087",
+      "AI check Accepted Wrong Right people turned down Criteria search + AI check (Claude Haiku) 1,291 286 (22%) 29 of 1,034 Criteria search + AI check (DeepSeek) 1,298 230 (18%) 19 of 1,087",
     );
     expect(shown).not.toContain("Jev");
     expect(shown).toContain("Fixing these is not in the scores above.");
@@ -256,11 +256,11 @@ describe("the Results page", () => {
     const reading = { full_funnel_haiku: { searches: 30, misread: ["T2", "T4", "T26"] } };
     const settings = { ...run.settings, criteriaCheck, reading, jev, accepted: { totals: { full_funnel_haiku: totals, full_funnel_deepseek: deepseek }, reasons: { pipeline: "full_funnel_haiku", reasons } } };
     const withJev = render({ ...run, settings }, noExtras).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replaceAll("&#x27;", "'");
-    expect(withJev).toContain("Claude Haiku 5.5 1,291 286 29 of 1,034 DeepSeek V4.1 Flash 1,298 230 19 of 1,087 Jev 1.16 1,202 212 44 of 1,034");
-    expect(withJev).toContain("It is not a search method and not one of the planned comparisons.");
-    expect(withJev).toContain("Jev 1.16 accepted the fewest wrong people, but turned down the most right people.");
-    expect(withJev).toContain("209 of its 212 wrong are in the searches whose sentence Haiku's method misread");
-    expect(withJev).toContain("no quote from the record as proof");
+    expect(withJev).toContain("Claude Haiku 5.5 1,291 286 (22%) 29 of 1,034 DeepSeek V4.1 Flash 1,298 230 (18%) 19 of 1,087 Jev 1.16 1,202 212 (18%) 44 of 1,034");
+    expect(withJev).toContain(
+      "Jev 1.16 accepted the fewest wrong people but turned down the most right people. Nearly all its wrong ones (209 of 212) come from sentences Haiku's method misread.",
+    );
+    expect(withJev).toContain("Jev 1.16 was tried after the main test on the people Haiku read, so it is not a search method here.");
 
     expect(headings(withAccepted({ totals: { full_funnel_haiku: totals }, reasons: null }))).not.toContain("How many matches were wrong");
     expect(headings(render(run, noExtras))).not.toContain("How many matches were wrong");
@@ -290,9 +290,8 @@ describe("the Results page", () => {
     expect(three).toContain("DeepSeek V4.1 Flash high 464 of 474 (98%) 10 of 236 0 of 238 2 of 80");
     expect(three).toContain("Claude Haiku 5.5 medium 457 of 474 (96%)");
     expect(three).toContain("Claude Sonnet 5.5 medium 441 of 474 (93%)");
-    expect(three).toContain("DeepSeek V4.1 Flash and Claude Haiku 5.5 are too close to call (p = 0.33).");
-    expect(three).toContain("DeepSeek V4.1 Flash got more right than Claude Sonnet 5.5 (p = 0.0015).");
-    expect(three).toContain("Claude Haiku 5.5 and Claude Sonnet 5.5 are too close to call (p = 0.052).");
+    expect(three).toContain("DeepSeek V4.1 Flash got the most right. It is too close to call against Claude Haiku 5.5, and got more right than Claude Sonnet 5.5 (sign test, p under 0.05).");
+    expect(three).not.toContain("p = 0.052");
     expect(three).toContain("Claude Sonnet 5.5, at medium thinking, cost the most and did not do better.");
     expect(three).toContain("DeepSeek V4.1 Flash also wrote the recruiter notes, so it may find them easier to read. The 14 searches behind the questions were written by AI.");
 
@@ -300,15 +299,16 @@ describe("the Results page", () => {
 
     // Jev's row reads "none" for thinking, and its set-up, the same questions given to Haiku, and its limit are said.
     const sameQuestions = { model: "claude-haiku-5-5", thinking: "adaptive thinking at medium effort", score: { ...judge("haiku", "claude-haiku-5-5", "", 461, 0, {}).score, falseFail: rate(13, 238), falsePass: rate(0, 236) }, comparison: comparison(0.013, 0.125) };
-    const jev = { ...judge("jev", "jev-1.16.0", "none", 467, 0.007, { haiku: comparison(0.021, 0.021) }), sameQuestions };
+    const jev = { ...judge("jev", "jev-1.16.0", "none", 467, 0.007, { deepseek: comparison(0.006, 0.61), haiku: comparison(0.021, 0.021) }), sameQuestions };
     const four = shown([...judges.map((one) => (one.judge === "haiku" ? { ...one, comparisons: { ...one.comparisons, jev: comparison(-0.021, 0.021) } } : one)), jev]);
     expect(four).toContain("Jev 1.16 none 467 of 474 (99%)");
-    expect(four).toContain("Jev 1.16 only answers yes or no, with a score. Claude Sonnet 5.5, at high thinking, wrote its questions from each search");
-    expect(four).toContain("So its row measures that whole set-up, not Jev 1.16 alone.");
-    expect(four).toContain("Claude Haiku 5.5 given the same questions got 461 of 474 right, wrongly said yes to 0 and no to 13, so part of the gain is from the questions.");
-    expect(four).toContain("Jev 1.16 and Claude Haiku 5.5 given the same questions are too close to call (p = 0.13).");
-    expect(four).toContain("it gives no quote from the record as proof");
-    expect(four).toContain("Jev 1.16 got more right than Claude Haiku 5.5 (p = 0.021).");
+    expect(four.indexOf("Jev 1.16 none")).toBeLessThan(four.indexOf("DeepSeek V4.1 Flash high"));
+    expect(four).toContain("Jev 1.16 got the most right. It is too close to call against DeepSeek V4.1 Flash, and got more right than Claude Haiku 5.5 (sign test, p under 0.05).");
+    expect(four).toContain(
+      "Jev 1.16 only answers yes or no. Claude Sonnet 5.5 wrote its questions and code compared the years, so its row scores that whole set-up; " +
+        "Claude Haiku 5.5 given the same questions got 461. It gives no quote, so a person cannot check why it said yes.",
+    );
+    expect(four).not.toContain("p = 0.13");
 
     const one = shown([judge("haiku", "claude-haiku-5-5", "adaptive thinking at medium effort", 457, 0.04, {})]);
     expect(one).toContain("Claude Haiku 5.5 medium 457 of 474");
