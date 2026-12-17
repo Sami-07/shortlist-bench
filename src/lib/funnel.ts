@@ -88,7 +88,8 @@ export async function funnel(
   const merged = await timed(deps.clock, async () => {
     // 3. Merge the lanes into one pool. A must-have about the firm's own past searches can be met
     // only by someone the firm has a past-search entry for, and those entries are the firm's own
-    // complete records, so everyone else leaves the pool.
+    // complete records, so everyone else leaves the pool. The parser writes a search for people
+    // with no such entry ("never contacted by us") as other, so it keeps everyone.
     let pool = mergeLanes(structured.value.found, notes.value, settings);
     if (pool.length > 0 && structured.value.criteria.some((criterion) => criterion.field === "past_search" && criterion.mustHave)) {
       const searched = await db

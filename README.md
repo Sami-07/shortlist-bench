@@ -345,7 +345,9 @@ right people in the top 10 and 30 as the reranker's order did, for one paid call
 3. **Merge.** Reciprocal rank fusion: the notes lane adds 1 / (60 + rank) for each person it found and the
    structured lane twice that, since it matched the seat on the CRM's own fields. Someone both lanes found ranks
    above someone only one found at the same place. The best 500 form the **pool**. When a past search is a
-   must-have, only people with a past-search line stay in it: the firm's past searches are its own complete record.
+   must-have, only people with a past-search line stay in it: the firm's past searches are its own complete record. The
+   parser writes a search for people the firm never had in a past search ("never contacted by us") as `other`, not as
+   a past search, so it keeps everyone.
    The result also says which people each lane found, which the Misses page uses to tell a person a hard filter
    excluded.
 

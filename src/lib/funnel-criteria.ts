@@ -115,7 +115,7 @@ Other fields:
 - availability: one of ${list(AVAILABILITIES)}, only when the search says how actively the person is looking for a new job. Being open to moving somewhere is relocation, not availability.
 - pay: the pay the person expects, in the search's words.
 - next_role: the job the person wants next, as a level and a function, such as "C-level Product".
-- past_search: one candidacy in the firm's own past searches, as one phrase: the kind of search, how far the person got (contacted, screened, interviewed, shortlisted, finalist or placed, where reaching a stage includes going further), whether they were placed, and why not when the search says. With no kind of search given, any past search counts. The seat a past search was filling describes that search, not the person's own job: write it only in past_search, and use the seat fields only for the person's own job.
+- past_search: one candidacy in the firm's own past searches, as one phrase: the kind of search, how far the person got (contacted, screened, interviewed, shortlisted, finalist or placed, where reaching a stage includes going further), whether they were placed, and why not when the search says. With no kind of search given, any past search counts. The seat a past search was filling describes that search, not the person's own job: write it only in past_search, and use the seat fields only for the person's own job. A condition that the person has no such candidacy, such as never having been contacted by the firm, is not a candidacy: write it as other.
 - other: anything else the search requires, in its words.
 
 Write each condition once, and do not add conditions the search does not state.
