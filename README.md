@@ -1,9 +1,9 @@
 # Shortlist Bench
 
 A test of how well search methods find the right people in an executive search firm's own records. It runs on a
-made-up firm of 20,000 people where the facts about each person are known, so every method can be scored exactly:
+synthetic firm of 20,000 people where the facts about each person are known, so every method can be scored exactly:
 how many of the people who truly fit a recruiter's search it finds, how fast and at what cost. All people and
-companies in it are made up.
+companies in it are synthetic.
 
 **Live site: [bench.abdulsami.dev](https://bench.abdulsami.dev)**: a two-minute summary, the full results and example
 searches, with who each method missed and how it was all made. Live search needs an access link.
@@ -31,7 +31,7 @@ Of the four comparisons [fixed before the run](docs/test-plan.md), two are clear
 be chance: splitting the search into criteria beats hybrid search on right people found, and reading until people
 stop fitting beats checking only the first 50 on right people at the top. Two are too close to call: whether the AI
 check finds more of the right people, and whether DeepSeek checks better than Haiku. Criteria search was tuned on ten
-practice searches and the other methods hardly at all, and the firm is made up, so these scores show how the methods
+practice searches and the other methods hardly at all, and the firm is synthetic, so these scores show how the methods
 compare here, not what they would score on a real firm's data.
 
 Of the 1,291 people the Claude Haiku AI check accepted, 286 (22%) were not right, most of them from two searches whose
