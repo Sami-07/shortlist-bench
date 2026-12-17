@@ -168,6 +168,18 @@ describe("the Results page", () => {
     expect(html).not.toContain("Sonnet");
   });
 
+  it("says under the table that DeepSeek wrote the notes it reads, and how many of its searches ran at once after the others", () => {
+    const run = runOf(["keyword", "full_funnel_haiku", "full_funnel_deepseek"]);
+    const parallel = render({ ...run, settings: { ...run.settings, deepseekAtOnce: 3 } }, noExtras);
+    expect(parallel).toContain("its checker, DeepSeek V4.1 Flash, also wrote the recruiter notes it reads.");
+    expect(parallel).toContain(
+      "The other pipelines ran one search at a time, with nothing beside them. Full funnel (DeepSeek) ran its searches afterwards, 3 at a time, so its latency was measured under that load.",
+    );
+    // A run saved before searches ran at once says nothing of it.
+    expect(render(run, noExtras)).not.toContain("ran afterwards");
+    expect(render(runOf(["keyword"]), noExtras)).not.toContain("recruiter notes it reads");
+  });
+
   it("says plainly that the fourth comparison was not run on a run that holds Sonnet rather than DeepSeek", () => {
     const html = render(runOf(["keyword", "funnel", "hybrid", "full_funnel_haiku", "full_funnel_sonnet"]), noExtras);
     expect(html.match(/<li class="grid/g)).toHaveLength(4);

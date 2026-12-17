@@ -77,6 +77,9 @@ const RunSettings = z.object({
   rightInReach: z.record(z.string(), z.record(z.string(), z.number())).optional(),
   // The chunks and embeddings the run searched, as dataHash gives them. Older runs have none.
   data: z.string().nullable().default(null),
+  // How many DeepSeek full funnel searches ran at once, after every other search, when the run
+  // includes it. Older runs ran every search one at a time.
+  deepseekAtOnce: z.number().optional(),
   // When the run was carried on after it stopped, once for each time.
   resumedAt: z.array(z.string()).default([]),
   // Voyage requests that got no answer, over every attempt at the run. Their cost is in the spend
@@ -106,6 +109,8 @@ const BENCH_LOCK = 51_840;
 export const WARM_UP_QUERY = "an experienced leader open to a new role";
 // A full funnel's warm-up checks one person.
 export const WARM_UP_REVIEW: Review = { pageSize: 1, emptyPages: 1, depth: 1 };
+// How many of the DeepSeek full funnel's searches run at once, after every other search.
+export const DEEPSEEK_AT_ONCE = 3;
 
 // Runs every brief through every pipeline and saves the scored run. Pipelines search with their
 // own connection; the answer keys are read and the scores written with the owner's. A run limited
@@ -133,6 +138,7 @@ export async function runBenchmark(connections: Connections, plan: BenchmarkPlan
       briefs: plan.briefs.map(({ id, set, family, sentence }) => ({ id, set, family, sentence })),
       ...(usesFunnel(plan.pipelines) ? { funnel: funnelSettings() } : {}),
       ...criteriaCheckSettings(plan.pipelines, connections, plan.review ?? REVIEWS.adaptive),
+      ...(plan.pipelines.includes("full_funnel_deepseek") ? { deepseekAtOnce: DEEPSEEK_AT_ONCE } : {}),
       batchPipelines: [],
       data: await dataHash(owner),
       resumedAt: [],
@@ -305,7 +311,8 @@ export async function answerKey(owner: Kysely<Database>, briefId: string, people
 
 // Runs each search of the run that has no saved result yet, saving its scores as soon as it
 // returns, then marks the run finished. A run that stops part way is marked failed and keeps what
-// it saved. Either way the run records how many Voyage requests got no answer.
+// it saved. Either way the run records how many Voyage requests got no answer. owner is the locked
+// session, which Kysely hands one query at a time, so DeepSeek's queries on it queue, never overlap.
 async function runSearches({ owner, pipeline, voyage, parse, checkers, hidden }: Connections, id: number, settings: RunSettings, log: (line: string) => void): Promise<void> {
   const { people } = settings;
   const review = settings.criteriaCheck && savedReview(settings.criteriaCheck);
@@ -344,61 +351,86 @@ async function runSearches({ owner, pipeline, voyage, parse, checkers, hidden }:
     }
     log(`Warmed up with one untimed search by each pipeline, costing ${usd(warmUpCost)}; that is in the spend ledger, not in the run total.`);
 
+    // Each brief starts with the next pipeline, so no pipeline always runs right after the same
+    // other one, finding in memory what that one read.
+    const searches: { brief: RunSettings["briefs"][number]; key: number[]; name: PipelineName }[] = [];
     for (const [place, brief] of settings.briefs.entries()) {
       const key = await answerKey(owner, brief.id, people);
       if (key.length === 0) throw new Error(`Brief ${brief.id} has no answer key: run pnpm generate with this brief`);
       keys.set(brief.id, key);
-      // Each brief starts with the next pipeline, so no pipeline always runs right after the same
-      // other one, finding in memory what that one read.
       const first = place % pipelines.length;
       for (const name of [...pipelines.slice(first), ...pipelines.slice(0, first)]) {
-        if (done.has(`${brief.id} ${name}`)) continue;
-        const request = { pipeline: name, query: brief.sentence, limit: DEPTH, review, ...(people === null ? {} : { people }) };
-        const result = await search(pipeline, request, { voyage, parse, checkers });
-        const ranking = result.people.map((person) => person.personId);
-        const scores = {
-          found_in_top_100: foundIn(100, ranking, key),
-          recall_at_100: recallAt(100, ranking, key),
-          precision_at_10: precisionAt(10, ranking, key),
-          precision_at_30: precisionAt(30, ranking, key),
-        };
-        // The scorer reads hidden facts; the pipeline that made the detail never could.
-        let truth: CriteriaTruth | null = null;
-        if (result.detail && facts && result.detail.checked.length > 0) {
-          const rule = BRIEFS.find((known) => known.id === brief.id)?.rule;
-          if (!rule) throw new Error(`Brief ${brief.id} is not in this code's briefs`);
-          truth = searchTruth(result.detail, rule, facts);
-        }
-        await owner
-          .insertInto("bench.result")
-          .values({
-            run_id: id,
-            brief_id: brief.id,
-            pipeline: name,
-            answer_key_size: key.length,
-            ...scores,
-            latency_ms: result.latencyMs,
-            cost_usd: result.usage.costUsd,
-            usage: JSON.stringify(result.usage.calls),
-            ranked_person_ids: ranking,
-            // Parsed on the way in, so only the shape the site reads is ever stored.
-            detail: result.detail ? JSON.stringify(SearchDetail.parse(result.detail)) : null,
-            criteria_truth: truth ? JSON.stringify(CriteriaTruth.parse(truth)) : null,
-            r_precision: result.detail?.reachable && review ? wholeRPrecision(result.detail, review, key) : rPrecision(ranking, key),
-            // The Haiku full funnel's recall by review depth is saved by pnpm bench:complete, once
-            // the people past where its review stopped have been checked too.
-          })
-          .execute();
-        const tokens = result.usage.calls.reduce((sum, call) => sum + call.inputTokens + call.outputTokens, 0);
-        spent += result.usage.costUsd;
-        log(
-          `${brief.id} ${pipelineLabel(name)}: answer key ${key.length}, recall in top 100 ${percent(scores.recall_at_100)}, ` +
-            `precision in top 10 ${percent(scores.precision_at_10)}, in top 30 ${percent(scores.precision_at_30)}, ` +
-            `${result.latencyMs.toFixed(0)} ms, ${tokens} tokens, ${usd(result.usage.costUsd)}; run total ${usd(spent)}`,
-        );
-        if (result.detail && truth) log(`  ${checkSummary(result.detail, truth)}`);
+        if (!done.has(`${brief.id} ${name}`)) searches.push({ brief, key, name });
       }
     }
+
+    const runSearch = async ({ brief, key, name }: (typeof searches)[number]) => {
+      const request = { pipeline: name, query: brief.sentence, limit: DEPTH, review, ...(people === null ? {} : { people }) };
+      const result = await search(pipeline, request, { voyage, parse, checkers });
+      const ranking = result.people.map((person) => person.personId);
+      const scores = {
+        found_in_top_100: foundIn(100, ranking, key),
+        recall_at_100: recallAt(100, ranking, key),
+        precision_at_10: precisionAt(10, ranking, key),
+        precision_at_30: precisionAt(30, ranking, key),
+      };
+      // The scorer reads hidden facts; the pipeline that made the detail never could.
+      let truth: CriteriaTruth | null = null;
+      if (result.detail && facts && result.detail.checked.length > 0) {
+        const rule = BRIEFS.find((known) => known.id === brief.id)?.rule;
+        if (!rule) throw new Error(`Brief ${brief.id} is not in this code's briefs`);
+        truth = searchTruth(result.detail, rule, facts);
+      }
+      await owner
+        .insertInto("bench.result")
+        .values({
+          run_id: id,
+          brief_id: brief.id,
+          pipeline: name,
+          answer_key_size: key.length,
+          ...scores,
+          latency_ms: result.latencyMs,
+          cost_usd: result.usage.costUsd,
+          usage: JSON.stringify(result.usage.calls),
+          ranked_person_ids: ranking,
+          // Parsed on the way in, so only the shape the site reads is ever stored.
+          detail: result.detail ? JSON.stringify(SearchDetail.parse(result.detail)) : null,
+          criteria_truth: truth ? JSON.stringify(CriteriaTruth.parse(truth)) : null,
+          r_precision: result.detail?.reachable && review ? wholeRPrecision(result.detail, review, key) : rPrecision(ranking, key),
+          // The Haiku full funnel's recall by review depth is saved by pnpm bench:complete, once
+          // the people past where its review stopped have been checked too.
+        })
+        .execute();
+      const tokens = result.usage.calls.reduce((sum, call) => sum + call.inputTokens + call.outputTokens, 0);
+      spent += result.usage.costUsd;
+      log(
+        `${brief.id} ${pipelineLabel(name)}: answer key ${key.length}, recall in top 100 ${percent(scores.recall_at_100)}, ` +
+          `precision in top 10 ${percent(scores.precision_at_10)}, in top 30 ${percent(scores.precision_at_30)}, ` +
+          `${result.latencyMs.toFixed(0)} ms, ${tokens} tokens, ${usd(result.usage.costUsd)}; run total ${usd(spent)}`,
+      );
+      if (result.detail && truth) log(`  ${checkSummary(result.detail, truth)}`);
+    };
+
+    // DeepSeek's searches go last: each starts with a retrieval and record reads on the same
+    // database, which beside the others would skew their latency. Then they wait on Hive nearly all
+    // their time, so DEEPSEEK_AT_ONCE run at once. After a failure none starts; those in flight
+    // finish, and are saved if they complete, before the first error is thrown.
+    for (const next of searches.filter(({ name }) => name !== "full_funnel_deepseek")) await runSearch(next);
+    const deepseek = searches.filter(({ name }) => name === "full_funnel_deepseek");
+    const errors: unknown[] = [];
+    const lane = async () => {
+      while (errors.length === 0) {
+        const next = deepseek.shift();
+        if (!next) return;
+        try {
+          await runSearch(next);
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: DEEPSEEK_AT_ONCE }, lane));
+    if (errors.length > 0) throw errors[0];
 
     // The run's agreement with the hidden facts, per full funnel, and the answer-key people each
     // review could reach, over every search it saved, including those saved before a stop.

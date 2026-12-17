@@ -1,6 +1,6 @@
 import { sql, type Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { foundIn, precisionAt, publishRun, readPublishedRun, recallAt, readRun, resumeBenchmark, runBenchmark, WHOLE_RUN, wholeRPrecision } from "./bench";
+import { foundIn, precisionAt, publishRun, readPublishedRun, recallAt, readRun, resumeBenchmark, runBenchmark, WARM_UP_QUERY, WHOLE_RUN, wholeRPrecision } from "./bench";
 import { BRIEFS, type Brief } from "./briefs";
 import { CHECK_SETTINGS, type CriteriaChecker } from "./criteria-check";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
@@ -11,7 +11,7 @@ import { FUNNEL_SETTINGS } from "./funnel";
 import type { QueryParser } from "./funnel-criteria";
 import { HIVE_CHECK_SETTINGS, hiveChecker } from "./judge-hive";
 import { NOTES_MODEL, openHive } from "./notes-hive";
-import { PIPELINE_NAMES } from "./pipelines";
+import { PIPELINE_NAMES, pipelineLabel, type FullFunnelName } from "./pipelines";
 import { readRunExtras } from "./results";
 import { CriteriaTruth, SearchDetail } from "./search-detail";
 import { openTestDatabases } from "../test-helpers/test-database";
@@ -444,11 +444,23 @@ describe("the benchmark harness", () => {
     });
     await owner.insertInto("hidden.answer_key").values({ brief_id: "T2", person_id: 2 }).execute();
     const t2 = BRIEFS.filter((brief) => brief.id === "T2");
-    // Hive answers every check of T2 with an error until the run is carried on.
+    // Hive answers every check of T2 with an error until the run is carried on, once T1's search,
+    // which runs at the same time, is saved; if it is not within 10 seconds, the test says so below.
     const hive = fakeHive(() => false);
     let refusing = true;
-    const fetch: typeof globalThis.fetch = async (input, init) =>
-      refusing && t2[0] && String(init?.body).includes(t2[0].sentence) ? new Response("Bad Request", { status: 400 }) : hive.fetch(input, init);
+    let refusedBeforeT1Saved = false;
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      if (!refusing || !t2[0] || !String(init?.body).includes(t2[0].sentence)) return hive.fetch(input, init);
+      const deadline = Date.now() + 10_000;
+      while (!(await owner.selectFrom("bench.result").select("brief_id").where("brief_id", "=", "T1").executeTakeFirst())) {
+        if (Date.now() > deadline) {
+          refusedBeforeT1Saved = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      return new Response("Bad Request", { status: 400 });
+    };
     // Each process opens Hive afresh, as the bench script does.
     const connections = () => {
       const job = { name: "criteria-check-deepseek", budgetUsd: 1, log: () => {}, quiet: true };
@@ -457,6 +469,7 @@ describe("the benchmark harness", () => {
     };
 
     await expect(runBenchmark(connections(), { ...plan, briefs: [...t1, ...t2], pipelines: ["full_funnel_deepseek"] })).rejects.toThrow("Hive answered HTTP 400");
+    expect(refusedBeforeT1Saved, "T1's search was not saved within 10 seconds of T2's first check").toBe(false);
     const [stopped] = await owner.selectFrom("bench.run").select(["id", "status"]).execute();
     expect(stopped?.status).toBe("failed");
     refusing = false;
@@ -466,6 +479,7 @@ describe("the benchmark harness", () => {
     const run = await readRun(owner, stopped?.id ?? 0);
     expect(run?.status).toBe("finished");
     expect(run?.settings.criteriaCheck).toEqual({ ...REVIEWS.adaptive, pipelines: { full_funnel_deepseek: HIVE_CHECK_SETTINGS } });
+    expect(run?.settings.deepseekAtOnce).toBe(3);
     expect(run?.settings.resumedAt).toEqual([expect.any(String)]);
     const rows = await owner.selectFrom("bench.result").select(["brief_id", "usage", "detail", "criteria_truth", "r_precision"]).where("run_id", "=", stopped?.id ?? 0).orderBy("brief_id").execute();
     expect(rows.map((row) => row.brief_id)).toEqual(["T1", "T2"]);
@@ -575,6 +589,134 @@ describe("the benchmark harness", () => {
     const withDev = await runBenchmark({ owner, pipeline }, { ...plan, briefs: [...t1, ...BRIEFS.filter((brief) => brief.id === "D1")] });
     await expect(publishRun(owner, withDev, wholeT1("keyword"))).rejects.toThrow(`Run ${withDev} searched dev briefs, which were tuned on`);
     expect(await readPublishedRun(site)).toBeNull();
+  });
+
+  // The full funnels over T1 to T4, with checkers that fail everyone after waiting on gate, which
+  // is told whose check of which brief it is. The test firm holds no one for T2 to T4, so they are
+  // given an answer key here.
+  const gatedFullFunnels = async (gate: (name: FullFunnelName, briefId: string | undefined) => Promise<void>) => {
+    const voyage = voyageClient({ fetch: fakeVoyage().fetch, apiKey: "k", ledger: owner, job: { name: "bench", budgetUsd: 1, log: () => {} }, tier: "1" });
+    await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
+    await owner.insertInto("hidden.answer_key").values(["T2", "T3", "T4"].map((brief_id) => ({ brief_id, person_id: 2 }))).execute();
+    const parse: QueryParser = async () => ({
+      criteria: [{ kind: "structured", field: "industry", value: ["fintech"], mustHave: true }],
+      call: { provider: "anthropic", model: "claude-haiku-5-5", inputTokens: 2000, outputTokens: 100, costUsd: 0.00025, latencyMs: 800, excludedMs: 2 },
+    });
+    const checker = (name: FullFunnelName, settings: CriteriaChecker["settings"]): CriteriaChecker => ({
+      settings,
+      check: async (query, criteria, records) => {
+        if (query !== WARM_UP_QUERY) await gate(name, BRIEFS.find((brief) => brief.sentence === query)?.id);
+        const checks = records.map((record) => ({
+          personId: record.personId,
+          outcome: "checked" as const,
+          problem: null,
+          results: criteria.map(() => ({ pass: false, quote: null, source: null, partId: null, unproven: false })),
+        }));
+        return { checks, calls: [], latencyMs: 1 };
+      },
+    });
+    const checkers = {
+      full_funnel_haiku: checker("full_funnel_haiku", CHECK_SETTINGS.haiku),
+      full_funnel_sonnet: checker("full_funnel_sonnet", CHECK_SETTINGS.sonnet),
+      full_funnel_deepseek: checker("full_funnel_deepseek", HIVE_CHECK_SETTINGS),
+    };
+    const briefs = BRIEFS.filter((brief) => ["T1", "T2", "T3", "T4"].includes(brief.id));
+    return { connections: { owner, pipeline, voyage, parse, checkers, hidden: fixture }, briefs };
+  };
+
+  it("runs every other search first, one at a time, in turn, then DeepSeek's, 3 at once", async () => {
+    const inFlight = { others: 0, deepseek: 0 };
+    const most = { others: 0, deepseek: 0 };
+    // At each DeepSeek check's start, how many of the others' searches were saved.
+    const othersSaved: number[] = [];
+    let threeStarted = () => {};
+    const threeDeepseek = new Promise<void>((resolve) => (threeStarted = resolve));
+    const { connections, briefs } = await gatedFullFunnels(async (name) => {
+      const lane = name === "full_funnel_deepseek" ? "deepseek" : "others";
+      inFlight[lane]++;
+      most[lane] = Math.max(most[lane], inFlight[lane]);
+      if (lane === "deepseek") {
+        const saved = await owner.selectFrom("bench.result").select("brief_id").where("pipeline", "!=", "full_funnel_deepseek").execute();
+        othersSaved.push(saved.length);
+        if (inFlight.deepseek === 3) threeStarted();
+        // Held until three are checking, and a little longer, so a fourth at once would show.
+        await threeDeepseek;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      inFlight[lane]--;
+    });
+    const logged: string[] = [];
+    const pipelines = ["full_funnel_haiku" as const, "full_funnel_sonnet" as const, "full_funnel_deepseek" as const];
+
+    const runId = await runBenchmark(connections, { ...plan, briefs, pipelines, review: REVIEWS.fixed }, (line) => logged.push(line));
+
+    expect(most).toEqual({ others: 1, deepseek: 3 });
+    expect(othersSaved).toEqual([8, 8, 8, 8]);
+    // The others keep each brief's turn: T1 starts with Haiku, T2 with Sonnet, T3 with DeepSeek, T4 with Haiku.
+    const [haiku, sonnet, deepseek] = pipelines.map(pipelineLabel);
+    const searched = logged.map((line) => line.split(":")[0] ?? "").filter((search) => /^T\d+ /.test(search));
+    expect(searched.slice(0, 8)).toEqual([`T1 ${haiku}`, `T1 ${sonnet}`, `T2 ${sonnet}`, `T2 ${haiku}`, `T3 ${haiku}`, `T3 ${sonnet}`, `T4 ${haiku}`, `T4 ${sonnet}`]);
+    expect(searched.slice(8).toSorted()).toEqual(["T1", "T2", "T3", "T4"].map((id) => `${id} ${deepseek}`));
+    const run = await readRun(owner, runId);
+    expect(run?.status).toBe("finished");
+    expect(run?.settings.deepseekAtOnce).toBe(3);
+    // Every checker failed everyone, so each full funnel saved the same scores, alone or 3 at once.
+    const saved = (name: FullFunnelName) =>
+      owner
+        .selectFrom("bench.result")
+        .select(["brief_id", "answer_key_size", "ranked_person_ids", "recall_at_100", "precision_at_10", "precision_at_30", "r_precision"])
+        .where("run_id", "=", runId)
+        .where("pipeline", "=", name)
+        .orderBy("brief_id")
+        .execute();
+    expect((await saved("full_funnel_haiku")).map((row) => row.brief_id)).toEqual(["T1", "T2", "T3", "T4"]);
+    expect(await saved("full_funnel_deepseek")).toEqual(await saved("full_funnel_haiku"));
+    expect(await saved("full_funnel_sonnet")).toEqual(await saved("full_funnel_haiku"));
+  });
+
+  it.each([
+    // Haiku's T2 search fails after its T1 search was saved, so DeepSeek's never start.
+    { failing: "full_funnel_haiku" as const, briefId: "T2", savedBefore: ["T1 full_funnel_haiku"] },
+    // DeepSeek's T1 search fails while T2 and T3 are in flight; they finish, and T4 never starts.
+    {
+      failing: "full_funnel_deepseek" as const,
+      briefId: "T1",
+      savedBefore: ["T1 full_funnel_haiku", "T2 full_funnel_haiku", "T3 full_funnel_haiku", "T4 full_funnel_haiku", "T2 full_funnel_deepseek", "T3 full_funnel_deepseek"],
+    },
+  ])("starts no new search once $failing fails on $briefId, marks the run failed, and carries on only what it did not save", async ({ failing, briefId, savedBefore }) => {
+    let failed = () => {};
+    const failure = new Promise<void>((resolve) => (failed = resolve));
+    let stopping = true;
+    const checked: string[] = [];
+    const { connections, briefs } = await gatedFullFunnels(async (name, checking) => {
+      checked.push(`${checking} ${name}`);
+      if (!stopping) return;
+      if (name === failing && checking === briefId) {
+        failed();
+        throw new Error("The check failed");
+      }
+      // DeepSeek's other searches check only once the failing one has failed, so it fails while they are in flight.
+      if (failing === "full_funnel_deepseek" && name === "full_funnel_deepseek") await failure;
+    });
+    const twoPipelines = { ...plan, briefs, pipelines: ["full_funnel_haiku" as const, "full_funnel_deepseek" as const], review: REVIEWS.fixed };
+
+    await expect(runBenchmark(connections, twoPipelines)).rejects.toThrow("The check failed");
+
+    const [stopped] = await owner.selectFrom("bench.run").select(["id", "status"]).execute();
+    const runId = stopped?.id ?? 0;
+    expect(stopped?.status).toBe("failed");
+    const saved = async () =>
+      (await owner.selectFrom("bench.result").select(["brief_id", "pipeline"]).where("run_id", "=", runId).execute()).map((row) => `${row.brief_id} ${row.pipeline}`).toSorted();
+    expect(await saved()).toEqual(savedBefore.toSorted());
+
+    stopping = false;
+    checked.length = 0;
+    await resumeBenchmark(connections, runId, "abc123");
+
+    expect((await readRun(owner, runId))?.status).toBe("finished");
+    const all = briefs.flatMap((brief) => [`${brief.id} full_funnel_deepseek`, `${brief.id} full_funnel_haiku`]).toSorted();
+    expect(await saved()).toEqual(all);
+    expect(checked.toSorted()).toEqual(all.filter((search) => !savedBefore.includes(search)));
   });
 
   it("refuses, before spending anything, a test run whose Sonnet full funnel would review adaptively", async () => {

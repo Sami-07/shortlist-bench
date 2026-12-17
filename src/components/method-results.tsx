@@ -203,7 +203,8 @@ export function FullFunnelTerms({ sonnet }: { sonnet: boolean }) {
         {sonnet && `; ${modelName(sonnetSettings.model)}, with ${count(sonnetSettings.maxTokens)}`}; or{" "}
         {modelName(deepseek.model)} on Hive, thinking at {deepseek.effort} effort for up to{" "}
         {count(deepseek.maxThinkingTokens)} tokens, with an output limit of {count(deepseek.maxTokens)}, asked for its
-        answer as json in words, as in the judge check, since Hive offers no json schema.
+        answer as json in words, as in the judge check, since Hive offers no json schema. Each also reads the brief into
+        criteria itself, so their orders can differ slightly before any check.
       </Term>
       <Term term="Adaptive and fixed review">
         The benchmark&apos;s Full funnel (Haiku) and Full funnel (DeepSeek) check pages of {REVIEWS.adaptive.pageSize} until{" "}

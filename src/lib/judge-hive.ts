@@ -122,18 +122,10 @@ export async function judgeWithHive(hive: Hive, folder: string, items: HiveJudge
   return { checks, latenciesMs, tokens };
 }
 
-// The criteria check of the DeepSeek full funnel, live on Hive, with the judge's prompt, reply
-// reading, thinking and caps. It reads the people page by page as the Claude checker does, the
-// people of a page at the same time. hive paces the calls to its rate limit, reserves and settles
-// each one in the spend ledger, and waits out a 429, a timeout or an outage before trying again. A
-// refused, cut-off or unreadable reply is that person's check, and never passes. An answer other
-// than 200 or with no usage, which would come again for everyone, a refused account, the budget, an
-// outage past hive's longest wait, or a bug stops new calls; the calls in flight finish and are
-// settled, then it is thrown.
-//
-// A person's latency is their answered request's; the pacing, the ledger and every unanswered try
-// with the wait after it are left out. A page's latency is its slowest person's, and the pages' add
-// up. now must be the clock hive was opened with.
+// The DeepSeek full funnel's criteria check, with the judge's prompt and reply reading. A refused,
+// cut-off or unreadable reply is that person's check and never passes; an answer other than 200 or
+// without usage would come again for everyone, so it stops hive. Latency counts only answered
+// requests, leaving out hive's pacing and outage waits, whichever calls cause them; now is hive's clock.
 export function hiveChecker(hive: Hive, now: () => number): CriteriaChecker {
   return {
     settings: HIVE_CHECK_SETTINGS,

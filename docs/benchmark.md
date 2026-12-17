@@ -21,7 +21,13 @@ vacuums `visible.chunk_search`, which brings BM25's word statistics up to date, 
 stand and its scores cannot shift mid-run. It then makes one untimed search with each pipeline, so no timed search pays for opening the connection or for reading from disk
 the tables the searches after it find in memory; the warm-up's cost is in the spend ledger and printed, not in any
 search's cost. Each brief then starts with the next pipeline in turn (D1 with Keyword, D2 with Vector, and so on), so
-no pipeline always runs right after the one that has just read the same tables. Latency leaves out what is not
+no pipeline always runs right after the one that has just read the same tables. The other pipelines run one search at
+a time, in that order, with nothing beside them. The DeepSeek full funnel's searches run after all of them, 3 at a time
+(`DEEPSEEK_AT_ONCE` in `src/lib/bench.ts`, saved in the run's settings as `deepseekAtOnce`): each starts with a
+retrieval and record reads on the same database, which would skew the others' latency, then waits on Hive nearly all
+its time. So DeepSeek's latency was measured under that load. A failure before them stops the run, and DeepSeek's never
+start; once a DeepSeek search fails, no new one starts, and those in flight finish, and are saved if they complete,
+before the run is marked failed. Latency leaves out what is not
 the pipeline's: our pacing to Voyage's rate limit, which depends on the account's tier; the spend ledger's bookkeeping
 around each paid call; and every request Voyage refused with HTTP 429, with the wait after it, also when it came
 before a request that got no answer. Time lost to a Voyage
@@ -40,8 +46,8 @@ minute, for up to 30 minutes in one outage, after which the run stops. So a Deep
 answered request's: the pacing, the ledger and every unanswered try with the wait after it are left out. Each
 unanswered try stays in the ledger at its maximum, not in the search's cost. A page's checks run at the same time, so
 a page takes as long as its slowest check, and the pages add up. A run stores its settings (code commit, firm seed
-and size, the people searched, briefs, pipelines, a hash of the chunks and embeddings it searched, when it was carried
-on, and how many Voyage requests got no answer over all its attempts), every brief's scores, latency, cost, each paid call's tokens, cost,
+and size, the people searched, briefs, pipelines, a hash of the chunks and embeddings it searched, how many DeepSeek
+searches ran at once, when it was carried on, and how many Voyage requests got no answer over all its attempts), every brief's scores, latency, cost, each paid call's tokens, cost,
 latency and the time its latency leaves out, and the ranking. A run with `--sample` searches only the 200 people of
 the notes sample in every pipeline, scores against the part of each answer key among them, saves their ids as `people` in its settings,
 and refuses a brief with nobody from its answer key among them. The sample holds at least 6 matches and 4 planted

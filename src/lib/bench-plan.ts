@@ -136,13 +136,13 @@ export async function planBenchmark(owner: Kysely<Database>, run: RunToPlan): Pr
   const stepOne = sum([...retrieval.anthropic, ...checks]);
 
   // DeepSeek's checks are live on Hive, at full price: as dear as its own checks in stored runs, or
-  // without them as the stored judge check's DeepSeek calls, which keeps only their total, so its
-  // mean is the most too.
-  let deepseek: { spend: Spread; source: string } | null = null;
+  // without them as the stored judge check's DeepSeek calls. That keeps only their total, so the
+  // most a check costs, and the run's most, are unknown.
+  let deepseek: { expected: number; most: number | null; source: string } | null = null;
   if (run.pipelines.includes("full_funnel_deepseek")) {
     if (deepseekChecks.length > 0) {
       const check = spread(deepseekChecks.map((call) => call.costUsd));
-      deepseek = { spend: reviews(check), source: `${usd(check.expected)} a check, the mean of ${deepseekChecks.length} DeepSeek checks in stored runs` };
+      deepseek = { ...reviews(check), source: `${usd(check.expected)} a check, the mean of ${deepseekChecks.length} DeepSeek checks in stored runs` };
     } else {
       const judges = (await owner.selectFrom("bench.judge_check").select("result").execute()).map((row) => StoredJudge.parse(row.result));
       const judge = judges.find((stored) => stored.judge === "deepseek");
@@ -150,7 +150,11 @@ export async function planBenchmark(owner: Kysely<Database>, run: RunToPlan): Pr
         throw new Error("Neither a finished run nor the judge check has stored a DeepSeek check to expect from: run one brief through full_funnel_deepseek first");
       }
       const perCall = judge.costUsd / judge.calls;
-      deepseek = { spend: reviews({ expected: perCall, most: perCall }), source: `${usd(perCall)} a check, the mean of the stored judge check's ${judge.calls} DeepSeek calls` };
+      deepseek = {
+        expected: reviews({ expected: perCall, most: perCall }).expected,
+        most: null,
+        source: `${usd(perCall)} a check, the mean of the stored judge check's ${judge.calls} DeepSeek calls, which keeps no single call's cost`,
+      };
     }
   }
   const deepseekCap = PROVIDER_CAP_USD.deepseek ?? Infinity;
@@ -175,14 +179,14 @@ export async function planBenchmark(owner: Kysely<Database>, run: RunToPlan): Pr
     .where("brief_id", "in", run.briefs.map((brief) => brief.id))
     .groupBy("brief_id")
     .execute();
-  const range = ({ expected, most }: Spread) => `expected ${usd(expected)}, at most ${usd(most)}`;
+  const range = ({ expected, most }: { expected: number; most: number | null }) => `expected ${usd(expected)}, ${most === null ? "the most unknown" : `at most ${usd(most)}`}`;
   return [
     `A run of ${run.briefs.length} briefs through ${run.pipelines.join(", ")}, ${adaptive ? "reviewing adaptively" : `reviewing the first ${run.review.depth}`}, from ${stored.length} stored searches. At most: each search and check as dear as the dearest stored.`,
     "  Step one, live:",
     `    Voyage, for searches and query embeddings: ${range(sum(retrieval.voyage))}`,
     `    Parsing the briefs on Anthropic: ${range(sum(retrieval.anthropic))}`,
     ...(claudeFunnels.length > 0 ? [`    Checks, ${readText}: ${range(sum(checks))}`] : []),
-    ...(deepseek ? [`    DeepSeek's checks on Hive, ${readText}, ${deepseek.source}: ${range(deepseek.spend)}`] : []),
+    ...(deepseek ? [`    DeepSeek's checks on Hive, ${readText}, ${deepseek.source}: ${range(deepseek)}`] : []),
     ...(secondStep
       ? [
           "  Step two, pnpm bench:complete, by batch at half price:",
@@ -196,8 +200,9 @@ export async function planBenchmark(owner: Kysely<Database>, run: RunToPlan): Pr
       : [`  Anthropic: ${usd(room)} left under its cap of ${usd(cap)}. The run should spend ${range(stepOne)} of it, and has no second step.`]),
     ...(deepseek
       ? [
-          `  DeepSeek: ${usd(deepseekRoom)} left under its cap of ${usd(deepseekCap)}. The run should spend ${range(deepseek.spend)} of it: ` +
-            `its expected cost ${deepseekRoom >= deepseek.spend.expected ? "fits" : "does not fit"}; its most ${deepseekRoom >= deepseek.spend.most ? "fits" : "does not fit"}.`,
+          `  DeepSeek: ${usd(deepseekRoom)} left under its cap of ${usd(deepseekCap)}. The run should spend ${deepseek.most === null ? `expected ${usd(deepseek.expected)}` : range(deepseek)} of it: ` +
+            `its expected cost ${deepseekRoom >= deepseek.expected ? "fits" : "does not fit"}; ` +
+            `its most ${deepseek.most === null ? "is unknown" : deepseekRoom >= deepseek.most ? "fits" : "does not fit"}.`,
         ]
       : []),
     `  Every brief's answer key holds ${STORED_DEPTH} people or fewer: ${keys.length === run.briefs.length && keys.every((key) => Number(key.people) <= STORED_DEPTH) ? "yes" : "no"}.`,

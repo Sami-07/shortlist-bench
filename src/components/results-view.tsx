@@ -193,6 +193,7 @@ const REVIEW_WORDS: Record<NonNullable<PipelineSummary["review"]>, string> = {
 
 function PipelineTable({ view }: { view: View }) {
   const depth = view.reviewDepth;
+  const deepseek = view.pipelines.some((pipeline) => pipeline.pipeline === "full_funnel_deepseek");
   const rPrecision = (share: number | null) => (share === null ? "—" : formatPercent(share));
   return (
     <>
@@ -293,7 +294,15 @@ function PipelineTable({ view }: { view: View }) {
           provider refused, and recording what each call cost.
           {view.pipelines.some((pipeline) => pipeline.medianLatencyMs === null) &&
             " It is not measured for a pipeline whose model calls went through the batch API: only live calls are timed."}
+          {deepseek &&
+            view.deepseekAtOnce !== null &&
+            ` The other pipelines ran one search at a time, with nothing beside them. ${pipelineLabel("full_funnel_deepseek")} ran its searches afterwards, ${view.deepseekAtOnce} at a time, so its latency was measured under that load.`}
         </Definition>
+        {deepseek && (
+          <Definition term={pipelineLabel("full_funnel_deepseek")}>
+            its checker, DeepSeek V4.1 Flash, also wrote the recruiter notes it reads.
+          </Definition>
+        )}
         <Definition term="Cost per search">
           what the search&apos;s paid calls cost at list prices, averaged.
           {depth?.adaptive &&

@@ -134,7 +134,8 @@ lane and the criteria check see.
 
 `full_funnel_haiku`, `full_funnel_sonnet` and `full_funnel_deepseek`, in `src/lib/full-funnel.ts`. The funnel's
 three steps, then two more; the three differ only in the model that checks: Claude Haiku 5.5, Claude Sonnet 5.5, or
-DeepSeek V4.1 Flash on Hive.
+DeepSeek V4.1 Flash on Hive. Each also reads the brief into criteria itself, so their orders can differ slightly before
+any check.
 
 4. **Check.** The pool is checked in pages, in the funnel's order, the people of a page at the same time (`Review`,
    saved with the run as `criteriaCheck`). The review stops at the end of a page once the last people it judged,

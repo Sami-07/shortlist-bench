@@ -173,6 +173,9 @@ export type ResultsView = {
   // The scored briefs whose answer key holds more people than are stored, so have no R-precision.
   keysOverStoredDepth: string[];
   pipelines: PipelineSummary[];
+  // How many DeepSeek full funnel searches ran at once, after every other search, or null when the
+  // run did not run them so.
+  deepseekAtOnce: number | null;
   families: FamilyRow[];
   comparisons: Comparison[];
   reviewDepth: ReviewDepthView | null;
@@ -313,6 +316,7 @@ export function shapeResults(run: PublishedRun, extras: RunExtras): ResultsView 
     briefs,
     keysOverStoredDepth,
     pipelines,
+    deepseekAtOnce: run.settings.deepseekAtOnce ?? null,
     families: familyRows(run, scored),
     comparisons,
     reviewDepth: depth,

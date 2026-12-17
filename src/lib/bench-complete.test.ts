@@ -484,9 +484,9 @@ describe("completing a run by the batch API", () => {
     const fromJudge = await planBenchmark(owner, toPlan);
     const perCall = 0.079 / 158;
     expect(fromJudge.slice(4)).toEqual([
-      `    DeepSeek's checks on Hive, 189 people a brief expected, as adaptive review read on the dev briefs, 1000 at most, ${usd(perCall)} a check, the mean of the stored judge check's 158 DeepSeek calls: expected ${usd(190 * perCall)}, at most ${usd(1001 * perCall)}`,
+      `    DeepSeek's checks on Hive, 189 people a brief expected, as adaptive review read on the dev briefs, 1000 at most, ${usd(perCall)} a check, the mean of the stored judge check's 158 DeepSeek calls, which keeps no single call's cost: expected ${usd(190 * perCall)}, the most unknown`,
       `  Anthropic: ${usd(15)} left under its cap of ${usd(15)}. The run should spend expected ${usd(2 * 0.00025)}, at most ${usd(2 * 0.00025)} of it, and has no second step.`,
-      `  DeepSeek: ${usd(28.5)} left under its cap of ${usd(30)}. The run should spend expected ${usd(190 * perCall)}, at most ${usd(1001 * perCall)} of it: its expected cost fits; its most fits.`,
+      `  DeepSeek: ${usd(28.5)} left under its cap of ${usd(30)}. The run should spend expected ${usd(190 * perCall)} of it: its expected cost fits; its most is unknown.`,
       "  Every brief's answer key holds 100 people or fewer: yes.",
     ]);
 
