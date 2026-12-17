@@ -2,6 +2,8 @@ import nextEnv from "@next/env";
 import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { readRun, resumeBenchmark, runBenchmark } from "../src/lib/bench";
+import { completionProblem, SWEEP_DEPTHS } from "../src/lib/bench-complete";
+import { planBenchmark } from "../src/lib/bench-plan";
 import { BRIEFS } from "../src/lib/briefs";
 import { CHECK_SETTINGS, liveChecker } from "../src/lib/criteria-check";
 import { connectDatabase, type PipelineDatabase } from "../src/lib/db";
@@ -19,6 +21,7 @@ nextEnv.loadEnvConfig(process.cwd(), true);
 
 const usage =
   "Usage: pnpm bench [--set dev|test] [--family N] [--brief ID] [--pipeline keyword,vector,...] [--sample] [--review fixed|adaptive] [--budget D] [--parse-budget D] [--check-budget D] [--voyage-tier free|1]\n" +
+  "       pnpm bench --plan [--set dev|test] [--family N] [--brief ID] [--pipeline keyword,vector,...] [--review fixed|adaptive] [--depth 300|500]\n" +
   "       pnpm bench --resume <run id> [--budget D] [--parse-budget D] [--check-budget D] [--voyage-tier free|1]\n" +
   "  --brief        one brief by its id, such as D7, alone or with --set and --family that include it\n" +
   `  --pipeline     one or more of ${PIPELINE_NAMES.join(", ")} (default: all)\n` +
@@ -28,7 +31,9 @@ const usage =
   "  --budget       the most the bench may spend in total, across all its runs; needed when a pipeline calls Voyage\n" +
   "  --parse-budget the most the funnels' query parsing may spend on Anthropic in total, across all runs; needed for a funnel\n" +
   "  --check-budget the most the full funnels' criteria checks may spend on Anthropic in total, across all runs; needed for a full funnel\n" +
-  "  --voyage-tier  the Voyage account's rate-limit tier: free (no payment method, the default) or 1";
+  "  --voyage-tier  the Voyage account's rate-limit tier: free (no payment method, the default) or 1\n" +
+  "  --plan         prints what the run, and pnpm bench:complete after it, should cost, from the searches stored before, in totals only; it spends nothing\n" +
+  "  --depth        with --plan, how deep pnpm bench:complete would read Haiku's review (default 300)";
 const { values } = parseArgs({
   options: {
     set: { type: "string" },
@@ -42,6 +47,8 @@ const { values } = parseArgs({
     "parse-budget": { type: "string" },
     "check-budget": { type: "string" },
     "voyage-tier": { type: "string", default: "free" },
+    plan: { type: "boolean", default: false },
+    depth: { type: "string", default: "300" },
   },
 });
 const requested = values.pipeline?.split(",") ?? [...PIPELINE_NAMES];
@@ -78,6 +85,20 @@ if (
 }
 
 const ownerUrl = readDatabaseUrl("DATABASE_URL", process.env);
+if (values.plan) {
+  const depth = Number(values.depth);
+  if (!ownerUrl.ok || !SWEEP_DEPTHS.some((known) => known === depth) || resume !== null || values.sample) {
+    console.error(ownerUrl.ok ? usage : ownerUrl.problem);
+    process.exit(1);
+  }
+  const owner = connectDatabase(ownerUrl.value);
+  try {
+    for (const line of await planBenchmark(owner, { briefs, pipelines, review: review ?? REVIEWS.adaptive, depth })) console.log(line);
+  } finally {
+    await owner.destroy();
+  }
+  process.exit(0);
+}
 const pipelineUrl = readDatabaseUrl("PIPELINE_DATABASE_URL", process.env);
 if (!ownerUrl.ok || !pipelineUrl.ok) {
   for (const env of [ownerUrl, pipelineUrl]) if (!env.ok) console.error(env.problem);
@@ -140,10 +161,12 @@ try {
       runId = await runBenchmark(connections, { briefs, pipelines, commit, people, review }, console.log);
     }
     const missesSaved = await saveMissesAfterRun({ owner, pipeline }, runId, firm, console.log);
-    // A run with the Haiku full funnel has a second step, by batch, before its pages have everything.
-    const next = searched.includes("full_funnel_haiku")
-      ? `Complete it by batch, after seeing the cost with: pnpm bench:complete ${runId} --plan --budget D`
-      : `Publish it with: pnpm bench:publish ${runId}`;
+    // A run that reviewed adaptively on Haiku alone has a second step, by batch, before its pages have everything.
+    const saved = await readRun(owner, runId);
+    const next =
+      saved && completionProblem(saved.settings) === null
+        ? `Complete it by batch, after seeing the cost with: pnpm bench:complete ${runId} --plan --budget D`
+        : `Publish it, if it is a whole test run, with: pnpm bench:publish ${runId}`;
     console.log(`Saved run ${runId}. The bench job has spent ${usd(await jobSpentUsd(owner, job.name))} in all. ${next}`);
     if (!missesSaved) process.exitCode = 1;
   }

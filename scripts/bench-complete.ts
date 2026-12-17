@@ -13,7 +13,7 @@ const usage =
   "Usage: pnpm bench:complete <run id> --budget D [--depth 300|500] [--plan]\n" +
   "  Completes a finished run by the batch API, at half price: Haiku on the people adaptive review did not read,\n" +
   "  down to --depth (default 300) on every brief, and Sonnet on the first 50 people of each brief.\n" +
-  "  --budget  the most this step may spend on Anthropic in total, across all its runs (ledger job bench-complete)\n" +
+  "  --budget  the most completing this run may spend on Anthropic in total, across all tries (ledger job bench-complete-<run id>)\n" +
   "  --plan    prints what it would check and what that may cost, and refuses as the run would, at no cost";
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -43,7 +43,9 @@ const pipeline = connectDatabase<PipelineDatabase>(pipelineUrl.value);
 try {
   // Every batch's state and raw replies stay here, in a folder git ignores, so a run of this that
   // stops picks up its batches by their ids.
-  const options = { depth, commit, folder: `.checks/bench-run-${runId}`, job: { name: "bench-complete", budgetUsd: budget, log: console.log, quiet: true } };
+  // Each run has its own ledger job, so the ledger shows which batches belong to it.
+  const job = { name: `bench-complete-${runId}`, budgetUsd: budget, log: console.log, quiet: true };
+  const options = { depth, commit, folder: `.checks/bench-run-${runId}`, job };
   if (values.plan) {
     const plan = await planCompletion({ owner, pipeline }, runId, options);
     for (const line of planLines(plan)) console.log(line);
