@@ -24,9 +24,10 @@ record best? (LLM evals)", drawn from `bench.judge_check` for every stored model
 left out when none is stored. The Results page has the short version, after the wrongly accepted people, headed "Which AI
 model reads best? (LLM evals)": first how many test sentences each full funnel read into exactly the right
 requirements, when the run saved it ([benchmark.md](benchmark.md)), then what the 474 questions are, a table of each model's thinking level, right answers, wrong yeses, wrong noes and people accepted
-though they miss one requirement, then what the stored sign tests support (a p-value under 0.05 counts as clear) and
-which model cost the most without doing better. The Method page has the ranges, each model's full setting, how it ran
-and the stored meaning and caveats. The Results page ends with "What to improve next", fixed text listing untested
+though they miss one requirement, most right first, then which model got the most right and what the stored sign tests
+say against it (a p-value under 0.05 counts as more right), three sentences on Jev's set-up and limit when it is stored,
+and which model cost the most without doing better. The Method page has the ranges, each model's full setting, how it ran,
+Jev's set-up in full, every pair's sign test and the stored meaning and caveats. The Results page ends with "What to improve next", fixed text listing untested
 ideas, none of them in the scores. It keeps to what a visitor needs and links to these docs for
 the full detail.
 

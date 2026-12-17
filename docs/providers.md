@@ -169,6 +169,13 @@ about their work, such as "hiring account executives" taken as a job. The job ha
 notes) is a mean of 692 tokens, median 682 and at most 1,128 in the sample, the same for Claude Haiku 5.5 and Sonnet
 5.5.
 
+## TypeSafe (Jev 1.16)
+
+Only the Jev check ([jev-check.md](jev-check.md)) uses it: `POST https://api.typesafe.ai/v1/systemone` with
+`{ model: "jev-1.16.0", state, questions }` and the key from `TYPESAFE_API_KEY` as a bearer token. Price, from
+docs.typesafe.ai/models (read 2026-12-17): an introductory $0.021 per million input tokens through 2026-12-31; output
+tokens are free. The ledger records it as provider `typesafe`, with no cap in code beyond the job's own budget.
+
 ## Voyage AI
 
 Sources: [pricing](https://docs.voyageai.com/docs/pricing),

@@ -60,6 +60,10 @@ accuracy and an exact sign test over calls: the judge that got more of a call's 
 nothing, and the p value is the chance of calls splitting at least that unevenly if the judges were equally good. No
 difference is labelled real or not.
 
+Jev 1.16 was scored on the same pairs afterwards, answering questions written for each search and combined in code,
+with its own caveats ([jev-check.md](jev-check.md)); `pnpm judge --store` stores it with the three and compares every
+pair of judges, which leaves the three's own rows as they were but for their comparison with Jev.
+
 Cost comes from the ledger; latency, live calls only, so DeepSeek's alone. `pnpm judge --store` saves one row per judge
 in `bench.judge_check` (migration 0014), which the site's login can read. It scores each saved run again from its
 pairs and stores the current meaning and caveats, so a run saved before either changed need not be run again. A batch's state and results and every Hive

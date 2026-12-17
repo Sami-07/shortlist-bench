@@ -192,6 +192,7 @@ starts only if the budgets can see it to its end. The details are in [docs/site.
 - [docs/benchmark.md](docs/benchmark.md): scores, latency, the two-step test run, the Results page and spend limits
 - [docs/site.md](docs/site.md): the Search page, live search and deploying on Vercel
 - [docs/judge-check.md](docs/judge-check.md): how often each model judges a person right against a known truth
+- [docs/jev-check.md](docs/jev-check.md): Jev 1.16 on the same questions and on the test searches' people, and how to reproduce it
 - [docs/commands.md](docs/commands.md): every command and its options
 - [docs/providers.md](docs/providers.md): prices, limits and measurements for each provider
 - [docs/tuning.md](docs/tuning.md): how the funnel and its review were tuned on the dev briefs

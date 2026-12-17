@@ -131,7 +131,8 @@ the same kind, so their wording counts as understood. It was added after the tes
 Results page shows it in its LLM evals section, with a sign test over the searches only one model misread when there
 are two. Publishing refuses reasons for a pipeline the run
 has no full funnel of, or whose `people` do not add up to its `acceptedWrongly`. The Results page shows the section
-"How many matches were wrong" only when `reasons` is saved. Settings are read with a `z.object` schema, which drops
+"How many matches were wrong" only when `reasons` is saved, with a table of each check's accepted, wrong and right
+people turned down, and Jev's row when `pnpm jev --store` saved `jev` ([jev-check.md](jev-check.md)). Settings are read with a `z.object` schema, which drops
 keys it does not know, so a site built before this field reads such a run unchanged.
 
 Latency comes only from live calls. A run whose settings list pipelines as `"batchPipelines": ["<pipeline>"]`, because
