@@ -5,7 +5,8 @@ import type { WorkedExample } from "@/lib/worked-example";
 const years = (start: number, end: number | null, now: string) => `${start} to ${end ?? now}`;
 
 // One person followed from the hidden facts to the answer key, in four steps, two by two on a
-// wide screen and one under another on a phone.
+// wide screen and one under another on a phone. The list already numbers the steps for a screen
+// reader, so the printed number is hidden from it.
 export function WorkedExampleView({ example }: { example: WorkedExample }) {
   const { person, seats, workHistory, note, brief } = example;
   const newest = seats.at(-1);
@@ -67,7 +68,7 @@ export function WorkedExampleView({ example }: { example: WorkedExample }) {
 function Step({ number, title, children }: { number: number; title: string; children: ReactNode }) {
   return (
     <li className="rounded-lg border p-4 text-sm leading-6 text-muted-foreground">
-      <p className="text-xs font-medium text-primary tabular-nums">{String(number).padStart(2, "0")}</p>
+      <p aria-hidden="true" className="text-xs font-medium text-primary tabular-nums">{String(number).padStart(2, "0")}</p>
       <h3 className="mt-1 font-semibold text-foreground">{title}</h3>
       <div className="mt-2">{children}</div>
     </li>
