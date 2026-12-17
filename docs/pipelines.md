@@ -3,6 +3,21 @@
 Every pipeline is called through `search()` in `src/lib/pipelines.ts` and reads the visible record only, through
 the `bench_pipeline` login ([data.md](data.md)).
 
+The site calls the pipelines by plainer names, set once in `PIPELINE_LABELS` in `src/lib/pipelines.ts`:
+
+| On the site | In the code and these docs |
+| --- | --- |
+| Keyword search | Keyword (`keyword`) |
+| Meaning search | Vector (`vector`) |
+| Hybrid search | Hybrid (`hybrid`) |
+| Hybrid search + reranker | Hybrid + rerank (`hybrid_rerank`) |
+| Criteria search | Funnel retrieval (`funnel`) |
+| Criteria search + AI check (Claude Haiku), (Claude Sonnet), (DeepSeek) | Full funnel (`full_funnel_haiku`, `full_funnel_sonnet`, `full_funnel_deepseek`) |
+| AI check; keeps reading until people stop fitting; checks only the first 50 | criteria check; adaptive review; fixed review |
+| Right people found; right in the first 10; right people at the top | recall at 100; precision at 10; R-precision |
+| Test searches, practice searches, the right people | test briefs, dev briefs, the answer key |
+| Clear; too close to call | settled; not settled |
+
 ## Pipeline interface
 
 Every pipeline is called through `search()` in `src/lib/pipelines.ts`: a pipeline name, a query,

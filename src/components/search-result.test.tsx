@@ -43,13 +43,13 @@ describe("the criteria chips", () => {
   it("put must-haves apart from preferences, in plain words", () => {
     const shown = text(renderToStaticMarkup(<CriteriaChips criteria={criteria} />));
 
-    expect(shown).toContain("Must have Level VP or SVP Years 2019 to 2022 Preferences Would move to Singapore");
+    expect(shown).toContain("Requirements Level VP or SVP In the job 2019 to 2022 Preferences Would move to Singapore");
   });
 
   it("say a current seat is now", () => {
     const current: Criterion = { kind: "structured", field: "years", value: ["current"], mustHave: true };
 
-    expect(text(renderToStaticMarkup(<CriteriaChips criteria={[current]} />))).toContain("Years now");
+    expect(text(renderToStaticMarkup(<CriteriaChips criteria={[current]} />))).toContain("In the job now");
   });
 });
 
@@ -79,12 +79,12 @@ describe("the ranked people", () => {
       }),
     ]);
 
-    expect(shown).toContain("1 Amara Okafor VP Sales at Company 7 Meets every must-have");
+    expect(shown).toContain("1 Amara Okafor VP Sales at Company 7 Meets every requirement");
     expect(shown).toContain("Meets Level VP or SVP “VP Sales” Profile");
-    expect(shown).toContain("Meets Years 2019 to 2022 “2019 to 2022” Past search, 2021");
+    expect(shown).toContain("Meets In the job 2019 to 2022 “2019 to 2022” Past search, 2021");
     expect(shown).toContain("Meets Would move to Singapore (preference) “Happy to move to Singapore.” Note, 2 Mar 2025");
-    expect(shown).toContain("2 Lars Jensen VP Sales at Company 9 Misses a must-have");
-    expect(shown).toContain("Does not meet Level VP or SVP The check quoted nothing.");
+    expect(shown).toContain("2 Lars Jensen VP Sales at Company 9 Misses a requirement");
+    expect(shown).toContain("Does not meet Level VP or SVP The AI check quoted nothing.");
     expect(shown).not.toContain("No evidence");
     expect(shown).toContain("“Kestrel Labs (fintech, Series B)” Company record: Kestrel Labs");
   });
@@ -102,8 +102,8 @@ describe("the ranked people", () => {
 
     expect(shown).not.toContain("SVP Sales since 2019");
     expect(shown).not.toContain("left in 2018");
-    expect(shown).toContain("Does not meet Level VP or SVP The model quoted words that are not in the record, so this counts as not met");
-    expect(shown).toContain("Does not meet Years 2019 to 2022 The check quoted words that are not in the record.");
+    expect(shown).toContain("Does not meet Level VP or SVP The AI quoted words that are not in the record, so this counts as not met");
+    expect(shown).toContain("Does not meet In the job 2019 to 2022 The AI check quoted words that are not in the record.");
   });
 
   it("say plainly which people could not be checked, and why", () => {
@@ -118,10 +118,10 @@ describe("the ranked people", () => {
 
   it("count the people sent to the check, those it could not check and those who meet every must-have", () => {
     expect(render([checked(7, 1, { passesMustHaves: true }), checked(9, 2, {}), checked(11, 3, {})])).toContain(
-      "3 people were sent to the criteria check. 1 meets every must-have. The first 2 are shown.",
+      "3 people were sent to the AI check. 1 meets every requirement. The first 2 are shown.",
     );
     expect(render([checked(7, 1, {}), checked(9, 2, { outcome: "failed", problem: "no answer" })])).toContain(
-      "2 people were sent to the criteria check, and 1 of them could not be checked. 0 meet every must-have.",
+      "2 people were sent to the AI check, and 1 of them could not be checked. 0 meet every requirement.",
     );
   });
 
@@ -133,8 +133,8 @@ describe("the ranked people", () => {
       ),
     );
 
-    expect(shown).toContain("1 person was sent to the criteria check. The search has no must-haves.");
-    expect(shown).not.toContain("must-have.");
+    expect(shown).toContain("1 person was sent to the AI check. The search has no requirements.");
+    expect(shown).not.toContain("requirement.");
     expect(shown).not.toMatch(/Meets every|Misses a/);
   });
 
@@ -160,7 +160,7 @@ describe("the ranked people", () => {
 
     expect(rows).toHaveLength(2);
     expect(text(rows[0] ?? "")).toContain(
-      "1 Amara Okafor VP Sales at Company 7 Meets every must-have Level VP or SVP: meets. Years 2019 to 2022: meets. Would move to Singapore: does not meet.",
+      "1 Amara Okafor VP Sales at Company 7 Meets every requirement Level VP or SVP: meets. In the job 2019 to 2022: meets. Would move to Singapore: does not meet.",
     );
     expect(html).toContain("✓ Level");
     expect(html).toContain("✗ Would move to");
@@ -168,7 +168,7 @@ describe("the ranked people", () => {
   });
 
   it("are divided where those who meet every must-have end", () => {
-    const divider = "The people below miss at least one must-have";
+    const divider = "The people below miss at least one requirement";
     const passes = { passesMustHaves: true };
     const preferences = criteria.map((criterion) => ({ ...criterion, mustHave: false }));
     const noMustHaves = renderToStaticMarkup(<RankedPeople criteria={preferences} checked={[checked(7, 1, {})]} people={[person(7, "Amara Okafor")]} />);
@@ -194,9 +194,9 @@ describe("a row the criteria check has not answered about yet", () => {
     const shown = text(renderToStaticMarkup(<PersonRow criteria={criteria} rank={4} person={person(7, "Amara Okafor")} result={null} />));
 
     expect(shown).toContain(
-      "4 Amara Okafor VP Sales at Company 7 Checking Level VP or SVP: checking. Years 2019 to 2022: checking. Would move to Singapore: checking.",
+      "4 Amara Okafor VP Sales at Company 7 Checking Level VP or SVP: checking. In the job 2019 to 2022: checking. Would move to Singapore: checking.",
     );
-    expect(shown).toContain("The criteria check has not answered about this person yet.");
+    expect(shown).toContain("The AI check has not answered about this person yet.");
     expect(shown).toContain("Full record of Amara Okafor Profile VP Sales at Company 7");
     expect(shown).not.toMatch(/Meets|Misses|does not meet/);
   });
@@ -305,7 +305,7 @@ describe("the search's time and cost", () => {
       ),
     );
 
-    expect(shown).toContain("Time 4.2 s Cost $0.01 Models called claude-haiku-5-5, voyage-4");
-    expect(shown).toContain("The time leaves out waiting on providers' rate limits and recording what each call cost.");
+    expect(shown).toContain("Time 4.2 s Cost $0.01 AI models used claude-haiku-5-5, voyage-4");
+    expect(shown).toContain("The time leaves out waits for the AI companies' rate limits and for recording what each call cost.");
   });
 });

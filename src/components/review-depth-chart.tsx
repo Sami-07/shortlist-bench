@@ -4,9 +4,10 @@ import { formatPercent, type ResultsView } from "@/lib/results";
 
 type ReviewDepth = NonNullable<ResultsView["reviewDepth"]>;
 
-// Recall as the criteria check reviews more people, with a line where each review stopped on
-// average: dashed grey for adaptive, the main one, and dotted indigo for fixed, which live search
-// runs. The values are also in the tables under the chart.
+// Right people found as the AI check reads more people, with a line where each way of reading
+// stopped on average: dashed grey for reading until people stop fitting, the main one, and dotted
+// indigo for checking only the first 50, as live search does. The values are also in the tables
+// under the chart.
 export function ReviewDepthChart({ depth }: { depth: ReviewDepth }) {
   // Adaptive mode can review more people than the deepest point of the sweep, and its line must
   // still fall inside the plot.
@@ -22,18 +23,18 @@ export function ReviewDepthChart({ depth }: { depth: ReviewDepth }) {
   const adaptive = depth.adaptive && Math.round(depth.adaptive.reviewed);
   const fixed = depth.fixed && Math.round(depth.fixed.reviewed);
   const reviews = [
-    { name: "Adaptive, the main one", scores: depth.adaptive },
-    { name: "Fixed 50, as live search runs", scores: depth.fixed },
+    { name: "Reads until people stop fitting", scores: depth.adaptive },
+    { name: "Checks only the first 50, as live search does", scores: depth.fixed },
   ];
   const reviewSummary =
-    (adaptive === null ? "" : ` Adaptive review stopped after ${adaptive} people on average.`) +
-    (fixed === null ? "" : ` Fixed review read ${fixed} people on average.`);
+    (adaptive === null ? "" : ` Reading until people stop fitting stopped after ${adaptive} people on average.`) +
+    (fixed === null ? "" : ` Checking only the first 50 read ${fixed} people on average.`);
 
   return (
     <div>
       <div
         role="img"
-        aria-label={`Recall by people reviewed: ${summary}.${reviewSummary}`}
+        aria-label={`Right people found by how many people the AI check read: ${summary}.${reviewSummary}`}
       >
         <div aria-hidden="true" className="mt-5 max-w-3xl pl-11 pr-8">
           <div className="relative h-56 border-b border-foreground/25">
@@ -64,7 +65,7 @@ export function ReviewDepthChart({ depth }: { depth: ReviewDepth }) {
             {depth.points.map((point) => (
               <span
                 key={point.reviewed}
-                title={`${point.reviewed} people reviewed: recall ${formatPercent(point.recall)}`}
+                title={`${point.reviewed} people read: ${formatPercent(point.recall)} of the right people found`}
                 className="absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary ring-2 ring-background"
                 style={{ left: `${at(point).x}%`, top: `${at(point).y}%` }}
               />
@@ -81,31 +82,30 @@ export function ReviewDepthChart({ depth }: { depth: ReviewDepth }) {
               </span>
             ))}
           </div>
-          <p className="mt-1 text-center text-xs text-muted-foreground">People the criteria check reviewed per search</p>
+          <p className="mt-1 text-center text-xs text-muted-foreground">People the AI check read per search</p>
           {adaptive !== null && (
             <p className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
               <span className="w-5 shrink-0 border-t-[1.5px] border-dashed border-muted-foreground" />
-              Adaptive review, the main one, which stops when pages of people stop yielding matches: {adaptive} people
-              per search on average.
+              Reading until people stop fitting, the main way: {adaptive} people per search on average.
             </p>
           )}
           {fixed !== null && (
             <p className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
               <span className="w-5 shrink-0 border-t-2 border-dotted border-primary/60" />
-              Fixed review, which live search runs: the first 50 people, {fixed} per search on average.
+              Checking only the first 50, as live search does: {fixed} people per search on average.
             </p>
           )}
         </div>
       </div>
       {(depth.adaptive || depth.fixed) && (
         <table className="mt-8 w-full max-w-xl text-left text-sm">
-          <caption className="sr-only">The scores of each review</caption>
+          <caption className="sr-only">The scores of each way of reading</caption>
           <thead className="border-b text-muted-foreground">
             <tr>
-              <th scope="col" className="py-2 pr-4 font-medium">Review</th>
-              <th scope="col" className="py-2 pr-4 text-right font-medium">People reviewed</th>
-              <th scope="col" className="py-2 pr-4 text-right font-medium">Recall in top 100</th>
-              <th scope="col" className="py-2 text-right font-medium whitespace-nowrap">R-precision</th>
+              <th scope="col" className="py-2 pr-4 font-medium">AI check</th>
+              <th scope="col" className="py-2 pr-4 text-right font-medium">People read</th>
+              <th scope="col" className="py-2 pr-4 text-right font-medium">Right people found</th>
+              <th scope="col" className="py-2 text-right font-medium">Right people at the top</th>
             </tr>
           </thead>
           <tbody className="tabular-nums">
@@ -126,11 +126,11 @@ export function ReviewDepthChart({ depth }: { depth: ReviewDepth }) {
       <details className="mt-4 text-sm">
         <summary className="cursor-pointer text-muted-foreground">Show as a table</summary>
         <table className="mt-3 w-full max-w-sm text-left">
-          <caption className="sr-only">Recall in the top 100 by people the criteria check reviewed</caption>
+          <caption className="sr-only">Right people found by how many people the AI check read</caption>
           <thead className="border-b text-muted-foreground">
             <tr>
-              <th scope="col" className="py-2 font-medium">People reviewed</th>
-              <th scope="col" className="py-2 text-right font-medium">Recall in the top 100</th>
+              <th scope="col" className="py-2 font-medium">People read</th>
+              <th scope="col" className="py-2 text-right font-medium">Right people found</th>
             </tr>
           </thead>
           <tbody className="tabular-nums">

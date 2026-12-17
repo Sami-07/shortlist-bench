@@ -1,32 +1,43 @@
 # Shortlist Bench
 
-A benchmark for searching an executive search firm's own candidate database. It is built on a fictional firm of
-20,000 people where the right answer to every search is known, so each search method can be scored exactly: how many
-of the people who truly fit a recruiter's brief it finds, how fast and at what cost. All people and companies in it
-are fictional.
+A test of how well search methods find the right people in an executive search firm's own records. It runs on a
+made-up firm of 20,000 people where the facts about each person are known, so every method can be scored exactly:
+how many of the people who truly fit a recruiter's search it finds, how fast and at what cost. All people and
+companies in it are made up.
 
-**Live site: [bench.abdulsami.dev](https://bench.abdulsami.dev)**: the published results, how each method works,
-who each one missed and why, and example searches. Live search needs an access link.
+**Live site: [bench.abdulsami.dev](https://bench.abdulsami.dev)**: a two-minute summary, the full results and example
+searches, with who each method missed and how it was all made. Live search needs an access link.
 
 ## Scores
 
-Averages over 30 test briefs that nothing was tuned on, from one run on 17 December 2026:
+Averages over 30 test searches that nothing was tuned on, from one run on 17 December 2026.
 
-| Pipeline | Recall in top 100 | Precision in top 10 | R-precision | Median latency | Cost per search |
+- **Right people found** (recall at 100): of the people who truly fit a search, the share in its first 100 results.
+  If 40 fit and 30 are in the first 100, that is 75%.
+- **Right in the first 10** (precision at 10): the share of the first 10 results who fit.
+- **Right people at the top** (R-precision): if 20 people fit, the share of the first 20 results who fit.
+
+| Search method | Right people found | Right in the first 10 | Right people at the top | Time (median) | Cost per search |
 | --- | --- | --- | --- | --- | --- |
-| Keyword (BM25) | 39% | 38% | 25% | 1.3 s | $0 |
-| Vector | 51% | 36% | 29% | 0.7 s | under $0.00001 |
-| Hybrid | 54% | 41% | 29% | 1.0 s | under $0.00001 |
-| Hybrid + rerank | 54% | 60% | 42% | 2.7 s | $0.003 |
-| Funnel retrieval | 83% | 71% | 65% | 2.0 s | $0.0003 |
-| Full funnel (Haiku) | 88% | 93% | 85% | 64 s | $0.076 |
-| Full funnel (DeepSeek) | 91% | 96% | 89% | 156 s | $0.063 |
+| Keyword search (BM25) | 39% | 38% | 25% | 1.3 s | $0 |
+| Meaning search | 51% | 36% | 29% | 0.7 s | under $0.00001 |
+| Hybrid search | 54% | 41% | 29% | 1.0 s | under $0.00001 |
+| Hybrid search + reranker | 54% | 60% | 42% | 2.7 s | $0.003 |
+| Criteria search | 83% | 71% | 65% | 2.0 s | $0.0003 |
+| Criteria search + AI check (Claude Haiku) | 88% | 93% | 85% | 64 s | $0.076 |
+| Criteria search + AI check (DeepSeek) | 91% | 96% | 89% | 156 s | $0.063 |
 
-Of the four comparisons [fixed before the run](docs/test-plan.md), two are settled: breaking the brief into criteria
-beats Hybrid on recall, and reading on until people stop fitting beats reading only the first 50 on R-precision. Two
-are not: whether checking people one by one raises recall, and whether DeepSeek ranks better than Haiku. The funnel was
-tuned on ten practice briefs and the other methods hardly at all, and the firm is made up, so these scores show how the
-methods compare here, not what they would score on a real firm's data.
+Of the four comparisons [fixed before the run](docs/test-plan.md), two are clear, meaning the gap is very unlikely to
+be chance: splitting the search into criteria beats hybrid search on right people found, and reading until people
+stop fitting beats checking only the first 50 on right people at the top. Two are too close to call: whether the AI
+check finds more of the right people, and whether DeepSeek checks better than Haiku. Criteria search was tuned on ten
+practice searches and the other methods hardly at all, and the firm is made up, so these scores show how the methods
+compare here, not what they would score on a real firm's data.
+
+Of the 1,291 people the Claude Haiku AI check accepted, 286 (22%) were not right, most of them from two searches whose
+sentence it read too broadly.
+
+The docs use the code's names for the methods; [docs/pipelines.md](docs/pipelines.md) maps them to these.
 
 ## How data flows
 
@@ -41,7 +52,7 @@ search()             pipelines  Keyword, Vector, Hybrid, Hybrid + rerank, Funnel
       |
 pnpm bench           benchmark  every brief through every pipeline, scored against its answer key, saved as a run
       |
-pnpm bench:publish   site       the Results, Method, Misses and Search pages read the published run
+pnpm bench:publish   site       every page of the site reads the published run
 ```
 
 Pipelines log in as a database role that can read the visible record and nothing else, so no pipeline can see the

@@ -1,6 +1,6 @@
 import type { Kysely } from "kysely";
 import { z } from "zod";
-import type { Database } from "./db";
+import type { Database, SiteDatabase } from "./db";
 import { Criterion } from "./funnel-criteria";
 import { CheckOutcome } from "./search-detail";
 
@@ -128,7 +128,13 @@ export function compareJudges(first: JudgedPair[], second: JudgedPair[]): Compar
   }
   const firstBetter = [...leadByCall.values()].filter((callLead) => callLead > 0).length;
   const secondBetter = [...leadByCall.values()].filter((callLead) => callLead < 0).length;
-  // Two-sided exact binomial test with p = 1/2: twice the chance of the smaller side or fewer.
+  const pValue = signTest(firstBetter, secondBetter);
+  return { calls: leadByCall.size, pairs: first.length, difference: first.length === 0 ? 0 : lead / first.length, firstBetter, secondBetter, pValue };
+}
+
+// Two-sided exact sign test, a binomial test with p = 1/2 over the cases one side won: twice the
+// chance of the smaller side or fewer, at most 1. Ties are left out before.
+export function signTest(firstBetter: number, secondBetter: number): number {
   const n = firstBetter + secondBetter;
   let term = 0.5 ** n;
   let tail = 0;
@@ -136,8 +142,7 @@ export function compareJudges(first: JudgedPair[], second: JudgedPair[]): Compar
     tail += term;
     term = (term * (n - k)) / (k + 1);
   }
-  const pValue = Math.min(1, 2 * tail);
-  return { calls: leadByCall.size, pairs: first.length, difference: first.length === 0 ? 0 : lead / first.length, firstBetter, secondBetter, pValue };
+  return Math.min(1, 2 * tail);
 }
 
 // What any page showing the judge check must print beside it, stored with every judge.
@@ -171,6 +176,11 @@ export const StoredJudge = z.object({
   caveats: z.array(z.string()),
 });
 export type StoredJudge = z.infer<typeof StoredJudge>;
+
+export async function readJudgeChecks(site: Kysely<SiteDatabase>): Promise<StoredJudge[]> {
+  const rows = await site.selectFrom("bench.judge_check").select("result").orderBy("judge").execute();
+  return rows.map((row) => StoredJudge.parse(row.result));
+}
 
 // Replaces every stored judge with these in one transaction, so the judges stored were always
 // compared with each other.

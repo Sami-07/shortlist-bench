@@ -2,21 +2,53 @@ import { sql, type Kysely } from "kysely";
 import { z } from "zod";
 import type { PublishedRun } from "./bench";
 import type { SiteDatabase } from "./db";
+import { signTest } from "./judge-score";
 import { pipelineLabel } from "./pipelines";
 
 export const FAMILIES = new Map<number, { name: string; hard: string }>([
-  [1, { name: "Past seat in a time window", hard: "They hold a different job today" }],
-  [2, { name: "Evidence only in notes", hard: "Relocation, pay or the next role are never on the profile" }],
-  [3, { name: "History with our firm", hard: "Needs the firm's past-search records" }],
-  [4, { name: "Stale profile", hard: "Some profiles miss the newest job" }],
-  [5, { name: "Title variants", hard: "The same seat is written many ways" }],
-  [6, { name: "Company attributes", hard: "Needs company facts the record may lack" }],
+  [1, { name: "A past job in a time window", hard: "They hold a different job today" }],
+  [2, { name: "Facts only in notes", hard: "Moving, pay or the next job wanted are never on the profile" }],
+  [3, { name: "History with our firm", hard: "Needs the firm's records of past searches" }],
+  [4, { name: "Out-of-date profiles", hard: "Some profiles miss the newest job" }],
+  [5, { name: "Titles written many ways", hard: "Head of Engineering and VP Engineering can be the same job" }],
+  [6, { name: "Company details", hard: "Needs company facts the records may lack" }],
 ]);
 
 // What a person writes about the run after reading it, stored with it before it is published.
 const Finding = z.strictObject({ title: z.string().trim().min(1), body: z.string().trim().min(1) });
 export type Finding = z.infer<typeof Finding>;
 export const Findings = z.array(Finding).min(1).max(4);
+
+const count = z.number().int().min(0);
+// Over every scored search, everyone a full funnel's check read, past the first 100 too, as
+// pnpm bench:publish counts it from the answer keys (docs/benchmark.md): those it accepted, by
+// passing every must-have, those of them not in the answer key, and the answer-key people it read
+// and did not accept.
+const AcceptedTotals = z.strictObject({
+  searches: count,
+  searchesNoneWrong: count,
+  accepted: count,
+  acceptedWrongly: count,
+  rightRead: count,
+  rightTurnedDown: count,
+});
+export type AcceptedTotals = z.infer<typeof AcceptedTotals>;
+// Why one full funnel's check accepted the wrong people, written by hand from reading the run: what
+// went wrong, and for how many people. The counts add up to its wrong total.
+const text = z.string().trim().min(1);
+export const AcceptedReasons = z.strictObject({
+  pipeline: z.string(),
+  reasons: z.array(z.strictObject({ what: text, people: z.number().int().positive() })).min(1),
+});
+export type AcceptedReasons = z.infer<typeof AcceptedReasons>;
+// For each full funnel, how many scored searches it read and which of them it did not read into
+// exactly the right must-haves (readExactly in src/lib/bench.ts), saved when the run is published.
+export const Reading = z.record(z.string(), z.strictObject({ searches: count, misread: z.array(z.string()) }));
+export type Reading = z.infer<typeof Reading>;
+// Saved in the run's settings when it is published.
+export const Accepted = z.object({ totals: z.record(z.string(), AcceptedTotals), reasons: AcceptedReasons.nullable() });
+// The file pnpm bench:publish --findings reads: the findings alone, or with the reasons too.
+export const FindingsFile = z.union([Findings, z.strictObject({ findings: Findings, wronglyAccepted: AcceptedReasons })]);
 
 // Only each search's top 100 people are stored.
 export const STORED_DEPTH = 100;
@@ -121,7 +153,6 @@ export type PipelineSummary = {
   label: string;
   recallAt100: number;
   precisionAt10: number;
-  precisionAt30: number;
   // Null unless the run stored it for every scored brief.
   rPrecision: number | null;
   // Null for a pipeline run through the batch API: latency comes only from live calls.
@@ -186,6 +217,19 @@ export type ResultsView = {
   // 100. Null when the run did not save who was in reach, or its review was not adaptive.
   reach: { label: string; depth: number; right: number; inReach: number; found: number } | null;
   findings: Finding[] | null;
+  // How many people one full funnel's check accepted wrongly, and why, with the other full funnels'
+  // totals. Null unless the run was published with the reasons.
+  accepted: {
+    pipeline: string;
+    label: string;
+    totals: AcceptedTotals;
+    reasons: AcceptedReasons["reasons"];
+    others: { label: string; totals: AcceptedTotals }[];
+  } | null;
+  // How many scored searches each full funnel read into exactly the right must-haves, with the
+  // sentences it misread, and, for two of them, the sign test over the searches only one misread.
+  // Null unless the run was published with it.
+  reading: { methods: { label: string; searches: number; misread: string[] }[]; pValue: number | null } | null;
 };
 
 type Result = PublishedRun["results"][number];
@@ -238,7 +282,6 @@ export function shapeResults(run: PublishedRun, extras: RunExtras): ResultsView 
       label: pipelineLabel(pipeline),
       recallAt100: mean(results.map((result) => result.recallAt100)),
       precisionAt10: mean(results.map((result) => result.precisionAt10)),
-      precisionAt30: mean(results.map((result) => result.precisionAt30)),
       rPrecision: rPrecisions.length === scored.length ? mean(rPrecisions) : null,
       medianLatencyMs: batched ? null : median(latencies),
       costUsd: mean(results.map((result) => result.costUsd)),
@@ -255,17 +298,17 @@ export function shapeResults(run: PublishedRun, extras: RunExtras): ResultsView 
     score: (briefId) => (run.settings.pipelines.includes(pipeline) ? resultFor(run, pipeline, briefId).recallAt100 : null),
   });
   const haikuReview = (review: "fixed" | "adaptive", metric: "recallAt100" | "rPrecision"): Side => ({
-    name: `${pipelineLabel("full_funnel_haiku")}, ${review} review`,
+    name: `${pipelineLabel("full_funnel_haiku")}, ${review === "adaptive" ? "reading until people stop fitting" : "checking only the first 50"}`,
     score: (briefId) => haiku.get(briefId)?.[review]?.[metric] ?? null,
   });
-  const recall = "recall in the top 100";
+  const recall = "right people found";
   const comparisons = [
     compare(
       {
         id: "check",
-        title: `${pipelineLabel("full_funnel_haiku")}, adaptive review, against ${pipelineLabel("funnel")}`,
+        title: `${pipelineLabel("full_funnel_haiku")} against ${pipelineLabel("funnel")}`,
         metric: recall,
-        question: "What checking people one by one with an LLM adds.",
+        question: "What the AI check adds.",
       },
       ids,
       haikuReview("adaptive", "recallAt100"),
@@ -276,7 +319,7 @@ export function shapeResults(run: PublishedRun, extras: RunExtras): ResultsView 
         id: "criteria",
         title: `${pipelineLabel("funnel")} against ${pipelineLabel("hybrid")}`,
         metric: recall,
-        question: "What breaking the brief into criteria adds. The funnel was tuned on the dev briefs, Hybrid hardly at all.",
+        question: "What splitting the search into criteria adds. Criteria search was tuned on the practice searches, Hybrid search hardly at all.",
       },
       ids,
       recallOf("funnel"),
@@ -285,9 +328,9 @@ export function shapeResults(run: PublishedRun, extras: RunExtras): ResultsView 
     compare(
       {
         id: "depth",
-        title: `${pipelineLabel("full_funnel_haiku")}: adaptive review against the fixed review of the first 50`,
-        metric: "R-precision",
-        question: "What reading past the first 50 people adds, with the same order and the same verdicts.",
+        title: `${pipelineLabel("full_funnel_haiku")}: reading until people stop fitting, against checking only the first 50`,
+        metric: "right people at the top",
+        question: "What reading past the first 50 people adds, with the same order and the same AI answers.",
       },
       ids,
       haikuReview("adaptive", "rPrecision"),
@@ -298,19 +341,19 @@ export function shapeResults(run: PublishedRun, extras: RunExtras): ResultsView 
   // made before the DeepSeek full funnel, or without it, says this comparison was not run.
   const checkers: About = {
     id: "checker",
-    title: `${pipelineLabel("full_funnel_deepseek")} against ${pipelineLabel("full_funnel_haiku")}, both with adaptive review`,
-    metric: "R-precision",
+    title: `${pipelineLabel("full_funnel_deepseek")} against ${pipelineLabel("full_funnel_haiku")}`,
+    metric: "right people at the top",
     question:
-      "Whether the full funnel ranks better with DeepSeek V4.1 Flash checking people than with Claude Haiku 5.5. " +
-      "The checker is not the only difference: each full funnel reads the brief into criteria itself, and the same sentence can be read differently from one search to the next, so the two can check different criteria for the same brief. " +
-      "DeepSeek V4.1 Flash also wrote the recruiter notes the checkers read, so it may find its own wording easier; who truly matches comes from the hidden facts, not the notes.",
+      "Whether DeepSeek V4.1 Flash checks people better than Claude Haiku 5.5. " +
+      "The checker is not the only difference: each splits the search into criteria itself, and the same sentence can be read differently each time, so the two can check different criteria for the same search. " +
+      "DeepSeek V4.1 Flash also wrote the recruiter notes the checkers read, so it may find its own wording easier; who truly fits comes from the hidden facts, not the notes.",
   };
   const rPrecisionOf = (pipeline: string): Side => ({ name: pipelineLabel(pipeline), score: (briefId) => storedRPrecision(pipeline, briefId) });
   comparisons.push(
     !run.settings.pipelines.includes("full_funnel_deepseek")
       ? { ...checkers, missing: `This run has no ${pipelineLabel("full_funnel_deepseek")}, so this comparison was not run.` }
       : !adaptive
-        ? { ...checkers, missing: "This run's full funnels did not review adaptively, so this comparison was not run." }
+        ? { ...checkers, missing: "This run's AI checks did not read until people stopped fitting, so this comparison was not run." }
         : compare(checkers, ids, rPrecisionOf("full_funnel_deepseek"), rPrecisionOf("full_funnel_haiku")),
   );
 
@@ -329,6 +372,41 @@ export function shapeResults(run: PublishedRun, extras: RunExtras): ResultsView 
     reviewDepth: depth,
     reach: reachOf(run, briefs),
     findings: extras.findings,
+    accepted: acceptedOf(run),
+    reading: readingOf(run),
+  };
+}
+
+function readingOf(run: PublishedRun): ResultsView["reading"] {
+  const saved = run.settings.reading;
+  if (!saved) return null;
+  const sentence = (id: string) => run.settings.briefs.find((brief) => brief.id === id)?.sentence ?? id;
+  const entries = run.settings.pipelines.flatMap((pipeline) => {
+    const one = saved[pipeline];
+    return one ? [{ pipeline, ...one }] : [];
+  });
+  if (entries.length === 0) return null;
+  const [first, second] = entries;
+  const onlyMisread = (a: { misread: string[] }, b: { misread: string[] }) => a.misread.filter((id) => !b.misread.includes(id)).length;
+  return {
+    methods: entries.map((entry) => ({ label: pipelineLabel(entry.pipeline), searches: entry.searches, misread: entry.misread.map(sentence) })),
+    pValue: entries.length === 2 && first && second ? signTest(onlyMisread(second, first), onlyMisread(first, second)) : null,
+  };
+}
+
+function acceptedOf(run: PublishedRun): ResultsView["accepted"] {
+  const saved = run.settings.accepted;
+  const reasons = saved?.reasons;
+  const totals = reasons && saved.totals[reasons.pipeline];
+  if (!saved || !reasons || !totals) return null;
+  return {
+    pipeline: reasons.pipeline,
+    label: pipelineLabel(reasons.pipeline),
+    totals,
+    reasons: reasons.reasons,
+    others: Object.entries(saved.totals)
+      .filter(([pipeline]) => pipeline !== reasons.pipeline)
+      .map(([pipeline, others]) => ({ label: pipelineLabel(pipeline), totals: others })),
   };
 }
 
@@ -361,7 +439,7 @@ function compare(about: About, briefIds: string[], first: Side, second: Side): C
     const a = first.score(briefId);
     const b = second.score(briefId);
     if (a === null || b === null) {
-      return { ...about, missing: `The run stores no ${about.metric} for ${(a === null ? first : second).name} on brief ${briefId}.` };
+      return { ...about, missing: `The run stores no ${about.metric} for ${(a === null ? first : second).name} on search ${briefId}.` };
     }
     differences.push({ briefId, difference: a - b });
   }

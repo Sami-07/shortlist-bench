@@ -29,15 +29,15 @@ describe("the example searches", () => {
 
     expect(html).toMatch(/<a aria-current="page"[^>]*href="\/search\?example=D3"/);
     expect(html).toMatch(/<a class="[^"]*" href="\/search\?example=D1"/);
-    expect(text(html)).toContain("“sales leaders open to moving to Singapore” Evidence only in notes.");
+    expect(text(html)).toContain("“sales leaders open to moving to Singapore” Facts only in notes.");
   });
 
   it("show the chosen example with its time, cost and the run it came from", () => {
     const shown = text(renderToStaticMarkup(<ExampleSearches examples={examples} chosen="D1" />));
 
     expect(shown).toContain("“was a CMO at a devtools company”");
-    expect(shown).toContain("Time 4.2 s Cost $0.0015 Models called claude-haiku-5-5");
-    expect(shown).toContain("This search was run on 17 Dec 2026 with the Full funnel (Haiku) pipeline. Commit abc1234");
+    expect(shown).toContain("Time 4.2 s Cost $0.0015 AI models used claude-haiku-5-5");
+    expect(shown).toContain("This search was run on 17 Dec 2026 with Criteria search + AI check (Claude Haiku).");
     expect(shown).not.toContain("Run for real");
   });
 

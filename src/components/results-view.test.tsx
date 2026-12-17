@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { PublishedRun } from "@/lib/bench";
 import { formatUsd } from "@/lib/format";
+import type { StoredJudge } from "@/lib/judge-score";
 import { shapeResults, type ReviewScores, type RunExtras } from "@/lib/results";
 import { ResultsView } from "./results-view";
 import { ReviewDepthChart } from "./review-depth-chart";
@@ -54,15 +55,16 @@ const headings = (html: string) => [...html.matchAll(/<h2[^>]*>(.*?)<\/h2>/g)].m
 describe("the Results page", () => {
   it("shows only the views whose data the published run holds", () => {
     expect(headings(render(runOf(["keyword", "vector"]), noExtras))).toEqual([
-      "Recall against cost per search",
-      "Results by pipeline",
+      "Right people found, against cost",
+      "Results by search method",
       "Four comparisons fixed before the test",
       "Results by type of search",
-      "The briefs",
+      "The test searches",
+      "What to improve next",
     ]);
   });
 
-  it("puts the findings first and adds recall by review depth, saying which review each row uses", () => {
+  it("puts the findings first and adds how much reading more people helps, saying how each row reads", () => {
     const html = render(runOf(["keyword", "full_funnel_haiku", "full_funnel_sonnet"]), {
       ...noExtras,
       findings: [{ title: "Notes matter", body: "Searching notes finds people whose profile is stale." }],
@@ -83,76 +85,79 @@ describe("the Results page", () => {
     });
     expect(headings(html)).toEqual([
       "What we found",
-      "Recall against cost per search",
-      "Results by pipeline",
+      "Right people found, against cost",
+      "Results by search method",
       "Four comparisons fixed before the test",
       "Results by type of search",
-      "Recall by review depth",
-      "The briefs",
+      "How much reading more people helps",
+      "The test searches",
+      "What to improve next",
     ]);
-    expect(html).toContain("The baselines were barely tuned; the funnel was tuned on ten practice briefs");
-    expect(html).toContain("descriptive only: 1 brief each");
-    // Haiku's row is its adaptive review, followed by its fixed review; Sonnet's is the fixed one.
-    const reviewRows = [...html.matchAll(/<th scope="row"[^>]*>([^<]*)<span[^>]*>(Adaptive review[^<]*|Fixed review[^<]*)<\/span><\/th>/g)];
+    expect(html).toContain("Criteria search was tuned on ten practice searches; the other methods were hardly tuned.");
+    expect(html).toContain("These only describe what happened: 1 search each are too few for a range.");
+    // Haiku's row reads on, followed by its row checking only the first 50; Sonnet's checks only the first 50.
+    const reviewRows = [...html.matchAll(/<th scope="row"[^>]*>([^<]*)<span[^>]*>(Keeps reading[^<]*|Checks only[^<]*)<\/span><\/th>/g)];
     expect(reviewRows.map((row) => [row[1], row[2]])).toEqual([
-      ["Full funnel (Haiku)", "Adaptive review, the main one"],
-      ["Full funnel (Haiku)", "Fixed review of the first 50, as live search runs"],
-      ["Full funnel (Sonnet)", "Fixed review of the first 50"],
+      ["Criteria search + AI check (Claude Haiku)", "Keeps reading until people stop fitting"],
+      ["Criteria search + AI check (Claude Haiku)", "Checks only the first 50, as live search does"],
+      ["Criteria search + AI check (Claude Sonnet)", "Checks only the first 50"],
     ]);
-    expect(html).toContain("Adaptive review, the main one, which stops when pages of people stop yielding matches: 30 people");
-    expect(html).toContain("Fixed review, which live search runs: the first 50 people, 50 per search");
+    expect(html).toContain("Reading until people stop fitting, the main way: 30 people per search on average.");
+    expect(html).toContain("Checking only the first 50, as live search does: 50 people per search on average.");
   });
 
-  it("shows what the fixed review's 50 people cost to check, or says why it cannot", () => {
+  it("shows what checking only the first 50 people cost, or says why it cannot", () => {
     const withCost = (costUsd: number | null) =>
       render(runOf(["full_funnel_haiku"]), {
         ...noExtras,
         recallByDepth: [{ briefId: "T1", pipeline: "full_funnel_haiku", recallByDepth: { points: [], fixed: { ...scores(50, 0.9), costUsd }, adaptive: { ...scores(30, 0.7), costUsd: 0.2 } } }],
       });
-    const fixedRow = (html: string) => /Fixed review of the first 50, as live search runs<\/span><\/th>(.*?)<\/tr>/.exec(html)?.[1] ?? "";
+    const fixedRow = (html: string) => /Checks only the first 50, as live search does<\/span><\/th>(.*?)<\/tr>/.exec(html)?.[1] ?? "";
 
     const known = withCost(0.0123);
     expect(fixedRow(known)).toContain(`>${formatUsd(0.0123)}</td>`);
-    expect(known).toContain("Its cost is what checking those 50 people would have cost live, from each one&#x27;s own check.");
-    expect(known).toContain("Full funnel (Haiku) pays the live price for everyone its adaptive review read, 30 people a search on average.");
-    expect(known).toContain("People nobody read count as not passing.");
+    expect(known).toContain("Its cost is what checking those 50 people would have cost live.");
+    expect(known).toContain("Criteria search + AI check (Claude Haiku) pays the live price for everyone it read, 30 people a search on average.");
+    expect(known).toContain("it reads in pages of 10 until 40 people in a row fail, up to 1,000. People never read count as not fitting.");
 
     const unknown = withCost(null);
     expect(fixedRow(unknown)).toMatch(/>—<\/td>$/);
-    expect(unknown).toContain("and no cost: the run did not keep which person each check&#x27;s call was about.");
+    expect(unknown).toContain("and no cost: the run did not keep which person each check was about.");
   });
 
-  it("says how many right people were in the adaptive review's reach beside how many it found, when the run saved it", () => {
+  it("says how many right people were within reach of the AI check beside how many it found, when the run saved it", () => {
     const run = runOf(["full_funnel_haiku"]);
     const criteriaCheck = { pageSize: 10, emptyPages: 4, depth: 1000, pipelines: {} };
     const html = render({ ...run, settings: { ...run.settings, criteriaCheck, rightInReach: { full_funnel_haiku: { T1: 11 } } } }, noExtras);
     expect(html).toContain(
-      "Of the 12 people who truly match, 11 were in the top 1,000 that Full funnel (Haiku)&#x27;s review could reach and 10 were found in its top 100: " +
-        "the search lost 1 before any check, the review 1, by stopping early or judging wrongly.",
+      "Of the 12 people who truly fit, 11 were in the first 1,000 that Criteria search + AI check (Claude Haiku) could read and 10 ended in its first 100: " +
+        "the search lost 1 before any check, the AI check 1, by stopping early or judging wrongly.",
     );
-    expect(render(run, noExtras)).not.toContain("could reach");
+    expect(render(run, noExtras)).not.toContain("could read");
   });
 
-  it("explains a dash for R-precision: a key larger than the 100 people stored, or a run that did not store it", () => {
+  it("explains a dash for right people at the top: more right people than the 100 kept, or a run that did not keep it", () => {
     const run = runOf(["keyword"]);
     const large = { ...run, results: run.results.map((result) => ({ ...result, answerKeySize: 140 })) };
-    expect(render(large, noExtras)).toContain("T1 has more than 100 true matches, and only each search&#x27;s top 100 is stored, except by the full funnels, which keep their whole order.");
-    expect(render(run, noExtras)).toContain("A dash means the run did not store it.");
+    expect(render(large, noExtras)).toContain(
+      "1 search has more than 100 right people, and only each search&#x27;s first 100 results are kept, except by the AI-checked methods, which keep their whole order.",
+    );
+    expect(render(run, noExtras)).toContain("A dash means the run did not keep it.");
   });
 
-  it("shows each comparison's gap, range and whether it is settled, or why it is left out", () => {
+  it("shows each comparison's gap, range and whether it is clear, or why it is left out", () => {
     const briefs = Array.from({ length: 30 }, (_, i) => ({ id: `T${i + 1}`, set: "test" as const, family: 1, sentence: "A brief" }));
     const run = runOf(["funnel", "hybrid"]);
     const results = briefs.flatMap((b, i) =>
       ["funnel", "hybrid"].map((pipeline) => ({ ...run.results[0], briefId: b.id, pipeline, recallAt100: pipeline === "funnel" ? 0.6 + (i % 2) / 10 : 0.5 })),
     );
     const html = render({ ...run, settings: { ...run.settings, pipelines: ["funnel", "hybrid"], briefs }, results }, noExtras);
-    const figures = [...html.matchAll(/Funnel retrieval against Hybrid<\/p>.*?<\/div>(.*?)<\/li>/g)].map((row) =>
+    const figures = [...html.matchAll(/Criteria search against Hybrid search<\/p>.*?<\/div>(.*?)<\/li>/g)].map((row) =>
       [...(row[1] ?? "").matchAll(/<p[^>]*><span[^>]*>[^<]*<\/span>(?:<span[^>]*>)?([^<]*)/g)].map((figure) => figure[1]),
     );
     // scipy 1.14: ttest_rel(funnel, hybrid).confidence_interval(0.9875) is (0.1253, 0.1747).
-    expect(figures).toEqual([["+15.0 points", "+12.5 points to +17.5 points", "Settled"]]);
-    expect(html).toContain("Left out. The run stores no R-precision for Full funnel (Haiku), adaptive review on brief T1.");
+    expect(figures).toEqual([["+15.0 points", "+12.5 points to +17.5 points", "Clear"]]);
+    expect(html).toContain("Left out. The run stores no right people at the top for Criteria search + AI check (Claude Haiku), reading until people stop fitting on search T1.");
   });
 
   it("reads without Sonnet when the run left it out: still four comparisons, the fourth with its caveat, and no word of Sonnet", () => {
@@ -161,7 +166,7 @@ describe("the Results page", () => {
     expect(headings(html)).toContain("Four comparisons fixed before the test");
     expect(html).toContain("all four ranges hold together at least 95% of the time");
     expect(html.match(/<li class="grid/g)).toHaveLength(4);
-    expect(html).toContain("Full funnel (DeepSeek) against Full funnel (Haiku), both with adaptive review");
+    expect(html).toContain("Criteria search + AI check (DeepSeek) against Criteria search + AI check (Claude Haiku)");
     expect(html).toContain("DeepSeek V4.1 Flash also wrote the recruiter notes the checkers read");
     expect(html).not.toContain("Sonnet");
   });
@@ -170,7 +175,7 @@ describe("the Results page", () => {
     const run = runOf(["keyword", "full_funnel_haiku", "full_funnel_deepseek"]);
     const parallel = render({ ...run, settings: { ...run.settings, deepseekAtOnce: 3 } }, noExtras);
     expect(parallel).toContain(
-      "The other pipelines ran one search at a time, with nothing beside them. Full funnel (DeepSeek) ran its searches afterwards, 3 at a time, so its latency was measured under that load.",
+      "The other methods ran one search at a time, with nothing beside them. Criteria search + AI check (DeepSeek) ran its searches afterwards, 3 at a time, so its time was measured under that load.",
     );
     // A run saved before searches ran at once says nothing of it.
     expect(render(run, noExtras)).not.toContain("ran afterwards");
@@ -179,7 +184,7 @@ describe("the Results page", () => {
   it("says plainly that the fourth comparison was not run on a run that holds Sonnet rather than DeepSeek", () => {
     const html = render(runOf(["keyword", "funnel", "hybrid", "full_funnel_haiku", "full_funnel_sonnet"]), noExtras);
     expect(html.match(/<li class="grid/g)).toHaveLength(4);
-    expect(html).toContain("Left out. This run has no Full funnel (DeepSeek), so this comparison was not run.");
+    expect(html).toContain("Left out. This run has no Criteria search + AI check (DeepSeek), so this comparison was not run.");
   });
 
   it("still draws the page for a run naming a pipeline this site does not know", () => {
@@ -187,7 +192,7 @@ describe("the Results page", () => {
     expect(html).toContain(">funnel_a</th>");
   });
 
-  it("shows a range end just below zero as −0.0, not as touching zero, and leaves it not settled", () => {
+  it("shows a range end just below zero as −0.0, not as touching zero, and leaves it too close to call", () => {
     const briefs = Array.from({ length: 30 }, (_, i) => ({ id: `T${i + 1}`, set: "test" as const, family: 1, sentence: "A brief" }));
     const run = runOf(["funnel", "hybrid"]);
     // The differences alternate 0.2987 and -0.1013: the range runs from about -0.0002 to +0.1976.
@@ -195,30 +200,118 @@ describe("the Results page", () => {
       ["funnel", "hybrid"].map((pipeline) => ({ ...run.results[0], briefId: b.id, pipeline, recallAt100: pipeline === "funnel" ? (i % 2 === 0 ? 0.7987 : 0.3987) : 0.5 })),
     );
     const html = render({ ...run, settings: { ...run.settings, pipelines: ["funnel", "hybrid"], briefs }, results }, noExtras);
-    const figures = [...html.matchAll(/Funnel retrieval against Hybrid<\/p>.*?<\/div>(.*?)<\/li>/g)].map((row) =>
+    const figures = [...html.matchAll(/Criteria search against Hybrid search<\/p>.*?<\/div>(.*?)<\/li>/g)].map((row) =>
       [...(row[1] ?? "").matchAll(/<p[^>]*><span[^>]*>[^<]*<\/span>(?:<span[^>]*>)?([^<]*)/g)].map((figure) => figure[1]),
     );
-    expect(figures).toEqual([["+9.9 points", "−0.0 points to +19.8 points", "Not settled"]]);
+    expect(figures).toEqual([["+9.9 points", "−0.0 points to +19.8 points", "Too close to call"]]);
   });
 
-  it("shows latency as not measured, never as a number, for a pipeline run through the batch API", () => {
+  it("shows time as not measured, never as a number, for a method run through a batch service", () => {
     const html = render(runOf(["funnel_a", "funnel_b"]), { ...noExtras, batchPipelines: ["funnel_b"] });
     const rowCells = (rowName: string) =>
       [...html.matchAll(new RegExp(`<th scope="row"[^>]*>${rowName}</th>(.*?)</tr>`, "g"))].map((row) =>
         [...(row[1] ?? "").matchAll(/<td[^>]*>(.*?)<\/td>/g)].map((cell) => cell[1]),
       );
-    expect(rowCells("funnel_a")[0]?.slice(4, 5)).toEqual(["900 ms"]);
-    expect(rowCells("funnel_b")[0]?.slice(4, 5)).toEqual(["Not measured"]);
+    expect(rowCells("funnel_a")[0]?.slice(3, 4)).toEqual(["900 ms"]);
+    expect(rowCells("funnel_b")[0]?.slice(3, 4)).toEqual(["Not measured"]);
     expect(html).toContain("only live calls are timed");
   });
 
-  it("says when the run searched only a sample, or was scored on practice briefs", () => {
+  it("shows how many matches were wrong, and why, only when the run was published with the reasons", () => {
+    const run = runOf(["keyword", "full_funnel_haiku", "full_funnel_deepseek"]);
+    const totals = { searches: 30, searchesNoneWrong: 17, accepted: 1291, acceptedWrongly: 286, rightRead: 1034, rightTurnedDown: 29 };
+    const deepseek = { ...totals, accepted: 1298, acceptedWrongly: 230 };
+    const reasons = [
+      { what: "Vague words.", people: 209 },
+      { what: "Too senior.", people: 77 },
+    ];
+    const withAccepted = (saved: NonNullable<PublishedRun["settings"]["accepted"]>) => render({ ...run, settings: { ...run.settings, accepted: saved } }, noExtras);
+
+    const html = withAccepted({ totals: { full_funnel_haiku: totals, full_funnel_deepseek: deepseek }, reasons: { pipeline: "full_funnel_haiku", reasons } });
+    const shown = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(headings(html)).toContain("How many matches were wrong");
+    expect(shown).toContain(
+      "Across the 30 test searches, Criteria search + AI check (Claude Haiku) accepted 1,291 people as matches. 1,005 were right and 286 were not: 22%, about 1 in 5. " +
+        "In 17 of the 30 searches, nobody was wrongly accepted.",
+    );
+    expect(html).toContain('aria-label="1,005 right and 286 wrong, out of 1,291 accepted."');
+    expect(shown).toContain("What went wrong People Vague words. 209 Too senior. 77");
+    expect(shown).toContain("The opposite mistake: of the 1,034 right people it read, it turned down 29 (3%).");
+    expect(shown).toContain("Criteria search + AI check (DeepSeek) accepted 1,298, and 230 of them (18%) were wrong.");
+    expect(shown).toContain("Fixing these is not in the scores above.");
+
+    expect(headings(withAccepted({ totals: { full_funnel_haiku: totals }, reasons: null }))).not.toContain("How many matches were wrong");
+    expect(headings(render(run, noExtras))).not.toContain("How many matches were wrong");
+  });
+
+  it("shows the LLM evals for every stored model, in plain words, and leaves them out when none is stored", () => {
+    const rate = (count: number, of: number) => ({ count, of, value: count / of, low: null, high: null });
+    const judge = (name: StoredJudge["judge"], model: string, thinking: string, right: number, costUsd: number, comparisons: StoredJudge["comparisons"]): StoredJudge => {
+      const split = { pairs: 474, noVerdict: 0, unprovenPasses: 0, accuracy: rate(right, 474), falsePass: rate(474 - right, 236), falseFail: rate(0, 238) };
+      return { judge: name, model, settings: {}, thinking, calls: 158, outcomes: { checked: 158, refused: 0, cut_off: 0, failed: 0 }, costUsd, latencyMs: null, score: { ...split, nearMissesLetThrough: rate(2, 80), byField: {}, byEvidence: {} }, comparisons, meaning: "", caveats: [] };
+    };
+    const comparison = (difference: number, pValue: number) => ({ calls: 158, pairs: 474, difference, firstBetter: 0, secondBetter: 0, pValue });
+    const judges = [
+      judge("deepseek", "deepseek-ai/deepseek-v4.1-flash-1214", "thinking at high effort, up to 12000 thinking tokens", 464, 0.08, { haiku: comparison(0.015, 0.332), sonnet: comparison(0.049, 0.0015) }),
+      judge("haiku", "claude-haiku-5-5", "adaptive thinking at medium effort, as in the criteria check", 457, 0.04, { deepseek: comparison(-0.015, 0.332), sonnet: comparison(0.034, 0.052) }),
+      judge("sonnet", "claude-sonnet-5-5", "adaptive thinking at medium effort, as in the criteria check", 441, 0.3, { deepseek: comparison(-0.049, 0.0015), haiku: comparison(-0.034, 0.052) }),
+    ];
+    const view = shapeResults(runOf(["keyword"]), noExtras);
+    const shown = (stored: StoredJudge[]) => renderToStaticMarkup(<ResultsView view={view} judges={stored} />).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replaceAll("&#x27;", "'");
+
+    const three = shown(judges);
+    expect(three).toContain("Which AI model reads best? (LLM evals)");
+    expect(three).toContain("Answering questions about a person");
+    expect(three).not.toContain("Reading the sentence");
+    expect(three).toContain("answered 474 yes-or-no questions whose right answers are known");
+    expect(three).toContain("238 of the right answers are yes and 236 no. This is separate from the search scores above.");
+    expect(three).toContain("DeepSeek V4.1 Flash high 464 of 474 (98%) 10 of 236 0 of 238 2 of 80");
+    expect(three).toContain("Claude Haiku 5.5 medium 457 of 474 (96%)");
+    expect(three).toContain("Claude Sonnet 5.5 medium 441 of 474 (93%)");
+    expect(three).toContain("DeepSeek V4.1 Flash and Claude Haiku 5.5 are too close to call (p = 0.33).");
+    expect(three).toContain("DeepSeek V4.1 Flash got more right than Claude Sonnet 5.5 (p = 0.0015).");
+    expect(three).toContain("Claude Haiku 5.5 and Claude Sonnet 5.5 are too close to call (p = 0.052).");
+    expect(three).toContain("Claude Sonnet 5.5, at medium thinking, cost the most and did not do better.");
+    expect(three).toContain("DeepSeek V4.1 Flash also wrote the recruiter notes, so it may find them easier to read. The 14 searches behind the questions were written by AI.");
+
+    const one = shown([judge("haiku", "claude-haiku-5-5", "adaptive thinking at medium effort", 457, 0.04, {})]);
+    expect(one).toContain("Claude Haiku 5.5 medium 457 of 474");
+    expect(one).not.toContain("cost the most");
+    expect(one).not.toContain("recruiter notes, so it may");
+    expect(shown([])).not.toContain("LLM evals");
+  });
+
+  it("shows how many sentences each method read into exactly the right requirements, only when the run saved it", () => {
+    const run = runOf(["keyword", "full_funnel_haiku", "full_funnel_deepseek"]);
+    const briefs = Array.from({ length: 30 }, (_, i) => ({ id: `T${i + 1}`, set: "test" as const, family: 1, sentence: `Sentence ${i + 1}` }));
+    const results = briefs.flatMap((brief) => run.results.map((result) => ({ ...result, briefId: brief.id })));
+    const reading = { full_funnel_haiku: { searches: 30, misread: ["T2", "T4", "T26"] }, full_funnel_deepseek: { searches: 30, misread: ["T2", "T4"] } };
+    const html = render({ ...run, settings: { ...run.settings, briefs, reading }, results }, noExtras);
+    const shown = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+    expect(headings(html)).toContain("Which AI model reads best? (LLM evals)");
+    expect(shown).toContain("Criteria search + AI check (Claude Haiku) : 27 of 30 Misread “Sentence 2” Misread “Sentence 4” Misread “Sentence 26”");
+    expect(shown).toContain("Criteria search + AI check (DeepSeek) : 28 of 30");
+    expect(shown).toContain("The gap is too close to call. This checks the job requirements in full");
+    expect(shown).toContain("It was worked out after the test, from its saved results.");
+    expect(shown).not.toContain("Answering questions about a person");
+    expect(headings(render(run, noExtras))).not.toContain("Which AI model reads best? (LLM evals)");
+  });
+
+  it("ends with what to improve next, as untested ideas", () => {
+    const shown = render(runOf(["keyword"]), noExtras).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(shown).toContain("What to improve next None of these is tested or in the scores yet.");
+    expect(shown).toContain("Try a stronger model for reading the sentence. Today Claude Haiku 5.5 does it at low effort.");
+    expect(shown).toContain("Today it searches with the sentence as typed.");
+  });
+
+  it("says when the run searched only a sample, or was scored on practice searches", () => {
     const run = runOf(["keyword"], Array.from({ length: 200 }, (_, i) => i + 1));
     const briefs = run.settings.briefs.map((brief) => ({ ...brief, set: "dev" as const }));
     const html = render({ ...run, settings: { ...run.settings, briefs } }, noExtras);
     expect(html).toContain("It searched only 200 of the firm&#x27;s");
-    expect(html).toContain("answer key counts only the people in the sample");
-    expect(html).toContain("practice briefs, the dev set used for tuning");
+    expect(html).toContain("right people are counted only within the sample");
+    expect(html).toContain("It was scored on the practice searches used for tuning");
   });
 });
 

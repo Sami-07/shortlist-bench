@@ -7,22 +7,21 @@ import { readMisses } from "@/lib/misses";
 import { chooseSearch } from "@/lib/misses-view";
 
 export const metadata: Metadata = {
-  title: "Misses · Shortlist Bench",
-  description: "Who each search pipeline failed to find in a fictional executive search firm's database, why, and where the evidence was.",
+  title: "Who was missed · Shortlist Bench",
+  description: "Who each search method failed to find in a made-up executive search firm's records, why, and where the proof was.",
 };
 
 export default function MissesPage({ searchParams }: PageProps<"/misses">) {
   return (
     <main className="mx-auto w-full max-w-5xl flex-1 px-5 pb-24 sm:px-8">
       <header className="pt-16 sm:pt-24">
-        <p className="text-sm font-medium tracking-wide text-primary">Misses</p>
+        <p className="text-sm font-medium tracking-wide text-primary">Who was missed</p>
         <h1 className="mt-4 max-w-3xl text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
-          Who each pipeline failed to find, and why.
+          Who each search method failed to find, and why.
         </h1>
         <p className="mt-6 max-w-2xl text-lg leading-8 text-muted-foreground">
-          A miss is someone who truly matches a brief but is not in the pipeline&apos;s first 100 results, where recall
-          is measured. Each one has a reason, worked out from hidden facts, and the piece of their record
-          that held the evidence.
+          A miss is someone who truly fits a search but is not in the method&apos;s first 100 results. Each one has a
+          reason, worked out from the hidden facts, and the part of their record that held the proof.
         </p>
       </header>
       {/* The fallback fills the screen so the footer stays out of view while the misses load. */}
@@ -39,7 +38,7 @@ async function PublishedMisses({ searchParams }: { searchParams: PageProps<"/mis
   const site = siteDatabase();
   const run = await readPublishedRun(site);
   if (!run) {
-    return <p className="mt-12 leading-7 text-muted-foreground">No run has been published yet, so there are no misses to show.</p>;
+    return <p className="mt-12 leading-7 text-muted-foreground">No results have been published yet, so there are no misses to show.</p>;
   }
   const choice = chooseSearch(run, {
     ...(typeof pipeline === "string" ? { pipeline } : {}),

@@ -5,7 +5,7 @@ import { formatPercent, type PipelineSummary } from "@/lib/results";
 
 type Point = { name: string; number: number; x: number; y: number; summary: string };
 
-// The headline chart: one dot per pipeline, recall in the top 100 up the side and cost per search
+// The headline chart: one dot per search method, right people found up the side and cost per search
 // along the bottom. Every value is also in the table below it.
 export function RecallCostChart({ pipelines }: { pipelines: PipelineSummary[] }) {
   const scale = costScale(pipelines.map((pipeline) => pipeline.costUsd));
@@ -16,7 +16,7 @@ export function RecallCostChart({ pipelines }: { pipelines: PipelineSummary[] })
     y: pipeline.recallAt100,
     summary: `${pipeline.label}: ${formatPercent(pipeline.recallAt100)} at ${formatUsd(pipeline.costUsd)} per search`,
   }));
-  const description = `Recall in the top 100 against cost per search. ${points.map((point) => point.summary).join(". ")}.`;
+  const description = `Right people found against cost per search. ${points.map((point) => point.summary).join(". ")}.`;
   return (
     <div role="img" aria-label={description} className="max-w-3xl">
       <Plot points={points} costTicks={scale.ticks} />
@@ -71,7 +71,7 @@ function Plot({ points, costTicks }: { points: Point[]; costTicks: Tick[] }) {
           </span>
         ))}
       </div>
-      <p className="mt-1 text-center text-xs text-muted-foreground">Cost per search, log scale</p>
+      <p className="mt-1 text-center text-xs text-muted-foreground">Cost per search</p>
       <ol className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-xs sm:hidden">
         {points.map((point) => (
           <li key={point.name}>

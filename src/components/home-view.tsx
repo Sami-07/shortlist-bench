@@ -6,23 +6,28 @@ import { formatPercent, type Comparison, type ResultsView as View } from "@/lib/
 // The example the page walks through: its answer sits only in a recruiter's note.
 const EXAMPLE_BRIEF = "D3";
 
-// The TL;DR page's body, from the published run and the stored examples. A block whose data the
-// run does not hold is left out.
-export function TldrView({ view, examples }: { view: View; examples: StoredExample[] }) {
+// The home page's body, from the published run and the stored examples. A block whose data the
+// run does not hold is left out. Nothing here reads the run's written findings.
+export function HomeView({ view, examples }: { view: View; examples: StoredExample[] }) {
   const hybrid = view.pipelines.find((pipeline) => pipeline.pipeline === "hybrid");
   const funnel = view.pipelines.find((pipeline) => pipeline.pipeline === "funnel");
   const checked = view.pipelines.find((pipeline) => pipeline.pipeline === "full_funnel_haiku");
   const searches = `${view.briefs.length} ${view.set === "test" ? "test" : "practice"} searches`;
-  const criteria = gain(view, "criteria");
-  const check = gain(view, "check");
-  const depth = gain(view, "depth");
+  const criteria = view.comparisons.find((one) => one.id === "criteria");
+  const wins = criteria && "differences" in criteria ? criteria.differences.filter((one) => one.difference > 0).length : null;
+  const check = verdict(view, "check");
+  const criteriaVerdict = verdict(view, "criteria");
+  const depthVerdict = verdict(view, "depth");
+  const wrong = view.accepted?.pipeline === "full_funnel_haiku" ? view.accepted.totals : null;
+  const readOnTop = view.reviewDepth?.adaptive?.rPrecision ?? null;
+  const firstFiftyTop = view.reviewDepth?.fixed?.rPrecision ?? null;
   return (
     <>
       <Section title="What this is">
         <p>
           A made-up executive search firm of {view.firmPeople.toLocaleString("en-US")} people, with profiles,
-          recruiters&apos; notes and past searches. The facts were written first and the records from them, so the
-          right answer to every search is known and every miss can be counted.
+          recruiters&apos; notes and past searches. The facts about each person were written first and the records from
+          them, so who truly fits every search is known and every miss can be counted.
         </p>
       </Section>
 
@@ -33,8 +38,8 @@ export function TldrView({ view, examples }: { view: View; examples: StoredExamp
           <p>Share of the right people found in the first 100 results, over the {searches}.</p>
           <div className="mt-6 max-w-2xl space-y-6">
             {[
-              { pipeline: hybrid, meaning: "plain keyword plus meaning search", bar: "bg-muted-foreground" },
-              { pipeline: funnel, meaning: "splits the sentence into criteria first", bar: "bg-primary" },
+              { pipeline: hybrid, meaning: "keyword and meaning search together", bar: "bg-muted-foreground" },
+              { pipeline: funnel, meaning: "splits the sentence into criteria, then searches jobs and notes", bar: "bg-primary" },
             ].map(({ pipeline, meaning, bar }) => (
               <div key={pipeline.pipeline}>
                 <div className="flex items-baseline justify-between gap-4">
@@ -57,39 +62,55 @@ export function TldrView({ view, examples }: { view: View; examples: StoredExamp
 
       <Section title="What we found">
         <ul className="space-y-4">
-          {criteria && (
-            <Point status={criteria}>Splitting the sentence into criteria helps most.</Point>
+          {hybrid && funnel && (
+            <Point status={criteriaVerdict}>
+              Splitting the search into criteria found {formatPercent(funnel.recallAt100)} of the right people, against{" "}
+              {formatPercent(hybrid.recallAt100)} for hybrid search
+              {wins !== null && `, and did better on ${wins} of the ${view.briefs.length} searches`}.
+            </Point>
           )}
           {funnel && checked && (
             <Point status={null}>
-              An AI check of each person, with an exact quote as proof, took the first 10 results from{" "}
-              {formatPercent(funnel.precisionAt10)} right to {formatPercent(checked.precisionAt10)} right
-              {checked.medianLatencyMs !== null && `, at about ${Math.round(checked.medianLatencyMs / 1000)} seconds a search`}. A strong
-              sign, not proof: it was not a planned test.
-              {check === "unsettled" && " Whether it also finds more of the right people is not settled."}
-              {check === "settled" && " It also finds more of the right people, and that gain is settled."}
+              An AI check of each person, with an exact quote as proof, made the first 10 results{" "}
+              {formatPercent(checked.precisionAt10)} right, up from {formatPercent(funnel.precisionAt10)}
+              {checked.medianLatencyMs !== null && `, at about ${Math.round(checked.medianLatencyMs / 1000)} seconds a search`}. This
+              was not one of the four planned comparisons, so it is a strong sign, not proof.
+              {/* The cause rests on the reasons written after reading this run's wrong matches. */}
+              {wrong &&
+                wrong.acceptedWrongly > 0 &&
+                ` Across everyone it accepted, about 1 in ${Math.round(wrong.accepted / wrong.acceptedWrongly)} were wrong (${formatPercent(wrong.acceptedWrongly / wrong.accepted)}), mostly from two searches it read too broadly.`}
+              {check === "unclear" && " Whether it also finds more of the right people is too close to call."}
+              {check === "clear" && " It also finds more of the right people, and that is clear."}
             </Point>
           )}
-          {depth && (
-            <Point status={depth}>Reading on until people stop fitting beats stopping at the first 50.</Point>
+          {depthVerdict && (
+            <Point status={depthVerdict}>
+              Reading until people stop fitting, instead of only the first 50, put more of the right people at the top
+              {readOnTop !== null &&
+                firstFiftyTop !== null &&
+                `: ${formatPercent(readOnTop)} against ${formatPercent(firstFiftyTop)}`}
+              .
+            </Point>
           )}
           {/* This rests on the findings written after reading this run's misses. */}
           {view.findings && (
             <Point status={null}>
-              Most misses came from how the sentence was understood, not from the AI check: &ldquo;product directors
-              who were at a cybersecurity company&rdquo; can mean directors now or then.
+              Most misses came from how the sentence was understood, not from the AI check: &ldquo;product directors who
+              were at a cybersecurity company&rdquo; can mean directors now or then.
             </Point>
           )}
         </ul>
-        {(criteria || depth) && (
-          <p className="mt-4 text-sm">Settled: over the {searches}, the gap is very unlikely to be chance.</p>
+        {(criteriaVerdict || depthVerdict) && (
+          <p className="mt-4 text-sm">
+            Clear: over the {searches}, the gap is very unlikely to be chance. Too close to call: it could be chance.
+          </p>
         )}
       </Section>
 
-      <Section title="The honest limit">
+      <Section title="Limits">
         <p>
-          The firm is invented, so which method wins matters more than the exact scores. One person built both the firm
-          and the funnel, and tuned the funnel more than the other methods. The next step is replaying a real
+          The firm is made up, so which method wins matters more than the exact scores. One person built both the firm
+          and criteria search, and tuned criteria search more than the other methods. The next step is replaying a real
           firm&apos;s past searches.
         </p>
       </Section>
@@ -97,14 +118,14 @@ export function TldrView({ view, examples }: { view: View; examples: StoredExamp
   );
 }
 
-// How one of the planned comparisons came out for its first side: a settled gain, a gap that could
-// be chance, or null when the run made no range for it, or settled it the other way, so a claim of
-// a gain would be wrong.
-function gain(view: View, id: Comparison["id"]): "settled" | "unsettled" | null {
+// How one of the planned comparisons came out for its first side: a clear gain, a gap that could
+// be chance, or null when the run made no range for it, or it came out clear the other way, so a
+// claim of a gain would be wrong.
+function verdict(view: View, id: Comparison["id"]): "clear" | "unclear" | null {
   const comparison = view.comparisons.find((one) => one.id === id);
   if (!comparison || "missing" in comparison || comparison.interval === null) return null;
-  if (!comparison.interval.settled) return "unsettled";
-  return comparison.meanDifference > 0 ? "settled" : null;
+  if (!comparison.interval.settled) return "unclear";
+  return comparison.meanDifference > 0 ? "clear" : null;
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -116,13 +137,13 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Point({ status, children }: { status: "settled" | "unsettled" | null; children: ReactNode }) {
+function Point({ status, children }: { status: "clear" | "unclear" | null; children: ReactNode }) {
   return (
     <li className="border-l-2 border-primary pl-4">
       {children}
       {status && (
-        <span className={`ml-2 rounded-full border px-2 py-0.5 text-xs font-medium ${status === "settled" ? "border-primary/40 text-primary" : ""}`}>
-          {status === "settled" ? "Settled" : "Not settled"}
+        <span className={`ml-2 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${status === "clear" ? "border-primary/40 text-primary" : ""}`}>
+          {status === "clear" ? "Clear" : "Too close to call"}
         </span>
       )}
     </li>
@@ -141,7 +162,7 @@ function ExampleSearch({ examples }: { examples: StoredExample[] }) {
   // The profile's second line gives the person's city (src/lib/firm.ts writes it).
   const city = person.parts.find((part) => part.evidence.kind === "profile")?.text.match(/^Location: (.+)$/m)?.[1];
   return (
-    <Section title="One real search">
+    <Section title="One example search">
       <p className="text-lg font-medium text-foreground">&ldquo;{example.sentence}&rdquo;</p>
       <p className="mt-2">The first person it returned was {person.name}.</p>
       <div className="mt-4 grid gap-4 text-sm sm:grid-cols-2">

@@ -4,7 +4,7 @@ import type { PublishedRun } from "@/lib/bench";
 import type { StoredExample } from "@/lib/examples";
 import type { CriterionResult } from "@/lib/search-detail";
 import { shapeResults, type RunExtras } from "@/lib/results";
-import { TldrView } from "./tldr-view";
+import { HomeView } from "./home-view";
 
 const briefs = Array.from({ length: 30 }, (_, i) => ({ id: `T${i + 1}`, set: "test" as const, family: 1, sentence: "A brief" }));
 const odd = (i: number) => i % 2 === 1;
@@ -103,50 +103,64 @@ const exampleWith = (answer: CriterionResult, briefId = "D3"): StoredExample => 
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().replaceAll("&#x27;", "'");
 const render = (checkGain: (i: number) => number, examples: StoredExample[] = []) => {
   const { run, extras } = runOf(checkGain);
-  return text(renderToStaticMarkup(<TldrView view={shapeResults(run, extras)} examples={examples} />));
+  return text(renderToStaticMarkup(<HomeView view={shapeResults(run, extras)} examples={examples} />));
 };
 // The full funnel's gain in recall swings either way, so its range spans zero.
 const unsettledCheck = (i: number) => (odd(i) ? 0.12 : -0.1);
 
-describe("the TL;DR page", () => {
+describe("the home page", () => {
   it("reads every number from the published run", () => {
     const shown = render(unsettledCheck);
 
     expect(shown).toContain("A made-up executive search firm of 12,345 people");
     expect(shown).toContain("Share of the right people found in the first 100 results, over the 30 test searches.");
-    expect(shown).toContain("Hybrid plain keyword plus meaning search 47%");
-    expect(shown).toContain("Funnel retrieval splits the sentence into criteria first 71%");
-    expect(shown).toContain("took the first 10 results from 62% right to 97% right, at about 61 seconds a search.");
+    expect(shown).toContain("Hybrid search keyword and meaning search together 47%");
+    expect(shown).toContain("Criteria search splits the sentence into criteria, then searches jobs and notes 71%");
+    expect(shown).toContain("made the first 10 results 97% right, up from 62%, at about 61 seconds a search.");
   });
 
-  it("marks only a settled gain as settled, and says plainly that the check's gain in people found is not", () => {
+  it("marks only a clear gain as clear, and says plainly that the check's gain in people found is too close to call", () => {
     const shown = render(unsettledCheck);
 
-    expect(shown).toContain("Splitting the sentence into criteria helps most. Settled");
-    expect(shown).toContain("Reading on until people stop fitting beats stopping at the first 50. Settled");
-    expect(shown).toContain("A strong sign, not proof: it was not a planned test. Whether it also finds more of the right people is not settled.");
-    expect(shown).not.toContain("that gain is settled");
+    expect(shown).toContain("Splitting the search into criteria found 71% of the right people, against 47% for hybrid search, and did better on 30 of the 30 searches. Clear");
+    expect(shown).toContain("Reading until people stop fitting, instead of only the first 50, put more of the right people at the top: 85% against 60%. Clear");
+    expect(shown).toContain(
+      "This was not one of the four planned comparisons, so it is a strong sign, not proof. Whether it also finds more of the right people is too close to call.",
+    );
+    expect(shown).toContain("Clear: over the 30 test searches, the gap is very unlikely to be chance. Too close to call: it could be chance.");
+    expect(shown).not.toContain("and that is clear");
 
-    const settled = render((i) => (odd(i) ? 0.06 : 0.04));
-    expect(settled).toContain("It also finds more of the right people, and that gain is settled.");
-    expect(settled).not.toContain("is not settled");
+    const clear = render((i) => (odd(i) ? 0.06 : 0.04));
+    expect(clear).toContain("It also finds more of the right people, and that is clear.");
+    expect(clear).not.toContain("too close to call.");
   });
 
-  it("claims nothing settled for a run too small for a range", () => {
+  it("says how many of everyone the AI check accepted were wrong, only when the run was published with the reasons", () => {
+    const { run, extras } = runOf(unsettledCheck);
+    const totals = { searches: 30, searchesNoneWrong: 17, accepted: 1291, acceptedWrongly: 286, rightRead: 1034, rightTurnedDown: 29 };
+    const reasons = { pipeline: "full_funnel_haiku", reasons: [{ what: "Vague words.", people: 286, next: "Show how the sentence was read." }] };
+    const withAccepted = { ...run, settings: { ...run.settings, accepted: { totals: { full_funnel_haiku: totals }, reasons } } };
+    const shown = text(renderToStaticMarkup(<HomeView view={shapeResults(withAccepted, extras)} examples={[]} />));
+
+    expect(shown).toContain("Across everyone it accepted, about 1 in 5 were wrong (22%), mostly from two searches it read too broadly.");
+    expect(render(unsettledCheck)).not.toContain("Across everyone it accepted");
+  });
+
+  it("claims nothing clear for a run too small for a range", () => {
     const { run, extras } = runOf(unsettledCheck);
     const one = { ...run, settings: { ...run.settings, briefs: briefs.slice(0, 1) } };
-    const shown = text(renderToStaticMarkup(<TldrView view={shapeResults(one, extras)} examples={[]} />));
+    const shown = text(renderToStaticMarkup(<HomeView view={shapeResults(one, extras)} examples={[]} />));
 
-    expect(shown).not.toContain("Settled");
-    expect(shown).not.toContain("settled");
-    expect(shown).toContain("took the first 10 results from 62% right to 97% right");
+    expect(shown).not.toContain("Clear");
+    expect(shown).not.toContain("Too close to call");
+    expect(shown).toContain("made the first 10 results 97% right, up from 62%");
   });
 
   it("walks through the stored example: the profile beside the note's line that answers the search", () => {
     const shown = render(unsettledCheck, [exampleWith(relocation)]);
 
     expect(shown).toContain(
-      "One real search “sales leaders open to moving to Singapore” The first person it returned was Amara Okafor. " +
+      "One example search “sales leaders open to moving to Singapore” The first person it returned was Amara Okafor. " +
         "Their profile VP of Sales at Umber Digital Austin Nothing here says they would move. " +
         "A recruiter's note “Fine with relocating to Singapore” Note, 21 May 2026",
     );
@@ -161,7 +175,7 @@ describe("the TL;DR page", () => {
     ];
     for (const examples of fallbacks) {
       const shown = render(unsettledCheck, examples);
-      expect(shown).not.toContain("One real search");
+      expect(shown).not.toContain("One example search");
       expect(shown).toContain("The main result");
     }
   });

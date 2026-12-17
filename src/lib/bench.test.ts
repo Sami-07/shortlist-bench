@@ -1,14 +1,15 @@
 import { sql, type Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { foundIn, precisionAt, publishRun, readPublishedRun, recallAt, readRun, resumeBenchmark, runBenchmark, WARM_UP_QUERY, WHOLE_RUN, wholeRPrecision } from "./bench";
-import { BRIEFS, type Brief } from "./briefs";
+import { foundIn, precisionAt, publishRun, readExactly, readPublishedRun, recallAt, readRun, resumeBenchmark, runBenchmark, tallyAccepted, WARM_UP_QUERY, WHOLE_RUN, wholeRPrecision } from "./bench";
+import { BRIEFS, matchesRule, type Brief } from "./briefs";
+import { truthFacts } from "./criteria-truth";
 import { CHECK_SETTINGS, type CriteriaChecker } from "./criteria-check";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
 import { embedChunks } from "./embed";
 import { writeFirm } from "./firm";
 import { REVIEWS } from "./full-funnel";
 import { FUNNEL_SETTINGS } from "./funnel";
-import type { QueryParser } from "./funnel-criteria";
+import type { Criterion, QueryParser } from "./funnel-criteria";
 import { HIVE_CHECK_SETTINGS, hiveChecker } from "./judge-hive";
 import { NOTES_MODEL, openHive } from "./notes-hive";
 import { PIPELINE_NAMES, pipelineLabel, type FullFunnelName } from "./pipelines";
@@ -69,6 +70,36 @@ describe("wholeRPrecision", () => {
   it("is unknown past the order when the order is not the whole pool", () => {
     expect(wholeRPrecision(detail(range(1, REVIEWS.adaptive.depth)), REVIEWS.adaptive, range(1, REVIEWS.adaptive.depth + 1))).toBeNull();
     expect(wholeRPrecision(detail(range(1, 150)), REVIEWS.adaptive, range(1, REVIEWS.adaptive.depth + 1))).toBe(150 / (REVIEWS.adaptive.depth + 1));
+  });
+});
+
+describe("tallyAccepted", () => {
+  const person = (personId: number, passesMustHaves: boolean, outcome: "checked" | "failed" = "checked") => ({ personId, rank: personId, outcome, problem: null, results: [], passesMustHaves });
+
+  it("counts, over everyone each check read, who it accepted wrongly and which right people it turned down", () => {
+    const totals = tallyAccepted([
+      // Accepts 1 and 2 of the key and 7, 8 outside it; turns down 3 of the key, and 4 of it gets no answer.
+      { checked: [person(1, true), person(7, true), person(2, true), person(3, false), person(8, true), person(4, false, "failed"), person(9, false)], answerKey: [1, 2, 3, 4, 5] },
+      { checked: [person(5, true), person(6, false)], answerKey: [5] },
+      { checked: [], answerKey: [1] },
+    ]);
+    expect(totals).toEqual({ searches: 3, searchesNoneWrong: 2, accepted: 5, acceptedWrongly: 2, rightRead: 5, rightTurnedDown: 2 });
+  });
+});
+
+describe("readExactly", () => {
+  const facts = truthFacts(fixture);
+  const t1 = BRIEFS.find((brief) => brief.id === "T1");
+  const key = fixture.people.filter((person) => t1 && matchesRule(t1.rule, person, facts.index)).map((person) => person.id);
+  const job = (field: Criterion["field"], value: string[]): Criterion => ({ kind: "structured", field, value, mustHave: true });
+
+  it("is true only when the must-haves pick exactly the answer key's people", () => {
+    if (!t1) throw new Error("No T1");
+    const right = [job("level", ["VP"]), job("function", ["Engineering"]), job("industry", ["fintech"]), job("funding_stage", ["Series B"]), job("years", ["2019-2022"])];
+    expect(readExactly(right, t1.rule, facts, key)).toBe(true);
+    expect(readExactly([job("industry", ["fintech"])], t1.rule, facts, key)).toBe(false);
+    // A preference rules nobody out.
+    expect(readExactly([...right, { ...job("headquarters", ["Mars"]), mustHave: false }], t1.rule, facts, key)).toBe(true);
   });
 });
 
@@ -287,7 +318,7 @@ describe("the benchmark harness", () => {
 
     const runId = await runBenchmark({ owner, pipeline, voyage }, twoBriefs, (line) => logged.push(line));
 
-    expect(logged.map((line) => line.split(":")[0])).toEqual([expect.stringMatching(/^Warmed up/), "T1 Keyword", "T1 Vector", "T2 Vector", "T2 Keyword"]);
+    expect(logged.map((line) => line.split(":")[0])).toEqual([expect.stringMatching(/^Warmed up/), "T1 Keyword search", "T1 Meaning search", "T2 Meaning search", "T2 Keyword search"]);
     // The warm-up's query was embedded too, but saved no result.
     expect(fake.requests.slice(sent)).toHaveLength(3);
     expect(await owner.selectFrom("bench.result").select("brief_id").where("run_id", "=", runId).execute()).toHaveLength(4);
@@ -560,10 +591,34 @@ describe("the benchmark harness", () => {
     await expect(publishRun(owner, runId, { whole, findings: [{ ...finding, body: " " }] })).rejects.toThrow();
     expect(await readPublishedRun(site)).toBeNull();
 
-    await publishRun(owner, runId, { whole, findings: [finding] });
+    // Who the check read and accepted, set by hand: the answer-key person and one other accepted,
+    // a third person turned down.
+    const [right] = await owner.selectFrom("hidden.answer_key").select("person_id").where("brief_id", "=", "T1").execute();
+    const others = [1, 2, 3, 4].filter((id) => id !== right?.person_id);
+    const checked = [right?.person_id ?? 0, others[0] ?? 0, others[1] ?? 0].map((personId, i) => ({ personId, rank: i + 1, outcome: "checked", problem: null, results: [], passesMustHaves: i < 2 }));
+    await sql`update bench.result set detail = jsonb_set(detail, '{checked}', ${JSON.stringify(checked)}::jsonb) where run_id = ${runId}`.execute(owner);
+    const reason = { what: "Too senior.", people: 1 };
+    await expect(publishRun(owner, runId, { whole, findings: [finding], wronglyAccepted: { pipeline: "full_funnel_haiku", reasons: [{ ...reason, people: 2 }] } })).rejects.toThrow(
+      `The reasons explain 2 people, but full_funnel_haiku accepted 1 wrongly in run ${runId}`,
+    );
+    await expect(publishRun(owner, runId, { whole, wronglyAccepted: { pipeline: "full_funnel_deepseek", reasons: [reason] } })).rejects.toThrow(
+      `Run ${runId} has no full funnel full_funnel_deepseek`,
+    );
+    expect(await readPublishedRun(site)).toBeNull();
 
-    expect((await readPublishedRun(site))?.id).toBe(runId);
+    await expect(publishRun(owner, runId, { whole, hidden: { ...fixture, seed: 9 } })).rejects.toThrow(`Run ${runId} searched another firm than the hidden facts given`);
+    await publishRun(owner, runId, { whole, findings: [finding], wronglyAccepted: { pipeline: "full_funnel_haiku", reasons: [reason] }, hidden: fixture });
+
+    const published = await readPublishedRun(site);
+    expect(published?.id).toBe(runId);
     expect((await readRunExtras(site, runId)).findings).toEqual([finding]);
+    expect(published?.settings.accepted).toEqual({
+      totals: { full_funnel_haiku: { searches: 1, searchesNoneWrong: 0, accepted: 2, acceptedWrongly: 1, rightRead: 1, rightTurnedDown: 0 } },
+      reasons: { pipeline: "full_funnel_haiku", reasons: [reason] },
+    });
+    expect(published?.settings.reviewSweep).toEqual({ depth: 300, api: "batch", costUsd: 0.5, commit: "def456" });
+    // The parser read T1 as "fintech", which picks more people than its answer key.
+    expect(published?.settings.reading).toEqual({ full_funnel_haiku: { searches: 1, misread: ["T1"] } });
   });
 
   it("publishes a whole test run without the Sonnet full funnel only when it was left out by choice", async () => {

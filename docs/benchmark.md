@@ -104,7 +104,34 @@ API at half price:
 `pnpm bench:publish` refuses a dev, sample or partial run, and a test run reviewed adaptively whose second step is
 missing, and says what to run.
 `pnpm bench:publish <run id> --findings findings.json` writes 1 to 4 findings, a JSON array of `{ "title", "body" }`,
-on the run as it publishes it; their numbers are the writer's to take from the run.
+on the run as it publishes it; their numbers are the writer's to take from the run. The file can instead be
+`{ "findings": [...], "wronglyAccepted": { "pipeline", "reasons": [{ "what", "people" }] } }`, adding why one full
+funnel's check accepted the wrong people, written by hand from reading the run.
+
+### Wrongly accepted people
+
+Publishing also counts, with the owner login, how many people each full funnel's check accepted wrongly, and saves
+it in the run's settings as `accepted: { totals: { <pipeline>: {...} }, reasons }`. Over every scored search and
+everyone the check read, past the first 100 too (`detail.checked`):
+
+- `accepted`: people who pass every must-have (`passesMustHaves`);
+- `acceptedWrongly`: those of them not in the search's answer key;
+- `searchesNoneWrong`: searches with no one accepted wrongly, out of `searches`;
+- `rightRead`: answer-key people the check read;
+- `rightTurnedDown`: those of them it did not accept, a refused, cut-off or failed check included.
+
+`reasons` is the `wronglyAccepted` of the findings file, or null.
+
+With the firm's hidden facts, which `pnpm bench:publish` regenerates from the stored seed (it refuses another firm
+than the run's), it also saves `reading: { <pipeline>: { searches, misread } }`: the searches whose parsed must-haves,
+applied to every person's hidden facts, do not pick exactly the answer key (`readExactly` in `src/lib/bench.ts`). The
+job must-haves are checked in full, held together in one job; the others are judged by the brief's own condition of
+the same kind, so their wording counts as understood. It was added after the test run, from its saved results. The
+Results page shows it in its LLM evals section, with a sign test over the searches only one model misread when there
+are two. Publishing refuses reasons for a pipeline the run
+has no full funnel of, or whose `people` do not add up to its `acceptedWrongly`. The Results page shows the section
+"How many matches were wrong" only when `reasons` is saved. Settings are read with a `z.object` schema, which drops
+keys it does not know, so a site built before this field reads such a run unchanged.
 
 Latency comes only from live calls. A run whose settings list pipelines as `"batchPipelines": ["<pipeline>"]`, because
 their model calls went through the batch API, shows their latency as not measured, whatever `latency_ms` holds.
@@ -113,9 +140,10 @@ their model calls went through the batch API, shows their latency as not measure
 
 It reads the published run on every request through the `bench_site` login, so a newly published run
 appears without a redeploy, and the build never needs the database. It scores the run's test briefs, or its dev briefs
-when it has no test briefs and then says so, and says when the run searched only a sample. It shows recall in the top
-100 against cost per search (one dot per pipeline), a table per pipeline with median latency and cost, the four
-comparisons of [test-plan.md](test-plan.md), and a table by family. How each pipeline works is on the Method page. Its
+when it has no test briefs and then says so, and says when the run searched only a sample. It is at `/results` (the home page, `/`, is a short summary of the same run). It shows recall in the top
+100 against cost per search (one dot per pipeline), a table per pipeline with median latency and cost, the wrongly
+accepted people when the run holds their reasons, the four comparisons of [test-plan.md](test-plan.md), and a table by
+family. The site names pipelines and scores in plain words ([pipelines.md](pipelines.md) maps them). How each pipeline works is on the Method page. Its
 data shaping is in `src/lib/results.ts`; the charts are plain HTML and CSS drawn on the server, and the only client
 code counts up the figures in the hero.
 

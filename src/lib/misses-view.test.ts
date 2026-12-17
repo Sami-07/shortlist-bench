@@ -45,8 +45,8 @@ describe("choosing the search the Misses page shows", () => {
     expect(choice.pipeline).toBe("vector");
     expect(choice.briefId).toBe("T2");
     expect(choice.pipelines).toEqual([
-      { pipeline: "keyword", label: "Keyword", best: false },
-      { pipeline: "vector", label: "Vector", best: true },
+      { pipeline: "keyword", label: "Keyword search", best: false },
+      { pipeline: "vector", label: "Meaning search", best: true },
     ]);
     expect(choice.briefs).toEqual([
       { id: "T1", sentence: "Sentence T1", answerKeySize: 10, found: 9 },

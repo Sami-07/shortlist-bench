@@ -59,10 +59,9 @@ describe("shapeResults", () => {
     expect(view.pipelines).toEqual([
       {
         pipeline: "keyword",
-        label: "Keyword",
+        label: "Keyword search",
         recallAt100: 0.375,
         precisionAt10: 0.15000000000000002,
-        precisionAt30: 0,
         rPrecision: null,
         medianLatencyMs: 150,
         costUsd: 0,
@@ -70,10 +69,9 @@ describe("shapeResults", () => {
       },
       {
         pipeline: "vector",
-        label: "Vector",
+        label: "Meaning search",
         recallAt100: 0.875,
         precisionAt10: 0.5,
-        precisionAt30: 0,
         rPrecision: null,
         medianLatencyMs: 400,
         costUsd: 0.000003,
@@ -94,7 +92,7 @@ describe("shapeResults", () => {
     expect(view.families).toEqual([
       {
         family: 1,
-        name: "Past seat in a time window",
+        name: "A past job in a time window",
         hard: "They hold a different job today",
         briefs: 1,
         cells: [
@@ -104,8 +102,8 @@ describe("shapeResults", () => {
       },
       {
         family: 2,
-        name: "Evidence only in notes",
-        hard: "Relocation, pay or the next role are never on the profile",
+        name: "Facts only in notes",
+        hard: "Moving, pay or the next job wanted are never on the profile",
         briefs: 1,
         cells: [
           { pipeline: "keyword", recallAt100: 0.25, precisionAt10: 0.1 },
@@ -173,7 +171,7 @@ describe("recall by review depth", () => {
     };
     expect(shapeResults(twoTestBriefs, extras).reviewDepth).toEqual({
       pipeline: "keyword",
-      label: "Keyword",
+      label: "Keyword search",
       briefs: 2,
       points: [
         { reviewed: 10, recall: 0.30000000000000004 },
@@ -237,7 +235,7 @@ describe("who the review could reach", () => {
 
   it("counts, over the scored briefs, the right people in the order the adaptive review could reach beside those it found", () => {
     const view = shapeResults(withReach(adaptive, { full_funnel_haiku: { T1: 8, T2: 19, D1: 30 } }), noExtras);
-    expect(view.reach).toEqual({ label: "Full funnel (Haiku)", depth: 1000, right: 30, inReach: 27, found: 20 });
+    expect(view.reach).toEqual({ label: "Criteria search + AI check (Claude Haiku)", depth: 1000, right: 30, inReach: 27, found: 20 });
   });
 
   it("shows nothing when a scored brief has no count, or the review was fixed", () => {
@@ -300,7 +298,7 @@ describe("the four comparisons", () => {
 
   it("gives the paired mean and its 98.75% interval over 30 briefs, as scipy's paired t-test gives them", () => {
     // scipy 1.14: ttest_rel(funnel, hybrid).confidence_interval(0.9875) is (-0.022411, 0.335745), mean 0.156667.
-    const notSettled = comparison(runWith(thirty, (i) => ((i * 3) % 8) / 10), noExtras, "Funnel retrieval against Hybrid");
+    const notSettled = comparison(runWith(thirty, (i) => ((i * 3) % 8) / 10), noExtras, "Criteria search against Hybrid search");
     if ("missing" in notSettled) throw new Error(notSettled.missing);
     expect(notSettled.differences).toHaveLength(30);
     expect(notSettled.meanDifference).toBeCloseTo(0.156667, 6);
@@ -309,7 +307,7 @@ describe("the four comparisons", () => {
     expect(notSettled.interval?.settled).toBe(false);
 
     // scipy 1.14 gives (0.199923, 0.513411) here: the whole range is above zero.
-    const settled = comparison(runWith(thirty, (i) => ((i * 3) % 4) / 10), noExtras, "Funnel retrieval against Hybrid");
+    const settled = comparison(runWith(thirty, (i) => ((i * 3) % 4) / 10), noExtras, "Criteria search against Hybrid search");
     if ("missing" in settled) throw new Error(settled.missing);
     expect(settled.interval?.low).toBeCloseTo(0.199923, 5);
     expect(settled.interval?.high).toBeCloseTo(0.513411, 5);
@@ -317,14 +315,14 @@ describe("the four comparisons", () => {
   });
 
   it("makes no interval for a run of other than 30 briefs", () => {
-    const tenBriefs = comparison(runWith(thirty.slice(0, 10), () => 0.2), noExtras, "Funnel retrieval against Hybrid");
+    const tenBriefs = comparison(runWith(thirty.slice(0, 10), () => 0.2), noExtras, "Criteria search against Hybrid search");
     expect("interval" in tenBriefs && tenBriefs.interval).toBeNull();
   });
 
   it("leaves out a comparison whose pipeline or brief the run lacks, and says which", () => {
     const run = runWith(thirty, () => 0.2);
-    expect(comparison(run, noExtras, "Full funnel (Haiku), adaptive review, against")).toMatchObject({
-      missing: "The run stores no recall in the top 100 for Full funnel (Haiku), adaptive review on brief T1.",
+    expect(comparison(run, noExtras, "Criteria search + AI check (Claude Haiku) against Criteria search")).toMatchObject({
+      missing: "The run stores no right people found for Criteria search + AI check (Claude Haiku), reading until people stop fitting on search T1.",
     });
   });
 
@@ -339,32 +337,32 @@ describe("the four comparisons", () => {
   it("compares DeepSeek with Haiku, both with adaptive review, on each one's own R-precision, beside the caveat of who wrote the notes", () => {
     const extras = { ...noExtras, rPrecision: [...rPrecisions("full_funnel_deepseek", (i) => (i % 2 === 0 ? 0.75 : 0.5)), ...rPrecisions("full_funnel_haiku", () => 0.5)] };
 
-    const fourth = comparison(checkersRun(["full_funnel_haiku", "full_funnel_deepseek"]), extras, "Full funnel (DeepSeek) against Full funnel (Haiku), both with adaptive review");
+    const fourth = comparison(checkersRun(["full_funnel_haiku", "full_funnel_deepseek"]), extras, "Criteria search + AI check (DeepSeek) against Criteria search + AI check (Claude Haiku)");
 
-    expect(fourth).toMatchObject({ metric: "R-precision", meanDifference: 0.125, interval: { settled: true } });
-    expect(fourth.question).toContain("Whether the full funnel ranks better with DeepSeek V4.1 Flash checking people than with Claude Haiku 5.5.");
-    expect(fourth.question).toContain("so the two can check different criteria for the same brief");
+    expect(fourth).toMatchObject({ metric: "right people at the top", meanDifference: 0.125, interval: { settled: true } });
+    expect(fourth.question).toContain("Whether DeepSeek V4.1 Flash checks people better than Claude Haiku 5.5.");
+    expect(fourth.question).toContain("so the two can check different criteria for the same search");
     expect(fourth.question).toContain("DeepSeek V4.1 Flash also wrote the recruiter notes the checkers read, so it may find its own wording easier");
-    expect(fourth.question).toContain("who truly matches comes from the hidden facts, not the notes");
+    expect(fourth.question).toContain("who truly fits comes from the hidden facts, not the notes");
     expect(shapeResults(checkersRun(["full_funnel_haiku", "full_funnel_deepseek"]), extras).comparisons).toHaveLength(4);
   });
 
   it("says plainly that comparison 4 was not run on a run without DeepSeek, such as one with Sonnet, or one reviewed fixed", () => {
     const sonnetRun = checkersRun(["full_funnel_haiku", "full_funnel_sonnet"]);
     const sonnetExtras = { ...noExtras, rPrecision: [...rPrecisions("full_funnel_sonnet", () => 0.5), ...rPrecisions("full_funnel_haiku", () => 0.5)] };
-    expect(comparison(sonnetRun, sonnetExtras, "Full funnel (DeepSeek) against")).toMatchObject({
-      missing: "This run has no Full funnel (DeepSeek), so this comparison was not run.",
+    expect(comparison(sonnetRun, sonnetExtras, "Criteria search + AI check (DeepSeek) against")).toMatchObject({
+      missing: "This run has no Criteria search + AI check (DeepSeek), so this comparison was not run.",
     });
     expect(shapeResults(sonnetRun, sonnetExtras).comparisons).toHaveLength(4);
 
     const fixed = checkersRun(["full_funnel_haiku", "full_funnel_deepseek"], REVIEWS.fixed);
-    expect(comparison(fixed, noExtras, "Full funnel (DeepSeek) against")).toMatchObject({
-      missing: "This run's full funnels did not review adaptively, so this comparison was not run.",
+    expect(comparison(fixed, noExtras, "Criteria search + AI check (DeepSeek) against")).toMatchObject({
+      missing: "This run's AI checks did not read until people stopped fitting, so this comparison was not run.",
     });
 
     const someBriefs = { ...noExtras, rPrecision: [...rPrecisions("full_funnel_deepseek", () => 0.5), ...rPrecisions("full_funnel_haiku", () => 0.5, thirty.slice(1))] };
-    expect(comparison(checkersRun(["full_funnel_haiku", "full_funnel_deepseek"]), someBriefs, "Full funnel (DeepSeek) against")).toMatchObject({
-      missing: "The run stores no R-precision for Full funnel (Haiku) on brief T1.",
+    expect(comparison(checkersRun(["full_funnel_haiku", "full_funnel_deepseek"]), someBriefs, "Criteria search + AI check (DeepSeek) against")).toMatchObject({
+      missing: "The run stores no right people at the top for Criteria search + AI check (Claude Haiku) on search T1.",
     });
   });
 });

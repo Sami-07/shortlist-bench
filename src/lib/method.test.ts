@@ -86,7 +86,7 @@ describe("what the Method page reads", () => {
 
   it("reads nothing before a run is published", async () => {
     expect(await readMethodRun(site)).toBeNull();
-    expect(await loadMethodData(() => site)).toEqual({ run: null, failed: false });
+    expect(await loadMethodData(() => site)).toEqual({ run: null, judges: [], failed: false });
   });
 
   it("counts the criteria check's agreement over the first people of each brief, the same for both models", async () => {
@@ -122,8 +122,8 @@ describe("what the Method page reads", () => {
       .execute();
     const run = await readMethodRun(site);
     expect(run?.agreement).toEqual([
-      { label: "Full funnel (Haiku)", agree: 2 * REVIEWS.fixed.depth, scored: 2 * REVIEWS.fixed.depth, falsePass: 0, falseFail: 0 },
-      { label: "Full funnel (Sonnet)", agree: 2, scored: 4, falsePass: 1, falseFail: 1 },
+      { label: "Criteria search + AI check (Claude Haiku)", agree: 2 * REVIEWS.fixed.depth, scored: 2 * REVIEWS.fixed.depth, falsePass: 0, falseFail: 0 },
+      { label: "Criteria search + AI check (Claude Sonnet)", agree: 2, scored: 4, falsePass: 1, falseFail: 1 },
     ]);
   });
 
@@ -137,13 +137,13 @@ describe("what the Method page reads", () => {
     const id = await publishRun([{ id: "T1", latencyMs: 1_000 }, { id: "T2", latencyMs: 1_000 }, { id: "D1", latencyMs: 1_000 }], { modelAgreement });
     await sql`update bench.result set detail = ${JSON.stringify({ ...detail, checked: [] })}::jsonb, criteria_truth = '[]'::jsonb where run_id = ${id}`.execute(owner);
     expect((await readMethodRun(site))?.agreement).toEqual([
-      { label: "Full funnel (Haiku)", agree: 13, scored: 20, falsePass: 7, falseFail: 0 },
-      { label: "Full funnel (Sonnet)", agree: 17, scored: 20, falsePass: 3, falseFail: 0 },
+      { label: "Criteria search + AI check (Claude Haiku)", agree: 13, scored: 20, falsePass: 7, falseFail: 0 },
+      { label: "Criteria search + AI check (Claude Sonnet)", agree: 17, scored: 20, falsePass: 3, falseFail: 0 },
     ]);
 
     await owner.updateTable("bench.run").set({ published: false }).execute();
     await publishRun([{ id: "T1", latencyMs: 1_000 }, { id: "T2", latencyMs: 1_000 }], { modelAgreement: { full_funnel_haiku: { T1: counts(7) } } });
-    await expect(readMethodRun(site)).rejects.toThrow("saved Full funnel (Haiku)'s agreement without brief T2");
+    await expect(readMethodRun(site)).rejects.toThrow("saved Criteria search + AI check (Claude Haiku)'s agreement without brief T2");
   });
 
   it("adds the DeepSeek full funnel's own checks beside the agreement the batch saved", async () => {
@@ -172,18 +172,18 @@ describe("what the Method page reads", () => {
       })
       .execute();
     expect((await readMethodRun(site))?.agreement).toEqual([
-      { label: "Full funnel (Haiku)", ...counts },
-      { label: "Full funnel (DeepSeek)", agree: 2, scored: 4, falsePass: 1, falseFail: 1 },
+      { label: "Criteria search + AI check (Claude Haiku)", ...counts },
+      { label: "Criteria search + AI check (DeepSeek)", agree: 2, scored: 4, falsePass: 1, falseFail: 1 },
     ]);
   });
 
   it("logs a failure and says so, rather than taking the page down or reading it as no data", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     await publishRun([{ id: "T1", latencyMs: 1_000 }], { modelAgreement: "not a record" });
-    expect(await loadMethodData(() => site)).toEqual({ run: null, failed: true });
+    expect(await loadMethodData(() => site)).toEqual({ run: null, judges: [], failed: true });
     expect(await loadMethodData(() => {
       throw new Error("SITE_DATABASE_URL is not set");
-    })).toEqual({ run: null, failed: true });
+    })).toEqual({ run: null, judges: [], failed: true });
     expect(logged).toHaveBeenCalledTimes(2);
   });
 });

@@ -69,7 +69,7 @@ describe("live search's result", () => {
   it("says above the list how many of the people found were sent to the check and how many meet every must-have, and offers Show more below it", () => {
     const html = render(finished([check(1, "fails"), check(2, "passes"), check(3, "not judged")], 10));
 
-    expect(text(html)).toContain("Sent 3 of the 13 people found to the check. 1 got no answer. 1 meets every must-have.");
+    expect(text(html)).toContain("Sent 3 of the 13 people found to the AI check. 1 got no answer. 1 meets every requirement.");
     expect(html).toMatch(/<button type="button" aria-disabled="false" aria-describedby="live-more-note"[^>]*>Show more<\/button>/);
     expect(text(html)).toContain("Each click checks the next 10 people found and uses one of this link's searches for today.");
     expect(html.indexOf("live-summary")).toBeLessThan(html.indexOf("live-people"));
@@ -93,16 +93,16 @@ describe("live search's result", () => {
     expect(order(busy)).toEqual([2, 1, 3, 4]);
     expect(busy).toMatch(/aria-disabled="true"[^>]*>Checking more people…<\/button>/);
     expect(text(busy)).toContain("Checking 2 more people against the criteria…");
-    expect(text(busy)).toContain("Sent 2 of the 32 people found to the check.");
+    expect(text(busy)).toContain("Sent 2 of the 32 people found to the AI check.");
     expect(order(after)).toEqual([2, 4, 1, 3]);
     expect(text(after)).toContain("Checked 2 more people in 6.0 s for $0 and added them to the list.");
-    expect(text(after)).toContain("Sent 4 of the 32 people found to the check. 2 meet every must-have.");
+    expect(text(after)).toContain("Sent 4 of the 32 people found to the AI check. 2 meet every requirement.");
     expect(text(after)).toContain("Each click checks the next 28 people found");
   });
 
   it("divides a finished ranking where those who meet every must-have end, but not while more people are being checked", () => {
     const ranking = finished([check(1, "fails"), check(2, "passes")], 30);
-    const divider = "The people below miss at least one must-have.";
+    const divider = "The people below miss at least one requirement.";
 
     expect(text(render(ranking))).toMatch(new RegExp(`Person 2.*${divider}.*Person 1`));
     expect(text(render({ ...ranking, running: "more" }))).not.toContain(divider);
@@ -117,14 +117,14 @@ describe("live search's result", () => {
     const reached = render(finished([check(1, "passes"), ...fails(2, 39), check(100, "not judged"), check(101, "fails")], 50));
 
     expect(text(almost)).not.toContain(unlikely);
-    expect(text(reached)).toContain("None of the last 40 people the check answered for meets every must-have, so more matches are unlikely.");
+    expect(text(reached)).toContain("None of the last 40 people the AI check answered for meets every requirement, so more matches are unlikely.");
     expect(reached).toContain(">Show more</button>");
   });
 
   it("says everyone found has been checked at the end of the ranking, with no Show more", () => {
     const html = render(finished([check(1, "passes"), check(2, "fails")], 0));
 
-    expect(text(html)).toContain("Sent 2 of the 2 people found to the check. 1 meets every must-have. Everyone the search found has been checked.");
+    expect(text(html)).toContain("Sent 2 of the 2 people found to the AI check. 1 meets every requirement. Everyone the search found has been checked.");
     expect(html).not.toContain("Show more</button>");
   });
 

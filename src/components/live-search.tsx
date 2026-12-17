@@ -309,14 +309,14 @@ function Summary({
   );
   return (
     <p id="live-summary" ref={summary} tabIndex={-1} className="text-muted-foreground focus-visible:outline-2 focus-visible:outline-primary">
-      Sent {inRanking.length} of {found === 1 ? "the 1 person" : `the ${found} people`} found to the check.
+      Sent {inRanking.length} of {found === 1 ? "the 1 person" : `the ${found} people`} found to the AI check.
       {noAnswer > 0 && ` ${noAnswer} got no answer.`}{" "}
       {criteria.some((criterion) => criterion.mustHave)
-        ? `${passing} ${passing === 1 ? "meets" : "meet"} every must-have.`
-        : "The search has no must-haves."}
+        ? `${passing} ${passing === 1 ? "meets" : "meet"} every requirement.`
+        : "The search has no requirements."}
       {remaining === 0
         ? " Everyone the search found has been checked."
-        : unlikely && ` None of the last ${stopAfter} people the check answered for meets every must-have, so more matches are unlikely.`}
+        : unlikely && ` None of the last ${stopAfter} people the AI check answered for meets every requirement, so more matches are unlikely.`}
     </p>
   );
 }
@@ -333,10 +333,10 @@ function stageWords({ running, criteria, people, merged, done, lastPage }: Searc
   }
   if (done) {
     const costUsd = done.usage.reduce((sum, call) => sum + call.costUsd, 0);
-    return `Done in ${formatLatency(done.latencyMs)} for ${formatUsd(costUsd)}. Every check has ended, and the list below is now in order: those who meet every must-have first.`;
+    return `Done in ${formatLatency(done.latencyMs)} for ${formatUsd(costUsd)}. Every check has ended, and the list below is now in order: those who meet every requirement first.`;
   }
   if (!running) return criteria ? "The search stopped." : "The search did not run.";
   if (people) return `${people.length === 1 ? "1 person" : `${people.length} people`} to check. Checking each against the criteria…`;
-  if (criteria) return "Read the search into criteria. Finding people…";
-  return "Reading the search into criteria…";
+  if (criteria) return "Split the search into criteria. Finding people…";
+  return "Splitting the search into criteria…";
 }

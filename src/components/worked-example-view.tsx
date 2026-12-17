@@ -4,7 +4,7 @@ import type { WorkedExample } from "@/lib/worked-example";
 
 const years = (start: number, end: number | null, now: string) => `${start} to ${end ?? now}`;
 
-// One person followed from the hidden facts to the answer key, in four steps, two by two on a
+// One person followed from the hidden facts to the right people for a search, in four steps, two by two on a
 // wide screen and one under another on a phone. The list already numbers the steps for a screen
 // reader, so the printed number is hidden from it.
 export function WorkedExampleView({ example }: { example: WorkedExample }) {
@@ -18,8 +18,8 @@ export function WorkedExampleView({ example }: { example: WorkedExample }) {
 
   return (
     <ol className="mt-8 grid gap-4 md:grid-cols-2">
-      <Step number={1} title="Hidden fact">
-        <p>{firstName}&apos;s seats:</p>
+      <Step number={1} title="Hidden facts">
+        <p>{firstName}&apos;s jobs:</p>
         <ul className="mt-2 space-y-1.5">
           {seats.map((seat) => (
             <li key={`${seat.company} ${seat.startYear}`} className={seat === newest ? "font-medium text-foreground" : ""}>
@@ -30,7 +30,7 @@ export function WorkedExampleView({ example }: { example: WorkedExample }) {
       </Step>
       <Step number={2} title="Visible record">
         <p>
-          The profile is stale: it misses seat {seats.length}.
+          The profile is out of date: it misses job {seats.length}.
           {shownSeat && shownSeat.endYear !== null && ` It still shows the job ${firstName} left in ${shownSeat.endYear} as current.`}
         </p>
         <p className="mt-2 font-medium text-foreground">{person.headline}</p>
@@ -45,19 +45,17 @@ export function WorkedExampleView({ example }: { example: WorkedExample }) {
       <Step number={3} title="Note">
         <p>
           The plan gave this {note.kind === "call" ? "call summary" : "note"} of {formatDate(note.writtenOn)} the facts{" "}
-          <code className="text-xs">{note.facts.join(", ")}</code> (seat {seats.length} is the newest), and DeepSeek wrote
+          <code className="text-xs">{note.facts.join(", ")}</code> (job {seats.length} is the newest), and DeepSeek wrote
           it:
         </p>
         <blockquote className="mt-2 border-l-2 border-primary/40 pl-3 whitespace-pre-line wrap-break-word">{note.chunk}</blockquote>
       </Step>
-      <Step number={4} title="Answer key">
-        <p>
-          Brief {brief.id}, &ldquo;{brief.sentence}&rdquo;, is this rule over hidden facts:
-        </p>
+      <Step number={4} title="The right people">
+        <p>The search &ldquo;{brief.sentence}&rdquo; is this rule over hidden facts:</p>
         <pre className="mt-2 overflow-x-auto rounded-md bg-muted p-2 text-xs">{JSON.stringify(brief.rule, null, 2)}</pre>
         <p className="mt-2">
-          Seat {seats.length} meets it, so {firstName} is one of the {example.answerKeySize} people in its answer key. The
-          note plays no part in that: it is only how a search can find {firstName}.
+          Job {seats.length} meets it, so {firstName} is one of its {example.answerKeySize} right people. The note plays
+          no part in that: it is only how a search can find {firstName}.
         </p>
       </Step>
     </ol>

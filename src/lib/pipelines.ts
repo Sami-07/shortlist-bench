@@ -17,15 +17,16 @@ export type FullFunnelName = (typeof FULL_FUNNELS)[number];
 export const isFullFunnel = (name: PipelineName): name is FullFunnelName => FULL_FUNNELS.some((full) => full === name);
 // The full funnels whose criteria check runs on Claude, under the Anthropic check budget.
 export const isClaudeFullFunnel = (name: string) => name === "full_funnel_haiku" || name === "full_funnel_sonnet";
+// The names a visitor sees. docs/pipelines.md maps them to the code's names.
 const PIPELINE_LABELS: Record<PipelineName, string> = {
-  keyword: "Keyword",
-  vector: "Vector",
-  hybrid: "Hybrid",
-  hybrid_rerank: "Hybrid + rerank",
-  funnel: "Funnel retrieval",
-  full_funnel_haiku: "Full funnel (Haiku)",
-  full_funnel_sonnet: "Full funnel (Sonnet)",
-  full_funnel_deepseek: "Full funnel (DeepSeek)",
+  keyword: "Keyword search",
+  vector: "Meaning search",
+  hybrid: "Hybrid search",
+  hybrid_rerank: "Hybrid search + reranker",
+  funnel: "Criteria search",
+  full_funnel_haiku: "Criteria search + AI check (Claude Haiku)",
+  full_funnel_sonnet: "Criteria search + AI check (Claude Sonnet)",
+  full_funnel_deepseek: "Criteria search + AI check (DeepSeek)",
 };
 
 export const isPipelineName = (name: string): name is PipelineName => PIPELINE_NAMES.some((known) => known === name);

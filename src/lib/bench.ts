@@ -1,19 +1,19 @@
 import { sql, type Kysely } from "kysely";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { BRIEFS, type Brief } from "./briefs";
+import { BRIEFS, type Brief, type Rule } from "./briefs";
 import { CheckSettings, checkRequest, maxCheckCostUsd, type CriteriaChecker } from "./criteria-check";
-import { factAgreement, searchTruth, truthFacts } from "./criteria-truth";
+import { criteriaTruth, factAgreement, searchTruth, seatMeets, truthFacts, type TruthFacts } from "./criteria-truth";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
 import type { HiddenFacts } from "./facts";
 import { REVIEWS, reviewRanking, type Review } from "./full-funnel";
 import { FUNNEL_SETTINGS, FunnelSettings } from "./funnel";
-import { PARSE_EFFORT, PARSE_MODEL, type QueryParser } from "./funnel-criteria";
+import { PARSE_EFFORT, PARSE_MODEL, type Criterion, type QueryParser } from "./funnel-criteria";
 import { HiveCheckSettings } from "./judge-hive";
 import { NOTES_MODEL } from "./notes-hive";
 import { isFullFunnel, isPipelineName, PIPELINE_NAMES, pipelineLabel, search, type FullFunnelName, type PipelineName } from "./pipelines";
-import { Findings, ModelAgreement, rPrecision, type Finding } from "./results";
-import { CriteriaTruth, SearchDetail } from "./search-detail";
+import { Accepted, Findings, ModelAgreement, Reading, rPrecision, type AcceptedReasons, type AcceptedTotals, type Finding } from "./results";
+import { CriteriaTruth, SearchDetail, type CheckedPerson } from "./search-detail";
 import { PROVIDER_CAP_USD, usd } from "./spend";
 import type { Voyage } from "./voyage";
 
@@ -80,6 +80,12 @@ const RunSettings = z.object({
   // How many DeepSeek full funnel searches ran at once, after every other search, when the run
   // includes it. Older runs ran every search one at a time.
   deepseekAtOnce: z.number().optional(),
+  // Saved by pnpm bench:publish: how many people each full funnel's check accepted wrongly, and
+  // the reasons written by hand for one of them. Older runs have none.
+  accepted: Accepted.optional(),
+  // Also saved by it: for each full funnel, which scored searches it read into exactly the right
+  // must-haves (readExactly). Older runs have none.
+  reading: Reading.optional(),
   // When the run was carried on after it stopped, once for each time.
   resumedAt: z.array(z.string()).default([]),
   // Voyage requests that got no answer, over every attempt at the run. Their cost is in the spend
@@ -498,14 +504,55 @@ function checkSummary(detail: SearchDetail, truth: CriteriaTruth): string {
 // What a published run must have searched: every test brief through every pipeline.
 export const WHOLE_RUN = { briefs: BRIEFS.filter((brief) => brief.set === "test").map((brief) => brief.id), pipelines: [...PIPELINE_NAMES] };
 
+// Over a full funnel's searches, everyone its check read, past the first 100 too: who it accepted,
+// by passing every must-have, and who of them is not in the search's answer key; and the
+// answer-key people it read, and who of them it did not accept, a failed check included.
+export function tallyAccepted(searches: { checked: CheckedPerson[]; answerKey: number[] }[]): AcceptedTotals {
+  const totals = { searches: searches.length, searchesNoneWrong: 0, accepted: 0, acceptedWrongly: 0, rightRead: 0, rightTurnedDown: 0 };
+  for (const { checked, answerKey } of searches) {
+    const key = new Set(answerKey);
+    const accepted = checked.filter((person) => person.passesMustHaves);
+    const wrongly = accepted.filter((person) => !key.has(person.personId)).length;
+    const right = checked.filter((person) => key.has(person.personId));
+    totals.accepted += accepted.length;
+    totals.acceptedWrongly += wrongly;
+    if (wrongly === 0) totals.searchesNoneWrong += 1;
+    totals.rightRead += right.length;
+    totals.rightTurnedDown += right.filter((person) => !person.passesMustHaves).length;
+  }
+  return totals;
+}
+
+// Whether a search's must-haves, applied to every person's hidden facts, pick exactly the answer
+// key. The job must-haves are checked in full, held together in one job; the others are judged by
+// the brief's own condition of the same kind (criteriaTruth), so their wording counts as understood,
+// and one whose truth cannot be told rules nobody out.
+export function readExactly(criteria: Criterion[], rule: Rule, facts: TruthFacts, answerKey: number[]): boolean {
+  const jobMustHaves = criteria.filter((criterion) => criterion.mustHave && criterion.kind === "structured");
+  const picked = [...facts.people.values()].filter((person) => {
+    if (jobMustHaves.length > 0 && !person.seats.some((seat) => jobMustHaves.every((criterion) => seatMeets(criterion, seat, facts.companies)))) return false;
+    const truth = criteriaTruth(criteria, person, rule, facts);
+    return criteria.every((criterion, i) => !criterion.mustHave || criterion.kind === "structured" || truth[i] !== false);
+  });
+  const key = new Set(answerKey);
+  return picked.length === key.size && picked.every((person) => key.has(person.id));
+}
+
 // Makes a finished run of the whole test set, on the whole firm, the one the site shows, with its
-// findings. The Sonnet full funnel may be missing only when pnpm bench:complete left it out by choice.
+// findings. It saves in the run's settings how many people each full funnel's check accepted
+// wrongly, with the reasons written for one of them, whose counts must add up to its total, and,
+// given the firm's hidden facts, which searches each full funnel read into the wrong must-haves. The Sonnet full funnel may be missing only when pnpm bench:complete left it out by choice.
 // The database also allows at most one published run, and only a finished one. whole is
 // what counts as the whole run, which only a test of the publishing itself makes smaller.
 export async function publishRun(
   owner: Kysely<Database>,
   runId: number,
-  { findings, whole = WHOLE_RUN }: { findings?: Finding[]; whole?: { briefs: string[]; pipelines: string[] } } = {},
+  {
+    findings,
+    wronglyAccepted,
+    hidden,
+    whole = WHOLE_RUN,
+  }: { findings?: Finding[]; wronglyAccepted?: AcceptedReasons; hidden?: HiddenFacts & { seed: number }; whole?: { briefs: string[]; pipelines: string[] } } = {},
 ): Promise<void> {
   await owner.transaction().execute(async (trx) => {
     const run = await trx.selectFrom("bench.run").select(["status", "settings"]).where("id", "=", runId).executeTakeFirst();
@@ -530,6 +577,41 @@ export async function publishRun(
         `Run ${runId} searched ${whole.briefs.length - missingBriefs.length} of the ${whole.briefs.length} test briefs, ` +
           `${missingPipelines.length === 0 ? "with every pipeline" : `without ${missingPipelines.join(", ")}`}: only a whole test run can be published`,
       );
+    }
+    if (hidden && (hidden.seed !== settings.firm.seed || hidden.people.length !== settings.firm.people)) {
+      throw new Error(`Run ${runId} searched another firm than the hidden facts given`);
+    }
+    const facts = hidden && truthFacts(hidden);
+    const totals: Record<string, AcceptedTotals> = {};
+    const reading: Reading = {};
+    for (const name of settings.pipelines.filter((saved) => isPipelineName(saved) && isFullFunnel(saved))) {
+      const rows = await trx.selectFrom("bench.result").select(["brief_id", "detail"]).where("run_id", "=", runId).where("pipeline", "=", name).orderBy("brief_id").execute();
+      const searches = [];
+      const misread = [];
+      for (const row of rows) {
+        const detail = SearchDetail.parse(row.detail);
+        const key = await answerKey(trx, row.brief_id, settings.people);
+        searches.push({ checked: detail.checked, answerKey: key });
+        const brief = BRIEFS.find((known) => known.id === row.brief_id);
+        if (!brief) throw new Error(`Run ${runId} has a result for brief ${row.brief_id}, which this code does not have`);
+        if (facts && !readExactly(detail.criteria, brief.rule, facts, key)) misread.push(row.brief_id);
+      }
+      totals[name] = tallyAccepted(searches);
+      if (facts) reading[name] = { searches: rows.length, misread };
+    }
+    const reasons = wronglyAccepted ?? null;
+    if (reasons) {
+      const total = totals[reasons.pipeline];
+      if (!total) throw new Error(`Run ${runId} has no full funnel ${reasons.pipeline} for the reasons to explain`);
+      const explained = reasons.reasons.reduce((sum, reason) => sum + reason.people, 0);
+      if (explained !== total.acceptedWrongly) {
+        throw new Error(`The reasons explain ${explained} people, but ${reasons.pipeline} accepted ${total.acceptedWrongly} wrongly in run ${runId}`);
+      }
+    }
+    if (Object.keys(totals).length > 0) {
+      const accepted = Accepted.parse({ totals, reasons });
+      const saved = facts ? { accepted, reading: Reading.parse(reading) } : { accepted };
+      await trx.updateTable("bench.run").set({ settings: sql`settings || ${JSON.stringify(saved)}::jsonb` }).where("id", "=", runId).execute();
     }
     if (findings) await trx.updateTable("bench.run").set({ findings: JSON.stringify(Findings.parse(findings)) }).where("id", "=", runId).execute();
     await trx.updateTable("bench.run").set({ published: false }).where("published", "=", true).execute();

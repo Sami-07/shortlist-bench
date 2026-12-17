@@ -9,7 +9,7 @@ import { ACCESS_COOKIE, linkDailySearches, REFUSALS } from "@/lib/live-search";
 
 export const metadata: Metadata = {
   title: "Search · Shortlist Bench",
-  description: "Example searches of a fictional executive search firm's database, with the criteria read from each and quoted evidence for every person found.",
+  description: "Example searches of a made-up executive search firm's records, with the criteria taken from each search and a quote as proof for every person found.",
 };
 
 export default function SearchPage({ searchParams }: PageProps<"/search">) {
@@ -18,11 +18,11 @@ export default function SearchPage({ searchParams }: PageProps<"/search">) {
       <header className="pt-16 sm:pt-24">
         <p className="text-sm font-medium tracking-wide text-primary">Search</p>
         <h1 className="mt-4 max-w-3xl text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
-          Search the firm&apos;s database in plain English.
+          Search the firm&apos;s records in plain English.
         </h1>
         <p className="mt-6 max-w-2xl text-lg leading-8 text-muted-foreground">
-          The search reads the sentence into criteria, finds people in their profiles, notes and past searches, then
-          has an LLM check each person against every criterion and quote the evidence.
+          The search splits your sentence into criteria and finds people in their profiles, notes and past searches.
+          Then an AI model checks each person against every criterion and quotes the proof.
         </p>
       </header>
       {/* Without an access link's cookie, the box stays as it is drawn ahead of time. */}

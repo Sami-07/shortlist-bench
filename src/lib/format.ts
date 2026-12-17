@@ -34,14 +34,14 @@ export function sourceWords(source: EvidenceSource): string {
 }
 
 export const FIELD_NAMES: Record<CriterionField, string> = {
-  years: "Years",
+  years: "In the job",
   function: "Function",
   level: "Level",
   industry: "Industry",
   funding_stage: "Funding stage",
   ownership: "Ownership",
   revenue: "Revenue",
-  headcount: "Head count",
+  headcount: "Company size",
   headquarters: "Headquarters",
   relocation: "Would move to",
   availability: "Availability",

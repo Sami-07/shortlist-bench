@@ -23,7 +23,7 @@ export function Part({ title, children }: { title: string; children: ReactNode }
 
 export function CriteriaChips({ criteria }: { criteria: Criterion[] }) {
   const groups = [
-    { title: "Must have", criteria: criteria.filter((criterion) => criterion.mustHave) },
+    { title: "Requirements", criteria: criteria.filter((criterion) => criterion.mustHave) },
     { title: "Preferences", criteria: criteria.filter((criterion) => !criterion.mustHave) },
   ].filter((group) => group.criteria.length > 0);
   return (
@@ -46,7 +46,7 @@ export function CriteriaChips({ criteria }: { criteria: Criterion[] }) {
 }
 
 // The people shown, in ranking order, one row each, with the first opened. checked is everyone
-// sent to the criteria check; people are those shown, with their records.
+// sent to the AI check; people are those shown, with their records.
 export function RankedPeople({ criteria, checked, people }: { criteria: Criterion[]; checked: CheckedPerson[]; people: ShownPerson[] }) {
   if (checked.length === 0) return <p className="text-muted-foreground">The search found nobody to check.</p>;
   const unchecked = checked.filter((person) => person.outcome !== "checked").length;
@@ -57,11 +57,11 @@ export function RankedPeople({ criteria, checked, people }: { criteria: Criterio
   return (
     <>
       <p className="text-muted-foreground">
-        {checked.length === 1 ? "1 person was" : `${checked.length} people were`} sent to the criteria check
+        {checked.length === 1 ? "1 person was" : `${checked.length} people were`} sent to the AI check
         {unchecked > 0 && `, and ${unchecked} of them could not be checked`}.{" "}
         {hasMustHaves
-          ? `${passing} ${passing === 1 ? "meets" : "meet"} every must-have.`
-          : "The search has no must-haves."}
+          ? `${passing} ${passing === 1 ? "meets" : "meet"} every requirement.`
+          : "The search has no requirements."}
         {people.length < checked.length && ` The first ${people.length} are shown.`}
       </p>
       <ol className="mt-6 border-t">
@@ -80,17 +80,17 @@ export function RankedPeople({ criteria, checked, people }: { criteria: Criterio
   );
 }
 
-// Sits in a ranking between the people who meet every must-have and those who do not.
+// Sits in a ranking between the people who meet every requirement and those who do not.
 export function MissesDivider({ unchecked }: { unchecked: boolean }) {
   return (
     <li className="border-b bg-muted px-3 py-2 text-sm font-medium">
-      The people below miss at least one must-have{unchecked && " or could not be checked"}.
+      The people below miss at least one requirement{unchecked && " or could not be checked"}.
     </li>
   );
 }
 
 // One person in a ranking: a compact row with a mark per criterion, which opens to the quotes and
-// the full record. result is null while the criteria check has not answered about the person.
+// the full record. result is null while the AI check has not answered about the person.
 export function PersonRow({
   criteria,
   rank,
@@ -112,8 +112,8 @@ export function PersonRow({
         : !criteria.some((criterion) => criterion.mustHave)
           ? null
           : result.passesMustHaves
-            ? "Meets every must-have"
-            : "Misses a must-have";
+            ? "Meets every requirement"
+            : "Misses a requirement";
   return (
     <li className="border-b wrap-break-word">
       <details open={open} className="group">
@@ -153,7 +153,7 @@ export function PersonRow({
         </summary>
         <div className="pb-6 sm:pl-12">
           {result === null ? (
-            <p className="text-sm text-muted-foreground">The criteria check has not answered about this person yet.</p>
+            <p className="text-sm text-muted-foreground">The AI check has not answered about this person yet.</p>
           ) : result.outcome === "checked" ? (
             <ul className="space-y-3">
               {criteria.map((criterion, i) => {
@@ -163,7 +163,7 @@ export function PersonRow({
               })}
             </ul>
           ) : (
-            <p className="text-sm leading-6">{result.problem ?? "The criteria check gave no answer for this person."}</p>
+            <p className="text-sm leading-6">{result.problem ?? "The AI check gave no answer for this person."}</p>
           )}
           <PersonRecord person={person} results={result?.results ?? []} />
         </div>
@@ -202,10 +202,10 @@ function Evidence({ answer }: { answer: CriterionResult }) {
   return (
     <p className="mt-1 text-muted-foreground">
       {answer.unproven
-        ? "The model quoted words that are not in the record, so this counts as not met."
+        ? "The AI quoted words that are not in the record, so this counts as not met."
         : answer.quote === null
-          ? "The check quoted nothing."
-          : "The check quoted words that are not in the record."}
+          ? "The AI check quoted nothing."
+          : "The AI check quoted words that are not in the record."}
     </p>
   );
 }
@@ -282,12 +282,12 @@ export function SearchCost({ latencyMs, usage }: { latencyMs: number; usage: Pro
           <dd className="font-medium tabular-nums">{formatUsd(costUsd)}</dd>
         </div>
         <div>
-          <dt className="text-muted-foreground">Models called</dt>
+          <dt className="text-muted-foreground">AI models used</dt>
           <dd className="font-medium">{models.join(", ")}</dd>
         </div>
       </dl>
       <p className="mt-4 text-sm text-muted-foreground">
-        The time leaves out waiting on providers&apos; rate limits and recording what each call cost.
+        The time leaves out waits for the AI companies&apos; rate limits and for recording what each call cost.
       </p>
     </>
   );

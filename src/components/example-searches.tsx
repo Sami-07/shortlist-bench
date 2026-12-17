@@ -69,8 +69,7 @@ function ExampleResult({ example }: { example: StoredExample }) {
       <Part title="Time and cost">
         <SearchCost latencyMs={example.latencyMs} usage={example.usage} />
         <p className="mt-2 text-sm text-muted-foreground">
-          This search was run on {formatDate(example.madeAt)} with the {pipelineLabel(example.pipeline)} pipeline.{" "}
-          <span className="text-xs">Commit {example.commit}</span>
+          This search was run on {formatDate(example.madeAt)} with {pipelineLabel(example.pipeline)}.
         </p>
       </Part>
     </article>

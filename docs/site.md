@@ -1,12 +1,33 @@
 # The site
 
-The TL;DR, Results, Method, Misses and Search pages, live search with access links, and how the site is deployed.
+The Home, Results, Search, Misses and Method pages, live search with access links, and how the site is deployed.
+
+## Pages and words
+
+The menu holds Home (`/`), Results (`/results`) and Search (`/search`). Home is a two-minute summary of the published
+run; its "What we found" points are built from the run's numbers, not from the findings' words. The Misses page
+(`/misses`, "Who was missed") and the Method page (`/method`, "How this was made") are linked from the foot of the
+Results page and from text that points to them. Every page is written for a reader with no context: pipelines,
+scores and stages go by plain names, mapped to the code's names in [pipelines.md](pipelines.md). Miss reasons saved
+by `pnpm bench:misses` before this keep the wording they were saved with until they are saved again.
 
 ## Method page
 
-`/method` is fixed text, plus one table read from the published run through `bench_site` (`src/lib/method.ts`): how
-often each full funnel's criteria check agrees with the hidden facts on the first 50 people of each scored brief. If
-that read fails, the page says so and shows the rest. It keeps to what a visitor needs and links to these docs for
+`/method` is fixed text, plus two parts read through `bench_site` (`src/lib/method.ts`): how often each full funnel's
+criteria check agrees with the hidden facts on the first 50 people of each scored brief, and the LLM evals in full. If
+that read fails, the page says so and shows the rest.
+
+## LLM evals
+
+The judge check ([judge-check.md](judge-check.md)) is shown as the project's LLM evals, under "Which AI model reads a
+record best? (LLM evals)", drawn from `bench.judge_check` for every stored model (`src/components/llm-evals.tsx`) and
+left out when none is stored. The Results page has the short version, after the wrongly accepted people, headed "Which AI
+model reads best? (LLM evals)": first how many test sentences each full funnel read into exactly the right
+requirements, when the run saved it ([benchmark.md](benchmark.md)), then what the 474 questions are, a table of each model's thinking level, right answers, wrong yeses, wrong noes and people accepted
+though they miss one requirement, then what the stored sign tests support (a p-value under 0.05 counts as clear) and
+which model cost the most without doing better. The Method page has the ranges, each model's full setting, how it ran
+and the stored meaning and caveats. The Results page ends with "What to improve next", fixed text listing untested
+ideas, none of them in the scores. It keeps to what a visitor needs and links to these docs for
 the full detail.
 
 ## Search page

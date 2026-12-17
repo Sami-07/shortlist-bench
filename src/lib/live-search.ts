@@ -335,7 +335,7 @@ async function runLogged(
       outcome = "left";
     } else if (error instanceof QueryParseError) {
       outcome = "unreadable";
-      emit({ stage: "failed", message: "The search could not be read into criteria. Try putting it another way." });
+      emit({ stage: "failed", message: "The search could not be split into criteria. Try putting it another way." });
     } else {
       outcome = "failed";
       emit({ stage: "failed", message: `A service the search relies on failed, so the search stopped. ${notCounted} Try again in a minute.` });

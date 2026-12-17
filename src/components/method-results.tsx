@@ -19,25 +19,25 @@ const cell = "py-3 pl-4 text-right";
 // How often each full funnel's criteria check agrees with the hidden facts in the published run.
 export function CheckAgreement({ run }: { run: MethodRun }) {
   const has = (pipeline: string) => run.agreement.some((row) => row.label === pipelineLabel(pipeline));
-  const briefs = `${run.briefs} ${run.set === "test" ? "test" : "practice"} ${run.briefs === 1 ? "brief" : "briefs"}`;
+  const searches = `${run.briefs} ${run.set === "test" ? "test" : "practice"} ${run.briefs === 1 ? "search" : "searches"}`;
   return (
     <>
       <p className="max-w-2xl leading-7 text-muted-foreground">
-        In run {run.runId}, the published run, each verdict on one criterion for the first {REVIEWS.fixed.depth} people
-        of each of the {briefs} is compared with the hidden facts
+        In the published run, each answer on one criterion for the first {REVIEWS.fixed.depth} people of each of the{" "}
+        {searches} is compared with the hidden facts
         {has("full_funnel_sonnet") ? ", the same people for Haiku and Sonnet" : ""}.
         {has("full_funnel_deepseek") &&
-          ` ${pipelineLabel("full_funnel_deepseek")} read the brief into criteria and ranked people itself, so its first ${REVIEWS.fixed.depth} are its own.`}{" "}
-        Refused, cut-off or failed checks, and criteria whose truth cannot be told, are left out. A misread brief or a company
-        detail missing from the record also counts against the check, so this is not judging skill alone.
+          ` ${pipelineLabel("full_funnel_deepseek")} split the search into criteria and ranked people itself, so its first ${REVIEWS.fixed.depth} are its own.`}{" "}
+        Refused, cut-off or failed checks, and criteria whose truth cannot be told, are left out. A misread search or a
+        company detail missing from the record also counts against the check, so this is not judging skill alone.
       </p>
-      <div role="region" aria-label="Agreement of the criteria check with the hidden facts" tabIndex={0} className="relative mt-6 overflow-x-auto">
+      <div role="region" aria-label="How often the AI check agrees with the hidden facts" tabIndex={0} className="relative mt-6 overflow-x-auto">
         <table className="w-full text-sm">
-          <caption className="sr-only">Agreement of the criteria check with the hidden facts</caption>
+          <caption className="sr-only">How often the AI check agrees with the hidden facts</caption>
           <thead className="border-b text-muted-foreground">
             <tr>
-              <th scope="col" className="sticky left-0 bg-background py-3 pr-4 text-left font-medium">Pipeline</th>
-              {["Agrees", "Verdicts", "False passes", "False fails"].map((name) => (
+              <th scope="col" className="sticky left-0 bg-background py-3 pr-4 text-left font-medium">Search method</th>
+              {["Agrees", "Answers", "Wrong passes", "Wrong fails"].map((name) => (
                 <th key={name} scope="col" className={`${cell} font-medium`}>{name}</th>
               ))}
             </tr>

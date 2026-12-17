@@ -503,7 +503,7 @@ describe("the funnel", () => {
     const { checker, read } = checkingAs([]);
     await expect(
       search(pipeline, { pipeline: "full_funnel_haiku", query: PAST_SEAT_QUERY, limit: 10 }, { voyage, parse: parsingAs(pastSeat), checkers: { full_funnel_haiku: checker } }),
-    ).rejects.toThrow("The Full funnel (Haiku) pipeline needs a review for its criteria check");
+    ).rejects.toThrow("The Criteria search + AI check (Claude Haiku) pipeline needs a review for its criteria check");
     expect(read).toEqual([]);
   });
 });

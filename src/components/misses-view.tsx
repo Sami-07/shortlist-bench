@@ -7,27 +7,27 @@ import { groupMisses, type SearchChoice } from "@/lib/misses-view";
 // Each reason's label, and what it means in one sentence.
 const REASONS: Record<MissReason, { label: string; meaning: string }> = {
   hard_filter: {
-    label: "Excluded by a hard filter",
+    label: "Ruled out by a strict filter",
     meaning:
-      "The funnel's search by profile fields drops anyone whose work history fails its filters on years or industry, and its search of notes and text did not rank them high enough to keep them.",
+      "Criteria search's search of jobs drops anyone whose job history fails its rules on years or industry, and its search of notes did not rank them high enough to keep them.",
   },
   below_cutoff: {
-    label: "Ranked below the cutoff",
-    meaning: "One of the funnel's two searches found them but the final ranking put them below the first 100, or neither search ranked them high enough to keep them.",
+    label: "Ranked below the first 100",
+    meaning: "One of criteria search's two searches found them but the final ranking put them below the first 100, or neither search ranked them high enough to keep them.",
   },
   stale_title: {
-    label: "Stale visible title",
-    meaning: "The job the brief asks about is their newest, missing from their work history and headline. Only a note tells of it.",
+    label: "Out-of-date profile",
+    meaning: "The job the search asks about is their newest, missing from their job history and headline. Only a note tells of it.",
   },
-  note_only: { label: "Evidence only in a note", meaning: "A fact the brief asks about is written only in a recruiter's note." },
-  title_variant: { label: "Title variant", meaning: "The title the brief asks about is written another way, such as Head of Engineering for VP Engineering." },
+  note_only: { label: "Only a note says it", meaning: "A fact the search asks about is written only in a recruiter's note." },
+  title_variant: { label: "Title written another way", meaning: "The title the search asks about is written another way, such as Head of Engineering for VP Engineering." },
   stated_plainly: {
     label: "Stated plainly, still missed",
-    meaning: "Their record states plainly what the brief asks, with no note, stale profile or title variant hiding it, and the search still missed them.",
+    meaning: "Their record states plainly what the search asks, with no note, out-of-date profile or other title hiding it, and the search still missed them.",
   },
   check_wrong: {
-    label: "Criteria check got it wrong",
-    meaning: "These people are in the top 100, so they are not misses. The LLM check failed them on a must-have they meet, so they ranked below everyone who passed.",
+    label: "AI check got it wrong",
+    meaning: "These people are in the first 100, so they are not misses. The AI check failed them on a requirement they meet, so they ranked below everyone who passed.",
   },
 };
 
@@ -40,6 +40,7 @@ export function MissesView({ choice, misses }: { choice: SearchChoice; misses: M
   const brief = choice.briefs.find((entry) => entry.id === choice.briefId);
   const pipeline = choice.pipelines.find((entry) => entry.pipeline === choice.pipeline);
   if (!brief || !pipeline) throw new Error(`Run ${choice.runId} has no brief ${choice.briefId} or no pipeline ${choice.pipeline}`);
+  const searches = choice.set === "test" ? "test searches" : "practice searches";
   const { missed, checkWrong } = groupMisses(misses);
   const missedCount = brief.answerKeySize - brief.found;
 
@@ -50,24 +51,25 @@ export function MissesView({ choice, misses }: { choice: SearchChoice; misses: M
 
       <section aria-labelledby="search-heading" className="mt-12 border-t pt-8">
         <p className="text-sm font-medium text-muted-foreground">
-          {pipeline.label} on brief {brief.id}
+          {pipeline.label}, on one of the {choice.briefs.length} {searches}
         </p>
         <h2 id="search-heading" className="mt-2 max-w-3xl text-2xl font-semibold tracking-tight text-balance">
           {brief.sentence}
         </h2>
         <dl className="mt-6 grid grid-cols-3 gap-4 border-y py-6 sm:max-w-xl">
-          <Figure value={brief.answerKeySize} label="in the answer key" />
-          <Figure value={brief.found} label="found in the top 100" />
+          <Figure value={brief.answerKeySize} label="right people" />
+          <Figure value={brief.found} label="found in the first 100" />
           <Figure value={missedCount} label="missed" />
         </dl>
-        <p className="mt-4 max-w-2xl text-sm leading-6 text-muted-foreground">
-          From run {choice.runId}, the published run
-          {choice.set === "dev" ? ", scored on the practice briefs used for tuning, not the test briefs kept back for results" : ""}.
-        </p>
+        {choice.set === "dev" && (
+          <p className="mt-4 max-w-2xl text-sm leading-6 text-muted-foreground">
+            Scored on the practice searches used for tuning, not the test searches kept back for results.
+          </p>
+        )}
         {choice.stoppedAtLimit !== null && (
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-            This search checked its top {choice.stoppedAtLimit.toLocaleString("en-US")} people and stopped there while
-            people were still passing, so more people may match further down its ranking. Someone running a search
+            This search checked its first {choice.stoppedAtLimit.toLocaleString("en-US")} people and stopped there while
+            people were still passing, so more people may fit further down its ranking. Someone running a search
             this broad for real would narrow it.
           </p>
         )}
@@ -75,7 +77,7 @@ export function MissesView({ choice, misses }: { choice: SearchChoice; misses: M
 
       {missedCount > 0 && missed.length === 0 ? (
         <p className="mt-12 max-w-2xl leading-7 text-muted-foreground">
-          The reasons for this run&apos;s misses have not been worked out yet.
+          The reasons for these misses have not been worked out yet.
         </p>
       ) : (
         <Missed groups={missed} total={missedCount} />
@@ -98,7 +100,7 @@ function PipelinePicker({ choice }: { choice: SearchChoice }) {
   return (
     <nav aria-labelledby="pipeline-heading" className="mt-12">
       <h2 id="pipeline-heading" className="text-sm font-medium">
-        Pipeline
+        Search method
       </h2>
       <ul className="mt-3 flex flex-wrap gap-2">
         {choice.pipelines.map((entry) => {
@@ -111,7 +113,7 @@ function PipelinePicker({ choice }: { choice: SearchChoice }) {
                 className={`inline-block rounded-md border px-3 py-1.5 text-sm ${current ? "border-primary bg-primary text-primary-foreground" : "hover:border-primary hover:text-primary"}`}
               >
                 {entry.label}
-                {entry.best && <span className={current ? "text-primary-foreground/80" : "text-muted-foreground"}> · best recall</span>}
+                {entry.best && <span className={current ? "text-primary-foreground/80" : "text-muted-foreground"}> · finds the most right people</span>}
               </Link>
             </li>
           );
@@ -122,12 +124,12 @@ function PipelinePicker({ choice }: { choice: SearchChoice }) {
 }
 
 function BriefPicker({ choice }: { choice: SearchChoice }) {
-  const briefWord = choice.set === "test" ? "test briefs" : "practice briefs";
+  const searches = choice.set === "test" ? "test searches" : "practice searches";
   return (
     <nav aria-labelledby="brief-heading" className="mt-8">
       <details>
         <summary id="brief-heading" className="cursor-pointer text-sm font-medium">
-          Choose one of the {choice.briefs.length} {briefWord}
+          Choose one of the {choice.briefs.length} {searches}
         </summary>
         <ul className="mt-3 divide-y border-y text-sm">
           {choice.briefs.map((entry) => {
@@ -139,10 +141,7 @@ function BriefPicker({ choice }: { choice: SearchChoice }) {
                   aria-current={current ? "page" : undefined}
                   className={`flex flex-col gap-1 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6 ${current ? "text-primary" : "hover:text-primary"}`}
                 >
-                  <span>
-                    <span className="mr-2 font-medium text-muted-foreground">{entry.id}</span>
-                    {entry.sentence}
-                  </span>
+                  <span>{entry.sentence}</span>
                   <span className="shrink-0 text-muted-foreground tabular-nums">
                     {entry.answerKeySize - entry.found} of {entry.answerKeySize} missed
                   </span>
@@ -157,7 +156,7 @@ function BriefPicker({ choice }: { choice: SearchChoice }) {
 }
 
 function Missed({ groups, total }: { groups: ReturnType<typeof groupMisses>["missed"]; total: number }) {
-  if (total === 0) return <p className="mt-12 leading-7 text-muted-foreground">This pipeline found everyone in the answer key.</p>;
+  if (total === 0) return <p className="mt-12 leading-7 text-muted-foreground">This method found all the right people.</p>;
   return (
     <section aria-labelledby="missed-heading" className="mt-12">
       <h2 id="missed-heading" className="text-xl font-semibold tracking-tight">

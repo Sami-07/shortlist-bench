@@ -2,14 +2,15 @@ import type { Kysely } from "kysely";
 import { z } from "zod";
 import { factAgreement } from "./criteria-truth";
 import type { SiteDatabase } from "./db";
+import { readJudgeChecks, type StoredJudge } from "./judge-score";
 import { REVIEWS } from "./full-funnel";
 import { pipelineLabel } from "./pipelines";
 import { ModelAgreement, type Agreement } from "./results";
 import { CriteriaTruth, SearchDetail } from "./search-detail";
 
 // What the Method page reads from the database, through the site's login: the criteria check's
-// agreement with the hidden facts in the published run. The run is null until one is published, and
-// the page then leaves its section out.
+// agreement with the hidden facts in the published run, and the stored LLM evals (the judge check).
+// Each is null or empty until its data exists, and the page then leaves its section out.
 
 export type CheckAgreement = { label: string; agree: number; scored: number; falsePass: number; falseFail: number };
 
@@ -20,7 +21,7 @@ export type MethodRun = {
   agreement: CheckAgreement[];
 };
 
-export type MethodData = { run: MethodRun | null; failed: boolean };
+export type MethodData = { run: MethodRun | null; judges: StoredJudge[]; failed: boolean };
 
 const RunSettings = z.object({
   briefs: z.array(z.object({ id: z.string(), set: z.enum(["dev", "test"]) })),
@@ -31,10 +32,12 @@ const RunSettings = z.object({
 // thrown: the page then says the stored results could not be loaded.
 export async function loadMethodData(site: () => Kysely<SiteDatabase>): Promise<MethodData> {
   try {
-    return { run: await readMethodRun(site()), failed: false };
+    const database = site();
+    const [run, judges] = await Promise.all([readMethodRun(database), readJudgeChecks(database)]);
+    return { run, judges, failed: false };
   } catch (error) {
     console.error("The Method page could not load its stored results:", error);
-    return { run: null, failed: true };
+    return { run: null, judges: [], failed: true };
   }
 }
 
