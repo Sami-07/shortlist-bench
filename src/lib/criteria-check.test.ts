@@ -15,6 +15,7 @@ const criteria: Criterion[] = [
 const record = (personId: number): VisibleRecord => ({
   personId,
   name: `Person ${personId}`,
+  headline: "SVP Sales at Ferro Freight",
   parts: [
     { id: "profile", evidence: { kind: "profile" }, heading: "the CRM's profile", text: "Work history:\nSVP Sales, Ferro Freight (logistics), 2020 to present" },
     { id: "note 1", evidence: { kind: "note", date: "2025-03-02" }, heading: "a note", text: "Would “happily   move” to Singapore." },

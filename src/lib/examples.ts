@@ -50,12 +50,10 @@ export async function showPeople(pipeline: Kysely<PipelineDatabase>, checked: Ch
     .map((person) => person.personId);
   if (ids.length === 0) return [];
   const records = await readRecords(pipeline, ids);
-  const people = await pipeline.selectFrom("visible.person").select(["id", "headline"]).where("id", "in", ids).execute();
   return ids.map((personId) => {
     const record = records.get(personId);
-    const headline = people.find((person) => person.id === personId)?.headline;
-    if (!record || headline === undefined) throw new Error(`Person ${personId} has no visible record`);
-    return { personId, name: record.name, headline, parts: record.parts };
+    if (!record) throw new Error(`Person ${personId} has no visible record`);
+    return { personId, name: record.name, headline: record.headline, parts: record.parts };
   });
 }
 

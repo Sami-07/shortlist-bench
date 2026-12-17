@@ -17,6 +17,7 @@ const criteria: Criterion[] = [
 const record: VisibleRecord = {
   personId: 7,
   name: "Ines Vale",
+  headline: "VP of Product at Garnet",
   parts: [
     { id: "profile", evidence: { kind: "profile" }, heading: "the CRM's profile", text: "VP of Product at Garnet, 2019 to present" },
     { id: "note 1", evidence: { kind: "note", date: "2025-03-02" }, heading: "a recruiter's note written on 2025-03-02", text: "Ines would happily move to Denver for the right role." },

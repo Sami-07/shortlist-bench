@@ -6,7 +6,7 @@ import { fixture } from "./test-firm";
 import { readRecords, renderRecord } from "./visible-record";
 
 describe("a person's visible record for the criteria check", () => {
-  it("holds the profile, dated notes, past searches and the records of companies only a note names, read through the pipeline login", async () => {
+  it("holds the headline, the profile, dated notes, past searches and the records of companies only a note names, read through the pipeline login", async () => {
     const { owner, pipeline, close } = await openTestDatabases();
     await writeFirm(owner, fixture, BRIEFS);
     await owner
@@ -21,6 +21,7 @@ describe("a person's visible record for the criteria check", () => {
     const record = (await readRecords(pipeline, [1])).get(1);
 
     expect(record?.name).toBe("Amara Okafor");
+    expect(record?.headline).toBe("VP Sales at Umber Digital");
     expect(record?.parts.map((part) => [part.id, part.evidence])).toEqual([
       ["profile", { kind: "profile" }],
       ["note 1", { kind: "note", date: "2023-01-27" }],
@@ -33,7 +34,7 @@ describe("a person's visible record for the criteria check", () => {
     expect(record?.parts[0]?.text).toContain("VP Sales, Umber Digital (martech, under $10M revenue, under 50 people, HQ Austin), 2018 to present");
     expect(record?.parts[2]?.text).toBe("New job: SVP Sales at Ochre Works, since 2025.");
     expect(record?.parts[5]?.text).toBe("Ochre Works (healthtech, Series C, venture-backed, $50-100M revenue, 200 to 500 people, HQ Boston)");
-    expect(renderRecord(record ?? { personId: 0, name: "", parts: [] })).toContain("[note 2] a call summary written on 2025-09-08\nNew job:");
+    expect(renderRecord(record ?? { personId: 0, name: "", headline: "", parts: [] })).toContain("[note 2] a call summary written on 2025-09-08\nNew job:");
     await close();
   });
 

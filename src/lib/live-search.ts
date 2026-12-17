@@ -9,7 +9,6 @@ import { QueryParseError, queryParser, type Criterion, type QueryParser } from "
 import { search } from "./pipelines";
 import type { CheckedPerson, SearchDetail } from "./search-detail";
 import { BudgetExceededError, type Job, type ProviderCall } from "./spend";
-import type { VisibleRecord } from "./visible-record";
 import { voyageClient } from "./voyage";
 
 // Live search: a visitor with an access link types a search, which runs through the full funnel
@@ -174,7 +173,7 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
   const checkAndSend: CriteriaChecker = {
     settings: checker.settings,
     async check(query, checkedCriteria, records, onCheck, pages) {
-      emit({ stage: "people", people: await withHeadlines(deps.pipeline, records) });
+      emit({ stage: "people", people: records.map(({ personId, name, headline, parts }) => ({ personId, name, headline, parts })) });
       return checker.check(query, checkedCriteria, records, onCheck, pages);
     },
   };
@@ -223,17 +222,4 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
   const leaveError = await leaving;
   if (leaveError !== null) console.error(`Live search ${opened.id} could not be marked as left: ${errorKind(leaveError)}`);
   await sql`select live.finish_search(${opened.id}, ${outcome}, ${latencyMs}, ${countedUsd})`.execute(deps.live);
-}
-
-// The people sent to the criteria check, as the page draws them: the records the check reads,
-// with each person's headline.
-async function withHeadlines(pipeline: Kysely<PipelineDatabase>, records: VisibleRecord[]): Promise<ShownPerson[]> {
-  if (records.length === 0) return [];
-  const ids = records.map((record) => record.personId);
-  const people = await pipeline.selectFrom("visible.person").select(["id", "headline"]).where("id", "in", ids).execute();
-  return records.map((record) => {
-    const headline = people.find((person) => person.id === record.personId)?.headline;
-    if (headline === undefined) throw new Error(`Person ${record.personId} has no visible record`);
-    return { personId: record.personId, name: record.name, headline, parts: record.parts };
-  });
 }

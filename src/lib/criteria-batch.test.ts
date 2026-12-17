@@ -12,7 +12,7 @@ const item = (personId: number): BatchItem => ({
   customId: `D7-${personId}`,
   query: "current VPs of engineering at logistics companies",
   criteria: [{ kind: "structured", field: "level", value: ["VP"], mustHave: true }],
-  record: { personId, name: `Person ${personId}`, parts: [{ id: "profile", evidence: { kind: "profile" }, heading: "profile", text: "VP Engineering, Ferro Freight" }] },
+  record: { personId, name: `Person ${personId}`, headline: "VP Engineering at Ferro Freight", parts: [{ id: "profile", evidence: { kind: "profile" }, heading: "profile", text: "VP Engineering, Ferro Freight" }] },
 });
 const usage = { input_tokens: 800, output_tokens: 200, cache_creation_input_tokens: 0, cache_read_input_tokens: 1200 };
 const succeeded = (customId: string) => ({

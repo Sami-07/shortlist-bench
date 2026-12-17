@@ -6,7 +6,7 @@ import type { EvidenceSource } from "./search-detail";
 // ("profile", "note 2", "past search 1", "company 1"). Each part's text is exactly what the
 // database stores, so a quote can be checked against it.
 export type RecordPart = { id: string; evidence: EvidenceSource; heading: string; text: string };
-export type VisibleRecord = { personId: number; name: string; parts: RecordPart[] };
+export type VisibleRecord = { personId: number; name: string; headline: string; parts: RecordPart[] };
 
 // Reads the visible records of these people through the pipeline's login. Besides the profile,
 // notes and past-search lines, a record holds the CRM's record of every company its notes or
@@ -19,7 +19,7 @@ export async function readRecords(db: Kysely<PipelineDatabase>, personIds: numbe
     db
       .selectFrom("visible.chunk")
       .innerJoin("visible.person", "visible.person.id", "visible.chunk.person_id")
-      .select(["visible.chunk.person_id", "visible.chunk.kind", "visible.chunk.body", "visible.person.name"])
+      .select(["visible.chunk.person_id", "visible.chunk.kind", "visible.chunk.body", "visible.person.name", "visible.person.headline"])
       .where("visible.chunk.person_id", "in", personIds)
       .orderBy("visible.chunk.person_id")
       .orderBy("visible.chunk.id")
@@ -36,8 +36,8 @@ export async function readRecords(db: Kysely<PipelineDatabase>, personIds: numbe
 
   for (const personId of personIds) {
     const own = chunks.filter((chunk) => chunk.person_id === personId);
-    const name = own[0]?.name;
-    if (name === undefined) throw new Error(`Person ${personId} has no visible record`);
+    const first = own[0];
+    if (first === undefined) throw new Error(`Person ${personId} has no visible record`);
     const parts: RecordPart[] = [];
     const profile = own.find((chunk) => chunk.kind === "profile");
     if (profile) parts.push({ id: "profile", evidence: { kind: "profile" }, heading: "the CRM's profile", text: withoutContextLine(profile.body) });
@@ -82,7 +82,7 @@ export async function readRecords(db: Kysely<PipelineDatabase>, personIds: numbe
         const text = `${company.name} (${details.join(", ")})`;
         parts.push({ id: `company ${i + 1}`, evidence: { kind: "company", name: company.name }, heading: "the CRM's record of a company named above", text });
       });
-    records.set(personId, { personId, name, parts });
+    records.set(personId, { personId, name: first.name, headline: first.headline, parts });
   }
   return records;
 }
