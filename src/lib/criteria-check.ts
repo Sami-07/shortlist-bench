@@ -43,12 +43,12 @@ const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const SCHEMA_PROMPT_ALLOWANCE = 2_000;
 const CALL_TIMEOUT_MS = 120_000;
 const MAX_RETRIES = 6;
-// Live checks of one search run this many at a time. The account also limits requests in flight
-// across the whole organisation, a limit its rate-limit headers do not show: on 2026-12-17, 50
-// Haiku checks at 16 or 24 at a time drew no 429, at 32 or 50 they drew 41 to 52 ("Number of
-// concurrent requests ... exceeded your organization's limit"). 20 takes the same three rounds
-// for 50 people as 24, with more room for other jobs on the account. A 429 is waited out with
-// backoff.
+// Live checks of one search run this many at a time unless the caller says otherwise. The account
+// also limits requests in flight across the whole organisation, a limit its rate-limit headers do
+// not show: on 2026-12-17, 50 Haiku checks at 16 or 24 at a time drew no 429, at 32 or 50 they drew
+// 41 to 52 ("Number of concurrent requests ... exceeded your organization's limit"), and with 20 in
+// flight, 5 of 20 more got through: the limit is 25. 20 takes the same three rounds for 50 people
+// as 24, with more room for other jobs on the account. A 429 is waited out with backoff.
 const CONCURRENCY = 20;
 
 export const INSTRUCTIONS = `You check one person in an executive search firm's own candidate database against a recruiter's search. The search has been split into numbered criteria. You read the person's visible record and decide, for each criterion, whether the record shows that the person meets it. The current year is ${FIRM_YEAR}.
@@ -220,6 +220,8 @@ export type LiveCheckerDeps = {
   ledger: Ledger;
   job: Job;
   settings: CheckSettings;
+  // How many checks run at a time; CONCURRENCY when left out.
+  concurrency?: number;
   clock?: () => number;
   sleep?: (ms: number) => Promise<void>;
 };
@@ -304,7 +306,7 @@ export function liveChecker(deps: LiveCheckerDeps): CriteriaChecker {
       let latencyMs = 0;
       while (pageEnd < records.length) {
         pageEnd = Math.min(pageEnd + pages.size, records.length);
-        const workerLatencies = await Promise.all(Array.from({ length: Math.min(CONCURRENCY, pageEnd - next) }, worker));
+        const workerLatencies = await Promise.all(Array.from({ length: Math.min(deps.concurrency ?? CONCURRENCY, pageEnd - next) }, worker));
         latencyMs += Math.max(...workerLatencies);
         if (stoppedBy !== null || deps.job.signal?.aborted || pages.done(reached())) break;
       }

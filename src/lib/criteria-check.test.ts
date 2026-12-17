@@ -196,6 +196,26 @@ describe("the live checker", () => {
     expect(run.latencyMs).toBe(1000);
   });
 
+  it("runs 20 checks at a time, or as many as it is told", async () => {
+    let inFlight = 0;
+    let most = 0;
+    const fetch: typeof globalThis.fetch = async () => {
+      inFlight++;
+      most = Math.max(most, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight--;
+      return ok();
+    };
+    const job = { name: "check-test", budgetUsd: 1, log: () => {} };
+    const people = Array.from({ length: 30 }, (_, i) => record(i + 1));
+
+    await liveChecker({ fetch, apiKey: "k", ledger, job, settings: CHECK_SETTINGS.haiku }).check("VPs at logistics companies", criteria, people);
+    expect(most).toBe(20);
+    most = 0;
+    await liveChecker({ fetch, apiKey: "k", ledger, job, settings: CHECK_SETTINGS.haiku, concurrency: 25 }).check("VPs at logistics companies", criteria, people);
+    expect(most).toBe(25);
+  });
+
   it("stops the search on an error answer or a bug, which would come again for everyone, rather than reporting one person as failed", async () => {
     const job = { name: "check-test", budgetUsd: 1, log: () => {} };
     const answering = (person3: () => Response): typeof globalThis.fetch => async (_input, init) => (String(init?.body).includes("Person 3") ? person3() : ok());

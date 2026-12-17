@@ -28,6 +28,12 @@ export const SEARCH_TIME_LIMIT_MS = 90_000;
 // minute, too few for visitors searching at the same time, so live search assumes Tier 1.
 const VOYAGE_TIER = "1";
 
+// Live search checks its 50 people 25 at a time, the account's whole limit on requests in flight
+// (see CONCURRENCY in criteria-check.ts), so they take two rounds rather than three: 10.6 s rather
+// than 13.2 on 2026-12-17. Two searches at once share the limit, as they did at 20: the calls past
+// it are refused with 429 and waited out, and both searches finished.
+const CHECK_CONCURRENCY = 25;
+
 export const MAX_QUERY_LENGTH = 300;
 
 // The cookie that keeps an access link's key after the link is opened, for 90 days. The __Host-
@@ -161,7 +167,7 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
     },
   };
   const parse = queryParser({ fetch: deps.fetch, apiKey: deps.anthropicKey, ledger, job });
-  const checker = liveChecker({ fetch: deps.fetch, apiKey: deps.anthropicKey, ledger, job, settings: CHECK_SETTINGS.haiku });
+  const checker = liveChecker({ fetch: deps.fetch, apiKey: deps.anthropicKey, ledger, job, settings: CHECK_SETTINGS.haiku, concurrency: CHECK_CONCURRENCY });
   // The parser and the checker are wrapped only to send their stage as soon as it ends.
   let criteria: Criterion[] = [];
   const parseAndSend: QueryParser = async (query) => {

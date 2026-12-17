@@ -387,8 +387,8 @@ three steps, then two more; the two differ only in the model that checks.
    budget cannot cover it refuses to start its check rather than stop half way and lose the checks it paid for. For
    an adaptive review that is 500 people's most, at least $1.70 on Haiku and more for longer records, which `--check-budget` must leave room for; on
    Sonnet it would be past the account's cap, so a run refuses adaptive review on Sonnet before it starts: choose
-   `--review fixed`, or leave the Sonnet funnel out with `--pipeline`. Checks run 20 at a time: the account refuses with a 429 beyond about 24 requests in
-   flight, which its rate-limit headers do not show. Each person's check is handed to the caller as soon as it is
+   `--review fixed`, or leave the Sonnet funnel out with `--pipeline`. Checks run 20 at a time, live search's 25: the account refuses with a 429 beyond 25 requests in
+   flight, which its rate-limit headers do not show, and the check waits each one out. Each person's check is handed to the caller as soon as it is
    read, so a live search can show it.
 5. **Order.** The checked people who pass every must-have criterion come first, then everyone else, each in the
    funnel's order.

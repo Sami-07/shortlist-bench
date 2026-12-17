@@ -352,8 +352,18 @@ describe("running a live search", () => {
     await close();
   });
 
-  it("checks the top 50 people at once, the fixed review, however many it finds", async () => {
-    const { key, deps, close } = await setUp({ firm: generateFirm({ seed: 1, size: 60, briefs: [] }) });
+  it("checks the top 50 people, the fixed review, however many it finds, 25 at a time", async () => {
+    let inFlight = 0;
+    let most = 0;
+    const answer = fakeAnthropic();
+    const anthropic = async (body: string) => {
+      inFlight++;
+      most = Math.max(most, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight--;
+      return answer(body);
+    };
+    const { key, deps, close } = await setUp({ anthropic, firm: generateFirm({ seed: 1, size: 60, briefs: [] }) });
 
     const events = await search(deps, key);
 
@@ -361,6 +371,7 @@ describe("running a live search", () => {
     if (done?.stage !== "done") throw new Error("The search did not finish");
     expect(done.detail.lanes.notes.length).toBeGreaterThan(50);
     expect(done.detail.checked).toHaveLength(50);
+    expect(most).toBe(25);
     await close();
   });
 
