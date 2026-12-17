@@ -195,14 +195,15 @@ function noteSeats(seat: Criterion[]): RawBuilder<unknown> {
   const none = sql`select null::integer, null::text, null::integer, null::integer, null::integer where false`;
   if (companyMustHaves.length === 0) return none;
   const meets = companyMustHaves.map((criterion) => sql<boolean>`(${COMPANY_COLUMNS[criterion.field]} is null or ${rowMatches(criterion)})`);
-  // The text index finds the notes that may name the company; the pattern keeps those that name it
-  // as whole words. A company name is a word of its own and a suffix, letters only (companyNames), so
-  // it is its own pattern, and no company's name lies inside another's.
+  // chunk_note_words, a text index over notes alone, finds the notes holding every word of the name;
+  // the pattern keeps those that name it as whole words. A company name is a word of its own and a
+  // suffix, letters only (companyNames), so it is its own pattern, and no company's name lies inside
+  // another's.
   return sql`
     select note.person_id, note.body, company.id, ${FIRM_YEAR}::int, null::int
     from visible.company as company
-    join visible.chunk_search as found on found.words @@ phraseto_tsquery('english', company.name)
-    join visible.chunk as note on note.id = found.chunk_id and note.kind = 'note' and note.body ~ ('\\m' || company.name || '\\M')
+    join visible.chunk as note on note.kind = 'note' and to_tsvector('english', note.body) @@ plainto_tsquery('english', company.name)
+      and note.body ~ ('\\m' || company.name || '\\M')
     where ${sql.join(meets, sql` and `)}
       and not exists (select from visible.work_history as held where held.person_id = note.person_id and held.company_id = company.id)
       and not exists (

@@ -172,6 +172,22 @@ describe("the funnel", () => {
     expect(result.detail?.lanes.structured).toEqual([]);
   });
 
+  it("reads no seat from a note that holds every word of a company's name but not the name", async () => {
+    await owner.insertInto("visible.company").values({ id: 6, name: "Wren Freight", industry: "logistics", stage: null, ownership: "private-equity-backed", revenue: null, headcount: "200 to 500", hq: "Denver" }).execute();
+    await owner
+      .insertInto("visible.chunk")
+      .values({ person_id: 4, kind: "note", note_seq: 1, body: "Rosa Silva · Director of Marketing · note · 2026-03-02\nNew job: VP Marketing at Wren, a freight startup, since 2025." })
+      .execute();
+    const currentSeat: Criterion[] = [
+      { kind: "structured", field: "function", value: ["Marketing"], mustHave: true },
+      { kind: "structured", field: "industry", value: ["logistics"], mustHave: true },
+    ];
+
+    const result = await search(pipeline, { pipeline: "funnel", query: "VP Marketing at a logistics company", limit: 10 }, { voyage, parse: parsingAs(currentSeat) });
+
+    expect(result.detail?.lanes.structured).toEqual([]);
+  });
+
   it("keeps a seat that overlaps any one of several year ranges, and none between them", async () => {
     const twoYears: Criterion[] = [
       { kind: "structured", field: "years", value: ["2011-2011", "2024-2024"], mustHave: true },
