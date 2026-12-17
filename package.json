@@ -26,6 +26,7 @@
     "keys": "tsx scripts/keys.ts",
     "judge": "tsx scripts/judge-check.ts",
     "judge:overlap": "tsx scripts/judge-overlap.ts",
+    "jev": "tsx scripts/jev-check.ts",
     "method:example": "tsx scripts/worked-example.ts"
   },
   "dependencies": {

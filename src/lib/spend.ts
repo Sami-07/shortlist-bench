@@ -2,7 +2,7 @@ import { sql, type Kysely } from "kysely";
 import { z } from "zod";
 import { retryOnLostConnection, type Database, type LiveDatabase } from "./db";
 
-const PaidProvider = z.enum(["anthropic", "deepseek", "voyage"]);
+const PaidProvider = z.enum(["anthropic", "deepseek", "voyage", "typesafe"]);
 export type PaidProvider = z.infer<typeof PaidProvider>;
 
 // One paid call: its tokens, cost, how long the provider took to answer, and the rest of the time
@@ -27,7 +27,8 @@ export const ProviderCall = z.object({
 export type ProviderCall = z.infer<typeof ProviderCall>;
 
 // Hard totals across every job, process and machine that writes to this database.
-// Voyage has no cap: it stays inside its free token allowance.
+// Voyage has no cap: it stays inside its free token allowance. TypeSafe has none: only the Jev
+// check uses it, held to its own budget.
 export const PROVIDER_CAP_USD: Partial<Record<PaidProvider, number>> = { anthropic: 15, deepseek: 30 };
 
 export type Job = {

@@ -1,0 +1,390 @@
+{
+  "model": "claude-sonnet-5-5",
+  "effort": "high (adaptive thinking)",
+  "frozenAt": "2026-12-17T16:16:16.349Z",
+  "searches": {
+    "J01": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` a product job?",
+          "true": "The title, or for a job given by a note the note's words about it, names product as the function, such as VP Product, Head of Product, SVP Product or Chief Product Officer (CPO).",
+          "false": "The job is in another function, such as sales, marketing, customer success, engineering or finance.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the VP or SVP level?",
+          "true": "The title is VP, Vice President, Head of a function, or Senior Vice President (SVP).",
+          "false": "The title is Director, Senior Director, or a chief officer (C-level, such as CPO).",
+          "criterion": 3
+        }
+      ],
+      "record_questions": [],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a VP- or SVP-level product job?",
+        "true": "Both hold for this one job: the title (or for a job given by a note, the note's words about it) is VP, Head of or SVP of Product (not Director, Senior Director or a chief officer such as CPO).",
+        "false": "Either does not hold for this job, or is not stated."
+      }
+    },
+    "J02": {
+      "job_questions": [
+        {
+          "question": "Is the company of `jobs[{i}]` an e-commerce company?",
+          "true": "`jobs[{i}].company_record.industry` is e-commerce, or a note naming that company (such as one in `jobs[{i}].notes_naming_company`) says it is an e-commerce or online retail company.",
+          "false": "The company's industry is something else, or neither its record nor any note gives its industry.",
+          "criterion": 2
+        },
+        {
+          "question": "Does the company of `jobs[{i}]` have 501 to 1,000 people?",
+          "true": "`jobs[{i}].company_record.head_count` is 501 to 1,000 people, or a note naming that company says its head count falls in that band.",
+          "false": "The company's head count is in another band (such as 200 to 500 or 1,001 to 5,000), or neither its record nor any note gives its head count.",
+          "criterion": 3
+        }
+      ],
+      "record_questions": [],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a job at an e-commerce company of 501 to 1,000 people?",
+        "true": "Both hold for this one job: the company's record or a note says it is an e-commerce company; and its record or a note says its head count is 501 to 1,000 people.",
+        "false": "Either does not hold for this job, or is not stated."
+      }
+    },
+    "J04": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` a customer success job?",
+          "true": "The title, or for a job given by a note the note's words about it, names customer success as the function, such as VP Customer Success, Head of Customer Success, Director of Customer Success or Chief Customer Officer (CCO).",
+          "false": "The job is in another function, such as sales, marketing, product, engineering or finance.",
+          "criterion": 1
+        }
+      ],
+      "record_questions": [
+        {
+          "question": "Do the `notes` say the person is open to hearing about roles but is not actively looking?",
+          "true": "The newest note that speaks of availability says the person is open to hearing about roles or opportunities, or open to a conversation, without actively looking for a job.",
+          "false": "The newest note that speaks of it says they are actively looking or job hunting, or says they are settled, happy where they are and not interested, or the notes say nothing about it.",
+          "criterion": 2
+        },
+        {
+          "question": "Do the `notes` say the person would move to Denver?",
+          "true": "A note says the person would relocate or move to Denver, or names Denver among places they would move to. A later note that only says they are happy where they are does not take this back.",
+          "false": "No note says they would move to Denver. Living in Denver already, as `location` may show, is not moving there.",
+          "criterion": 3
+        }
+      ],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a customer success job?",
+        "true": "The title, or for a job given by a note the note's words about it, names customer success as the function, such as VP Customer Success, Head of Customer Success, Director of Customer Success or Chief Customer Officer (CCO).",
+        "false": "The job is in another function, such as sales, marketing, product, engineering or finance."
+      }
+    },
+    "J05": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` at the chief officer (C-level) level?",
+          "true": "The title, or for a job given by a note the note's words about it, is a chief officer role of any function, such as CEO, CTO, CPO, CRO, CMO, CFO or CCO (Chief Customer Officer), or another Chief ... Officer title.",
+          "false": "The title is VP, Vice President, Head of a function, Senior Vice President (SVP), Director or Senior Director, or any other level below chief officer. A job whose title is missing and whose note does not give one is not a yes.",
+          "criterion": 1
+        }
+      ],
+      "record_questions": [
+        {
+          "question": "Do the `notes` say the person is settled where they are, happy in their current situation and not interested in a move?",
+          "true": "The newest note that speaks of how actively the person is looking says they are settled: happy where they are, not looking at all, or not interested in new roles.",
+          "false": "The newest note on it says they are open to hearing about roles or actively looking, or no note speaks of it.",
+          "criterion": 2
+        },
+        {
+          "question": "Is the person's expected pay, as the `notes` give it, below $400k a year?",
+          "true": "The newest expected pay the notes give is below 400 thousand dollars a year, such as $350k or 340. Notes often give pay in thousands without a k.",
+          "false": "The newest expected pay the notes give is 400 thousand dollars or more, or the notes give no expected pay.",
+          "criterion": 3
+        }
+      ],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a chief officer (C-level) job?",
+        "true": "The title, or for a job given by a note the note's words about it, is a chief officer role such as CEO, CTO, CPO, CRO, CMO, CFO or CCO, or another Chief ... Officer title.",
+        "false": "The title is VP, Head of a function, SVP, Director, Senior Director or any other level below chief officer, or no title is given."
+      }
+    },
+    "J06": {
+      "job_questions": [
+        {
+          "question": "Is the company of `jobs[{i}]` an edtech company?",
+          "true": "`jobs[{i}].company_record.industry` is edtech, or a note naming that company (such as one in `jobs[{i}].notes_naming_company` or `jobs[{i}].note_text`) says it is an education technology company.",
+          "false": "The company's industry is something else, or neither its record nor any note gives its industry.",
+          "criterion": 1
+        }
+      ],
+      "record_questions": [
+        {
+          "question": "Is the person's expected pay, as the `notes` give it, below $350k a year?",
+          "true": "The newest expected pay the notes give is below 350 thousand dollars a year, such as $300k or 340. Notes often give pay in thousands without a k.",
+          "false": "The newest expected pay the notes give is 350 thousand dollars or more, or the notes give no expected pay.",
+          "criterion": 2
+        },
+        {
+          "question": "Do the `notes` say the person would move to San Francisco?",
+          "true": "A note says the person would relocate or move to San Francisco, or names San Francisco among places they would move to. A later note that only says they are happy where they are does not take this back.",
+          "false": "No note says they would move to San Francisco. Living in San Francisco already, as `location` may show, is not moving there.",
+          "criterion": 3
+        }
+      ],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a job at an edtech company?",
+        "true": "The company's record says its industry is edtech, or a note naming that company says it is an education technology company.",
+        "false": "The company's industry is something else, or is not stated."
+      }
+    },
+    "J07": {
+      "job_questions": [
+        {
+          "question": "Is the company of `jobs[{i}]` headquartered in New York?",
+          "true": "`jobs[{i}].company_record.headquarters` is New York, or a note that names the company says it is headquartered in New York.",
+          "false": "The company is headquartered elsewhere, or neither its record nor any note gives its headquarters. Where the person lives does not matter.",
+          "criterion": 2
+        }
+      ],
+      "record_questions": [
+        {
+          "question": "Does a line of `past_searches` show the person reached the interview stage or a later stage in a search for a VP of finance role, and was not placed in that same search because of timing?",
+          "true": "One line is a search for a VP-level finance role (VP Finance, Head of Finance), its stage is interviewed or later (interviewed with client, shortlisted, finalist, final round), it says not placed, and the reason given for that same search is timing.",
+          "false": "No such line. A search where they were only contacted or screened does not count; a search for another level (such as SVP, Director or CFO) or another function does not count; a search where they were placed does not count; a search not placed for another reason (compensation, location, client chose someone else, candidate withdrew) does not count.",
+          "criterion": 1
+        },
+        {
+          "question": "Is the person's expected pay, as the `notes` give it, below $400k a year?",
+          "true": "The newest expected pay the notes give is below 400 thousand dollars a year, such as $350k or 340. Notes often give pay in thousands without a k.",
+          "false": "The newest expected pay the notes give is 400 thousand dollars or more, or the notes give no expected pay.",
+          "criterion": 3
+        }
+      ],
+      "grouped_job_question": {
+        "question": "Is the company of `jobs[{i}]` headquartered in New York?",
+        "true": "`jobs[{i}].company_record.headquarters` is New York, or a note that names the company says it is headquartered in New York.",
+        "false": "The company is headquartered elsewhere, or neither its record nor any note gives its headquarters. Where the person lives does not matter."
+      }
+    },
+    "J09": {
+      "job_questions": [
+        {
+          "question": "Is the company of `jobs[{i}]` a company with revenue of $100-500M?",
+          "true": "`jobs[{i}].company_record.revenue` is $100-500M, or a note (including one in `jobs[{i}].notes_naming_company`) says that company's revenue is within $100-500M, such as about $200M a year.",
+          "false": "The company's revenue is in another band (under $10M, $10-50M, $50-100M or over $500M), or neither its record nor any note gives its revenue.",
+          "criterion": 3
+        }
+      ],
+      "record_questions": [
+        {
+          "question": "Does a line of `past_searches` show the person reached the screened stage or a later stage in a search for a VP of customer success, and was not placed in that same search because the candidate withdrew?",
+          "true": "One line is a search for a VP-level customer success role (VP Customer Success, VP, CS, or Head of Customer Success), its stage is screened or later (screened, interviewed, shortlisted, finalist, final round), it says not placed, and the reason given for that same search is that the candidate withdrew or pulled out.",
+          "false": "No such line. A search where they were only contacted or reached out to does not count; a search for another level (Director, Senior Director, SVP, C-level) or another function does not count; a search where they were placed does not count; a search not placed for another reason (compensation, location, timing, the client chose someone else) or with no reason given does not count.",
+          "criterion": 1
+        },
+        {
+          "question": "Do the `notes` say the person is settled, meaning happy where they are and not interested in a move?",
+          "true": "The newest note that speaks of their availability says they are happy where they are, not looking, or not interested in new roles.",
+          "false": "The newest note that speaks of it says they are open to hearing about roles or actively looking, or the notes say nothing about it.",
+          "criterion": 2
+        }
+      ],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a job at a company with revenue of $100-500M?",
+        "true": "The company's record (`jobs[{i}].company_record.revenue`) or a note, including `jobs[{i}].notes_naming_company`, says its revenue is within $100-500M.",
+        "false": "The company's revenue is in another band, or is not stated by its record or any note."
+      }
+    },
+    "J12": {
+      "job_questions": [
+        {
+          "question": "Is the company of `jobs[{i}]` at the Series D+ funding stage?",
+          "true": "`jobs[{i}].company_record.funding_stage` is Series D+, or a note says that company is at Series D or a later venture stage (Series E, F and so on).",
+          "false": "The company is at another stage (Seed, Series A, Series B, Series C or Public), or neither its record nor any note gives its stage.",
+          "criterion": 1
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` in the $10-50M revenue band?",
+          "true": "`jobs[{i}].company_record.revenue` is $10-50M, or the company's record lacks revenue and a note in `jobs[{i}].notes_naming_company` says its revenue is between $10 million and $50 million a year, such as about $30M.",
+          "false": "The company's revenue is in another band (under $10M, $50-100M, $100-500M or over $500M), or neither its record nor any note gives its revenue.",
+          "criterion": 2
+        }
+      ],
+      "record_questions": [
+        {
+          "question": "Do the `notes` say the person would move to Austin?",
+          "true": "A note says the person would relocate or move to Austin, or names Austin among places they would move to. A later note that only says they are happy where they are or not looking does not take this back.",
+          "false": "No note says they would move to Austin. Living in Austin already, as `location` may show, is not moving there.",
+          "criterion": 3
+        }
+      ],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` at a Series D+ company with $10-50M revenue?",
+        "true": "Both hold for this one job's company: its record or a note says it is at the Series D+ stage (Series D or later venture stage, not Public), and its record or a note says its revenue is in the $10-50M band.",
+        "false": "Either does not hold for this job's company, or is not stated."
+      }
+    },
+    "J14": {
+      "job_questions": [
+        {
+          "question": "Is the company of `jobs[{i}]` at the Seed funding stage?",
+          "true": "`jobs[{i}].company_record.funding_stage` is Seed, or a note that names that company says it is at the Seed stage.",
+          "false": "The company is at another stage (such as Series A or later, or public), or neither its record nor any note gives its stage.",
+          "criterion": 1
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` headquartered in Seattle?",
+          "true": "`jobs[{i}].company_record.headquarters` is Seattle, or a note that names that company says it is headquartered in Seattle.",
+          "false": "The company is headquartered elsewhere, or neither its record nor any note gives its headquarters. Where the person lives does not matter.",
+          "criterion": 2
+        }
+      ],
+      "record_questions": [
+        {
+          "question": "Do the `notes` say the job the person wants next is a senior director of engineering job?",
+          "true": "The newest note that speaks of the job they want next says they want a Senior Director level job in engineering, such as Senior Director of Engineering or Sr. Director, Eng.",
+          "false": "The notes say they want a job at another level (such as Director, VP, SVP or C-level) or in another function, or say nothing about the job they want next. The job they hold now does not count.",
+          "criterion": 3
+        }
+      ],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a job at a Seed-stage company headquartered in Seattle?",
+        "true": "Both hold for this one job: the company's record or a note that names it says it is at the Seed funding stage; and its record or a note says it is headquartered in Seattle.",
+        "false": "Either does not hold for this job, or is not stated."
+      }
+    },
+    "J15": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` at the Senior Director level, not higher and not lower?",
+          "true": "The title is Senior Director or Sr. Director of a function (for example Sr. Director, Product or Senior Director of Engineering). For a job given by a note, the note's words give a Senior Director title.",
+          "false": "The title is Director, VP, Head of a function, SVP, or a chief officer (C-level), or any other level.",
+          "criterion": 2
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` an HR tech company?",
+          "true": "`jobs[{i}].company_record.industry` is HR tech, or a note says that company is a human resources technology company.",
+          "false": "The company's industry is something else, or neither its record nor any note gives its industry.",
+          "criterion": 3
+        }
+      ],
+      "record_questions": [],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a Senior Director-level job at an HR tech company?",
+        "true": "Both hold for this one job: the title is Senior Director or Sr. Director of a function (not Director, VP, Head of, SVP or a chief officer); and the company's record or a note says it is an HR tech company.",
+        "false": "Either does not hold for this job, or is not stated."
+      }
+    },
+    "J16": {
+      "job_questions": [
+        {
+          "question": "Is the company of `jobs[{i}]` a public company?",
+          "true": "`jobs[{i}].company_record.ownership` is public, or a note says that company is publicly owned or publicly traded.",
+          "false": "The company is venture-backed, private-equity-backed or bootstrapped, or neither its record nor any note gives its ownership.",
+          "criterion": 2
+        }
+      ],
+      "record_questions": [
+        {
+          "question": "Does a line of `past_searches` show the person was in a search for a senior vice president of marketing, reached any stage from contacted onward, and was not placed in that same search because of timing?",
+          "true": "One line is a search for an SVP (Senior Vice President) Marketing role, its stage is contacted or any later stage (screened, interviewed, shortlisted, finalist), and it says not placed with timing as the reason in that same search.",
+          "false": "No such line. A VP, Director or C-level marketing search does not count; an SVP search in another function does not count; a search where they were placed does not count; a search not placed for another reason (compensation, location, client chose someone else, candidate withdrew) does not count.",
+          "criterion": 1
+        },
+        {
+          "question": "Do the `notes` say the job the person wants next is a senior vice president of marketing job?",
+          "true": "The newest note that speaks of the job they want next says it is an SVP (Senior Vice President) of Marketing role.",
+          "false": "The notes say they want a job of another level or function, such as VP Marketing, CMO or SVP of another function, or say nothing about the job they want next. A job they hold now does not count.",
+          "criterion": 3
+        }
+      ],
+      "grouped_job_question": {
+        "question": "Is the company of `jobs[{i}]` a public company?",
+        "true": "The company's record (`jobs[{i}].company_record.ownership`) or a note says it is public.",
+        "false": "The company's ownership is anything else, or is not stated."
+      }
+    },
+    "J17": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` a marketing job?",
+          "true": "The title, or for a job given by a note the note's words about it (`jobs[{i}].note_text`), names marketing as the function, such as VP Marketing, VP, Mktg, Head of Marketing, Director of Marketing or Chief Marketing Officer (CMO). Any level counts.",
+          "false": "The job is in another function, such as sales, product, engineering, finance or customer success.",
+          "criterion": 1
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` a bootstrapped company?",
+          "true": "`jobs[{i}].company_record.ownership` is bootstrapped, or a note naming that company says it is bootstrapped.",
+          "false": "The company is venture-backed, private-equity-backed or public, or neither its record nor any note gives its ownership.",
+          "criterion": 2
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` headquartered in Chicago?",
+          "true": "`jobs[{i}].company_record.headquarters` is Chicago, or a note naming that company says it is headquartered in Chicago.",
+          "false": "The company is headquartered elsewhere, or neither its record nor any note gives its headquarters. Where the person lives does not matter.",
+          "criterion": 3
+        }
+      ],
+      "record_questions": [],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a marketing job at a bootstrapped company headquartered in Chicago?",
+        "true": "All hold for this one job: the title (or the note's words about the job) names marketing as the function, at any level; the company's record or a note says it is bootstrapped; and its record or a note says it is headquartered in Chicago.",
+        "false": "Any one of these does not hold for this job, or is not stated."
+      }
+    },
+    "J18": {
+      "job_questions": [
+        {
+          "question": "Is the company of `jobs[{i}]` at the Series B funding stage?",
+          "true": "`jobs[{i}].company_record.funding_stage` is Series B, or a note (including any in `jobs[{i}].notes_naming_company`) says that company is at Series B.",
+          "false": "The company is at another stage (such as Seed, Series A, Series C, Series D+ or Public), or neither its record nor any note gives its stage.",
+          "criterion": 1
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` in the $10-50M revenue band?",
+          "true": "`jobs[{i}].company_record.revenue` is $10-50M, or a note (including any in `jobs[{i}].notes_naming_company`) gives the company's yearly revenue as a figure from $10M up to $50M, such as about $30M a year.",
+          "false": "The company's revenue is in another band (under $10M, $50-100M, $100-500M or over $500M), or neither its record nor any note gives its revenue.",
+          "criterion": 2
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` in the under 50 people head count band?",
+          "true": "`jobs[{i}].company_record.head_count` is under 50 people, or a note (including any in `jobs[{i}].notes_naming_company`) says the company has fewer than 50 employees.",
+          "false": "The company's head count is in another band (50 to 199, 200 to 500, 501 to 1,000, 1,001 to 5,000 or over 5,000), or neither its record nor any note gives its head count.",
+          "criterion": 3
+        }
+      ],
+      "record_questions": [],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` at a Series B company with $10-50M revenue and under 50 people?",
+        "true": "All hold for this one job's company: its record or a note says it is at Series B; its record or a note gives its revenue as $10-50M (a yearly figure from $10M up to $50M); and its record or a note says it has under 50 people.",
+        "false": "Any one of these does not hold for this job's company, or is not stated by its record or a note."
+      }
+    },
+    "J19": {
+      "job_questions": [
+        {
+          "question": "Is the company of `jobs[{i}]` venture-backed?",
+          "true": "`jobs[{i}].company_record.ownership` is venture-backed, or a note says that company is venture-backed.",
+          "false": "The company's ownership is something else, such as private-equity-backed, public or bootstrapped, or neither its record nor any note gives its ownership. A funding stage alone does not count unless the ownership is stated.",
+          "criterion": 1
+        },
+        {
+          "question": "Does the company of `jobs[{i}]` have fewer than 50 people?",
+          "true": "`jobs[{i}].company_record.head_count` is the under 50 band, or a note says that company has fewer than 50 people.",
+          "false": "The company's head count is in any other band (50 to 199 or larger), or neither its record nor any note gives its head count.",
+          "criterion": 2
+        }
+      ],
+      "record_questions": [
+        {
+          "question": "Do the `notes` say the job the person wants next is a VP of Engineering job?",
+          "true": "The newest note that speaks of the job they want next says they want a VP-level engineering job, such as VP Engineering or Head of Engineering. A job they hold now does not count; only the job they want next.",
+          "false": "The notes name a different level or function for the next job, such as CTO, SVP Engineering, Director of Engineering or VP Product, or say nothing about the job they want next.",
+          "criterion": 3
+        }
+      ],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a job at a venture-backed company with fewer than 50 people?",
+        "true": "Both hold for this one job: the company's record or a note says it is venture-backed, and its record or a note says it has fewer than 50 people (the under 50 head count band).",
+        "false": "Either does not hold for this job, or is not stated."
+      }
+    }
+  }
+}

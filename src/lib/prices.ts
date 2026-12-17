@@ -59,6 +59,14 @@ export function deepseekCostUsd(usage: DeepSeekUsage): number {
   return usd / 1_000_000;
 }
 
+// Jev 1.16 on TypeSafe: an introductory $0.021 per million input tokens through 2026-12-31. Output
+// tokens are free.
+const JEV_INPUT = 0.021;
+
+export function jevCostUsd(inputTokens: number): number {
+  return (inputTokens * JEV_INPUT) / 1_000_000;
+}
+
 const VOYAGE = { "voyage-4": 0.06, "rerank-3": 0.05 };
 
 export type VoyageModel = keyof typeof VOYAGE;

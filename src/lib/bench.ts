@@ -510,7 +510,7 @@ export const WHOLE_RUN = { briefs: BRIEFS.filter((brief) => brief.set === "test"
 // Over a full funnel's searches, everyone its check read, past the first 100 too: who it accepted,
 // by passing every must-have, and who of them is not in the search's answer key; and the
 // answer-key people it read, and who of them it did not accept, a failed check included.
-export function tallyAccepted(searches: { checked: CheckedPerson[]; answerKey: number[] }[]): AcceptedTotals {
+export function tallyAccepted(searches: { checked: Pick<CheckedPerson, "personId" | "passesMustHaves">[]; answerKey: number[] }[]): AcceptedTotals {
   const totals = { searches: searches.length, searchesNoneWrong: 0, accepted: 0, acceptedWrongly: 0, rightRead: 0, rightTurnedDown: 0 };
   const rightShares: number[] = [];
   for (const { checked, answerKey } of searches) {

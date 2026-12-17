@@ -1,0 +1,806 @@
+{
+  "model": "claude-sonnet-5-5",
+  "effort": "high (adaptive thinking)",
+  "frozenAt": "2026-12-17T16:26:44.714Z",
+  "searches": {
+    "T1": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` an engineering job?",
+          "true": "The title, or for a job given by a note the note's words about it, names engineering as the function, such as VP Engineering, VP, Eng, Head of Engineering or Chief Technology Officer (CTO).",
+          "false": "The job is in another function, such as sales, marketing, customer success, product or finance.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the vice-president (VP) level?",
+          "true": "The title is VP or Vice President of a function, or Head of a function.",
+          "false": "The title is at another level, such as Director, Senior Director, SVP or a chief officer (C-level).",
+          "criterion": 3
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` a fintech company?",
+          "true": "`jobs[{i}].company_record.industry` is fintech, or a note says that company is a financial technology company.",
+          "false": "The company's industry is something else, or neither its record nor any note gives its industry.",
+          "criterion": 4
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` at the Series B funding stage?",
+          "true": "`jobs[{i}].company_record.funding_stage` is Series B, or a note says that company is at Series B.",
+          "false": "The company is at another stage, or neither its record nor any note gives its stage.",
+          "criterion": 5
+        }
+      ],
+      "record_questions": [],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a VP-level engineering job at a Series B fintech company?",
+        "true": "All hold for this one job: the title is VP or Head of Engineering; the company's record or a note says it is fintech; and its record or a note says it is at Series B.",
+        "false": "Any one of these does not hold for this job, or is not stated."
+      }
+    },
+    "T10": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` a product job?",
+          "true": "The title, or for a job given by a note the note's words about it (`jobs[{i}].note_text`), names product as the function, such as VP Product, Head of Product, Sr. Director, Product or Chief Product Officer (CPO).",
+          "false": "The job is in another function, such as engineering, sales, marketing, customer success or finance.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the vice-president (VP) level?",
+          "true": "The title (or for a job given by a note, the note's words about it) is VP or Vice President of a function, or Head of a function.",
+          "false": "The title is at another level, such as Director, Senior Director, SVP or a chief officer (C-level).",
+          "criterion": 3
+        }
+      ],
+      "record_questions": [
+        {
+          "question": "Is the person's expected pay, as the `notes` give it, below $300k a year?",
+          "true": "The newest expected pay the notes give is below 300 thousand dollars a year, such as $250k or 280. Notes often give pay in thousands without a k.",
+          "false": "The newest expected pay the notes give is 300 thousand dollars or more, or the notes give no expected pay.",
+          "criterion": 4
+        }
+      ],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a VP-level product job?",
+        "true": "Both hold for this one job: the function is product (title or, for a job given by a note, the note's words, such as VP Product or Head of Product), and the level is VP (VP, Vice President or Head of the function).",
+        "false": "Either does not hold for this job: it is in another function, or at another level such as Director, Senior Director, SVP or C-level."
+      }
+    },
+    "T11": {
+      "job_questions": [],
+      "record_questions": [
+        {
+          "question": "Do the `past_searches` show one single search for a CFO (chief financial officer) role in which the person reached the finalist stage or went further, and was not placed in that same search?",
+          "true": "One single line in `past_searches` is for a CFO search (Chief Financial Officer, or the finance chief role, as the search's own role, not the person's own job) and says the person reached the finalist stage (such as \"final round\" or \"finalist\") or a later stage, and says they were not placed in that search, whatever the reason given. All of this must hold in the same line.",
+          "false": "No single line meets all of this. For example, the CFO search stopped before the finalist stage (contacted, screened, interviewed or shortlisted only); the person was placed in the CFO search; the finalist line is for a search for another role, such as CPO, VP Finance or Controller; or the person's own job is CFO but no past search for a CFO role fits.",
+          "criterion": 1
+        }
+      ],
+      "grouped_job_question": null
+    },
+    "T12": {
+      "job_questions": [],
+      "record_questions": [
+        {
+          "question": "Does `past_searches` hold a single search for a product-function role in which the person was not placed because of location?",
+          "true": "One line of `past_searches` meets all of these: the search's role is in the product function, such as VP Product, Director of Product, Head of Product or Chief Product Officer (CPO), at any level; the person reached any stage, from contacted onward; the person was not placed in that search; and the stated reason it was not placed is location, such as the role's location or the candidate's unwillingness or inability to relocate.",
+          "false": "No single line meets all of these. The search's role is in another function, such as engineering, sales, marketing, finance or customer success; or the person was placed; or the reason given is something else, such as compensation, timing, the client choosing someone else or the candidate withdrawing; or no reason is given. Do not combine one line's role with another line's reason. The person's own job titles in `jobs` do not count.",
+          "criterion": 1
+        }
+      ],
+      "grouped_job_question": null
+    },
+    "T13": {
+      "job_questions": [],
+      "record_questions": [
+        {
+          "question": "Do `past_searches` show two or more different VP Sales searches in which the person got as far as being interviewed by the client or further?",
+          "true": "At least two separate lines in `past_searches` each meet both conditions. (1) The search's role is a VP-level sales role, such as VP Sales, VP of Sales or Head of Sales. (2) The furthest stage reached is interviewed with the client, shortlisted, finalist (final round) or placed. Reaching a later stage counts as having been interviewed. The reason for not being placed does not matter, and being placed in a search also counts.",
+          "false": "Fewer than two lines meet both conditions. This includes a person with only one such search, or with searches that stopped at contacted or screened (reached out, phone screen). It also includes searches for other levels, such as Director, Senior Director, SVP or C-level, and searches for other functions, such as marketing or product. Do not count the same search twice, and do not use the person's own job titles.",
+          "criterion": 1
+        }
+      ],
+      "grouped_job_question": null
+    },
+    "T14": {
+      "job_questions": [],
+      "record_questions": [
+        {
+          "question": "Do the `past_searches` show a search for a chief marketing officer (CMO) role in which the person reached at least the shortlist stage, was not placed, and the client chose someone else?",
+          "true": "One single line in `past_searches` meets all of these: the search's role is Chief Marketing Officer (CMO), or a title that means the same such as Chief Marketing Officer; the furthest stage reached is shortlisted, finalist or later, such as 'made the shortlist' or 'final round'; the person was not placed in that search; and the stated reason is that the client chose someone else, such as 'client went with another candidate'. A finalist counts, since going further includes being shortlisted. The stage of interviewed alone does not count.",
+          "false": "No single line meets all of these. Examples: the search was for another role, such as VP Marketing, CPO or CRO; the furthest stage was only contacted, screened or interviewed; the person was placed; or the reason for not being placed was compensation, location, timing or the candidate withdrawing, or no reason is given. Do not combine facts from different lines. The person's own jobs do not count, only the role of the search.",
+          "criterion": 1
+        }
+      ],
+      "grouped_job_question": null
+    },
+    "T15": {
+      "job_questions": [],
+      "record_questions": [
+        {
+          "question": "Do the `past_searches` show a single search for a VP Engineering role in which the person reached the final round and was not placed because of compensation?",
+          "true": "One single line in `past_searches` meets all of these: the search's role is VP of Engineering (VP Engineering, VP, Eng or Head of Engineering); the furthest stage reached is finalist (final round); and the line says the person was not placed because of compensation (pay, comp or salary). Wording varies, so \"final round\" and \"finalist\" both count. Reaching a stage beyond finalist also counts, as long as the person was not placed in that search and the reason given is compensation.",
+          "false": "No single line meets all of these. Examples: the role is another level or function (SVP Engineering, Director of Engineering, VP Product, CTO); the furthest stage is below finalist (contacted, screened, interviewed, shortlisted); the person was placed; the reason for not being placed is something else (location, timing, the client chose someone else, the candidate withdrew) or none is given; or the facts are spread across different lines. The person's own job titles in `jobs` do not count, only the role of the search.",
+          "criterion": 1
+        }
+      ],
+      "grouped_job_question": null
+    },
+    "T16": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` a sales job?",
+          "true": "The job's title, or for a job given by a note the note's words about it, names sales or revenue as the function, such as VP Sales, Head of Sales or Chief Revenue Officer (CRO).",
+          "false": "The job is in another function, such as marketing, customer success, product, engineering or finance.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the vice-president (VP) level?",
+          "true": "The title is VP or Vice President of a function, or Head of a function. For a job given by a note, the note's words about the title say this.",
+          "false": "The title is at another level, such as Director, Senior Director, SVP (Senior Vice President) or a chief officer title.",
+          "criterion": 3
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` a cybersecurity company?",
+          "true": "`jobs[{i}].company_record.industry` is cybersecurity, or a note says that company is a cybersecurity company.",
+          "false": "The company's industry is something else, or neither its record nor any note gives its industry.",
+          "criterion": 4
+        }
+      ],
+      "record_questions": [],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a VP-level sales job at a cybersecurity company?",
+        "true": "All hold for this one job: the title (or for a job given by a note, the note's words) is VP or Head of Sales; and the company's record or a note says it is a cybersecurity company.",
+        "false": "Any one of these does not hold for this job, or is not stated. A different function, a different level such as Director, SVP or C-level, or a company in another industry or with no industry given, is a no."
+      }
+    },
+    "T17": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` a finance job?",
+          "true": "The title, or for a job given by a note the note's words about it, names finance as the function, such as CFO, Chief Financial Officer, VP Finance or Head of Finance.",
+          "false": "The job is in another function, such as sales, marketing, customer success, product or engineering.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the C-level?",
+          "true": "The title, or for a job given by a note the note's words about it, is a chief officer title, such as CFO, CTO, CPO, CRO, CMO, CCO or Chief Executive Officer.",
+          "false": "The title is at another level, such as Director, Senior Director, VP, SVP or Head of a function.",
+          "criterion": 3
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` a logistics company?",
+          "true": "`jobs[{i}].company_record.industry` is logistics, or a note says that company is a logistics company.",
+          "false": "The company's industry is something else, or neither its record nor any note gives its industry.",
+          "criterion": 4
+        }
+      ],
+      "record_questions": [],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a C-level finance job (CFO) at a logistics company?",
+        "true": "All hold for this one job: the title, or for a job given by a note the note's words about it, is Chief Financial Officer (CFO) or another chief officer title for finance; and the company's record or a note says it is a logistics company.",
+        "false": "Any one of these does not hold for this job, or is not stated. A finance job below C-level, such as VP Finance or Head of Finance, is a no, as is a chief officer of another function, such as CTO or CPO."
+      }
+    },
+    "T18": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` a product job?",
+          "true": "The job's title, or for a job given by a note the note's words about it, names product as the function, such as VP Product, Head of Product, SVP Product or Chief Product Officer (CPO).",
+          "false": "The job is in another function, such as engineering, sales, marketing, customer success or finance.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the VP, SVP or C-level?",
+          "true": "The title is VP or Vice President of a function, Head of a function, Senior Vice President (SVP), or a chief officer title such as CPO, CTO or CEO.",
+          "false": "The title is at another level, such as Director, Senior Director or manager.",
+          "criterion": 3
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` an AI infrastructure company?",
+          "true": "`jobs[{i}].company_record.industry` is AI infrastructure, or a note says that company is an AI infrastructure company.",
+          "false": "The company's industry is something else, or neither its record nor any note gives its industry.",
+          "criterion": 4
+        }
+      ],
+      "record_questions": [],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a VP-, SVP- or C-level product job at an AI infrastructure company?",
+        "true": "All hold for this one job: the title (or for a job given by a note, the note's words) names product as the function, such as VP Product, Head of Product, SVP Product or CPO; the level is VP, Head of, SVP or C-level; and the company's record or a note says it is an AI infrastructure company.",
+        "false": "Any one of these does not hold for this job, or is not stated."
+      }
+    },
+    "T19": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` a marketing job?",
+          "true": "The job's title, or for a job given by a note the note's words about it, names marketing as the function, such as VP Marketing, VP, Mktg, Head of Marketing or Chief Marketing Officer (CMO).",
+          "false": "The job is in another function, such as sales, customer success, product, engineering or finance.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the vice-president (VP) level?",
+          "true": "The title is VP or Vice President of a function, or Head of a function.",
+          "false": "The title is at another level, such as Director, Senior Director, SVP or a chief officer (C-level).",
+          "criterion": 3
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` a public company?",
+          "true": "`jobs[{i}].company_record.ownership` is public, or a note says that company is publicly owned or publicly traded.",
+          "false": "The company's ownership is something else, such as venture-backed, private-equity-backed or bootstrapped, or neither its record nor any note gives its ownership.",
+          "criterion": 4
+        }
+      ],
+      "record_questions": [],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a VP-level marketing job at a public company?",
+        "true": "All hold for this one job: the title (or for a job given by a note, the note's words) is VP or Head of Marketing; and the company's record or a note says its ownership is public.",
+        "false": "Any one of these does not hold for this job, or is not stated."
+      }
+    },
+    "T2": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` a marketing job?",
+          "true": "The job's title, or for a job given by a note the note's words about it, names marketing as the function, such as VP Marketing, VP Mktg, Head of Marketing, Director of Marketing or Chief Marketing Officer (CMO).",
+          "false": "The job is in another function, such as sales, customer success, product, engineering or finance.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the Director, Senior Director, VP, SVP or C-level level?",
+          "true": "The title is Director, Senior Director (Sr. Director), VP or Vice President, SVP or Senior Vice President, Head of a function, or a chief officer title such as CMO.",
+          "false": "The title is at another level, such as manager, senior manager, specialist, coordinator or individual contributor.",
+          "criterion": 3
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` a healthtech company?",
+          "true": "`jobs[{i}].company_record.industry` is healthtech, or a note says that company is a health technology company.",
+          "false": "The company's industry is something else, or neither its record nor any note gives its industry.",
+          "criterion": 4
+        }
+      ],
+      "record_questions": [],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a marketing job at the Director, Senior Director, VP, SVP or C-level level at a healthtech company?",
+        "true": "All hold for this one job: the title (or for a job given by a note, the note's words) names marketing as the function, such as VP Marketing, Head of Marketing, Director of Marketing or CMO; the level is Director, Senior Director, VP, SVP, Head of, or C-level; and the company's record or a note says it is healthtech.",
+        "false": "Any one of these does not hold for this job, or is not stated."
+      }
+    },
+    "T20": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` a customer success job?",
+          "true": "The title, or for a job given by a note the note's words about it, names customer success as the function, such as VP Customer Success, Head of Customer Success, VP, CS or Chief Customer Officer (CCO).",
+          "false": "The job is in another function, such as sales, marketing, product, engineering or finance.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the VP, SVP or C-level?",
+          "true": "The title is VP, Vice President, Head of a function, Senior Vice President (SVP), or a chief officer title such as Chief Customer Officer (CCO). For a job given by a note, the note's words about the job show this level.",
+          "false": "The title is at another level, such as Director, Senior Director or manager.",
+          "criterion": 3
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` a fintech company?",
+          "true": "`jobs[{i}].company_record.industry` is fintech, or a note says that company is a financial technology company.",
+          "false": "The company's industry is something else, or neither its record nor any note gives its industry.",
+          "criterion": 4
+        }
+      ],
+      "record_questions": [],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a VP-, SVP- or C-level customer success job at a fintech company?",
+        "true": "All hold for this one job: the title (or for a job given by a note, the note's words about it) is VP, Head of, SVP of Customer Success or Chief Customer Officer; and the company's record or a note says it is fintech.",
+        "false": "Any one of these does not hold for this job, or is not stated."
+      }
+    },
+    "T21": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` an engineering job?",
+          "true": "The title, or for a job given by a note the note's words about it, names engineering as the function, such as VP Engineering, Head of Engineering, SVP Engineering or Chief Technology Officer (CTO).",
+          "false": "The job is in another function, such as sales, marketing, product, customer success or finance.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the VP or SVP level?",
+          "true": "The title is VP, Vice President, Head of a function, or Senior Vice President (SVP).",
+          "false": "The title is at another level, such as Director, Senior Director or a chief officer (C-level) title.",
+          "criterion": 3
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` a devtools company?",
+          "true": "`jobs[{i}].company_record.industry` is devtools, or a note says that company makes developer tools.",
+          "false": "The company's industry is something else, or neither its record nor any note gives its industry.",
+          "criterion": 4
+        }
+      ],
+      "record_questions": [],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a VP- or SVP-level engineering job at a devtools company?",
+        "true": "All hold for this one job: the title is VP, Head of or SVP of Engineering; and the company's record or a note says it is devtools.",
+        "false": "Any one of these does not hold for this job, or is not stated."
+      }
+    },
+    "T22": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` a customer success job?",
+          "true": "The job's title, or for a job given by a note the note's words about it, names customer success as the function, such as VP Customer Success, VP, CS, Head of Customer Success or Chief Customer Officer (CCO).",
+          "false": "The job is in another function, such as sales, marketing, product, engineering or finance.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the vice-president (VP) level?",
+          "true": "The title is VP or Vice President of a function, or Head of a function. For a job given by a note, the note's words about the title count.",
+          "false": "The title is at another level, such as Director, Senior Director, SVP (Senior Vice President) or a chief officer title (C-level).",
+          "criterion": 3
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` an HR tech company?",
+          "true": "`jobs[{i}].company_record.industry` is HR tech, or a note says that company is a human resources technology company.",
+          "false": "The company's industry is something else, or neither its record nor any note gives its industry.",
+          "criterion": 4
+        }
+      ],
+      "record_questions": [],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a VP-level customer success job at an HR tech company?",
+        "true": "All hold for this one job: the title is VP or Head of Customer Success (for a job given by a note, the note's words about it); and the company's record or a note says it is HR tech.",
+        "false": "Any one of these does not hold for this job, or is not stated. A different function, a different level (such as Director, SVP or C-level) or a company in another industry makes it no."
+      }
+    },
+    "T23": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` a sales job?",
+          "true": "The job's title, or for a job given by a note the note's words about it, names sales or revenue as the function, such as VP Sales, Head of Sales, Sales Director or Chief Revenue Officer (CRO).",
+          "false": "The job is in another function, such as marketing, customer success, product, engineering or finance.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the C-level?",
+          "true": "The title, or for a job given by a note the note's words about it, is a chief officer title, such as Chief Revenue Officer (CRO), Chief Executive Officer or Chief Product Officer.",
+          "false": "The title is at another level, such as Director, Senior Director, VP, SVP or Head of a function.",
+          "criterion": 3
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` an e-commerce company?",
+          "true": "`jobs[{i}].company_record.industry` is e-commerce, or a note says that company is an e-commerce or online retail company.",
+          "false": "The company's industry is something else, or neither its record nor any note gives its industry.",
+          "criterion": 4
+        }
+      ],
+      "record_questions": [],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a C-level sales job (a Chief Revenue Officer) at an e-commerce company?",
+        "true": "All hold for this one job: the title, or for a job given by a note the note's words about it, is a chief officer title in sales or revenue, such as Chief Revenue Officer (CRO); and the company's record or a note says it is an e-commerce company.",
+        "false": "Any one of these does not hold for this job, or is not stated."
+      }
+    },
+    "T24": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` a finance job?",
+          "true": "The job's title, or for a job given by a note the note's words about it, names finance as the function, such as VP Finance, Head of Finance or Chief Financial Officer (CFO).",
+          "false": "The job is in another function, such as sales, marketing, product, engineering or customer success.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the VP or SVP level?",
+          "true": "The title is VP, Vice President, Head of a function, or Senior Vice President (SVP).",
+          "false": "The title is at another level, such as Director, Senior Director or a chief officer (C-level).",
+          "criterion": 3
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` a healthtech company?",
+          "true": "`jobs[{i}].company_record.industry` is healthtech, or a note says that company is a health technology company.",
+          "false": "The company's industry is something else, or neither its record nor any note gives its industry.",
+          "criterion": 4
+        }
+      ],
+      "record_questions": [],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a VP- or SVP-level finance job at a healthtech company?",
+        "true": "All hold for this one job: the title is VP, Head of or SVP of Finance; and the company's record or a note says it is healthtech.",
+        "false": "Any one of these does not hold for this job, or is not stated."
+      }
+    },
+    "T25": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` a product job?",
+          "true": "The job's title, or for a job given by a note the note's words about it (`jobs[{i}].note_text`), names product as the function, such as VP Product, Head of Product, Director of Product or Chief Product Officer (CPO).",
+          "false": "The job is in another function, such as engineering, sales, marketing, customer success or finance.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the C-level, as a chief officer?",
+          "true": "The title, or for a job given by a note the note's words about it (`jobs[{i}].note_text`), is a chief officer title, such as Chief Product Officer (CPO), Chief Technology Officer or Chief Revenue Officer.",
+          "false": "The title is at another level, such as Director, Senior Director, VP, SVP or Head of a function.",
+          "criterion": 3
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` a cybersecurity company?",
+          "true": "`jobs[{i}].company_record.industry` is cybersecurity, or a note (including `jobs[{i}].notes_naming_company`) says that company is a cybersecurity company.",
+          "false": "The company's industry is something else, or neither its record nor any note gives its industry.",
+          "criterion": 4
+        }
+      ],
+      "record_questions": [],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a C-level product job (chief product officer) at a cybersecurity company?",
+        "true": "All hold for this one job: the title, or for a job given by a note the note's words about it, is a chief product officer (CPO) title; and the company's record or a note says it is a cybersecurity company.",
+        "false": "Any one of these does not hold for this job, or is not stated."
+      }
+    },
+    "T26": {
+      "job_questions": [
+        {
+          "question": "Is the company of `jobs[{i}]` private-equity-backed?",
+          "true": "`jobs[{i}].company_record.ownership` is private-equity-backed (PE-backed), or a note naming that company, such as one in `jobs[{i}].notes_naming_company`, says it is owned or backed by private equity.",
+          "false": "The company's ownership is something else, such as venture-backed, public or bootstrapped, or neither its record nor any note gives its ownership.",
+          "criterion": 1
+        },
+        {
+          "question": "Does the company of `jobs[{i}]` have annual revenue in the $50-100M band?",
+          "true": "`jobs[{i}].company_record.revenue` is $50-100M, or a note naming that company, such as one in `jobs[{i}].notes_naming_company`, gives a yearly revenue figure that falls from $50 million up to $100 million.",
+          "false": "The company's revenue is in another band, or neither its record nor any note gives its revenue.",
+          "criterion": 2
+        }
+      ],
+      "record_questions": [
+        {
+          "question": "Do the `past_searches` show the person was interviewed, or got further, in a past search of the firm in which they were not placed?",
+          "true": "At least one line in `past_searches` shows the person reached the interviewed stage or a later stage (interviewed with client, made the shortlist, shortlisted, finalist, final round), and that same search was not placed. The role and client of the search do not matter.",
+          "false": "No past search line reaches interviewed or beyond while not placed. Lines showing only contacted or screened stages (reached out, phone screen done), lines marked PLACED, and a person with no past searches all count as no.",
+          "criterion": 3
+        }
+      ],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a job at a private-equity-backed company with $50-100M revenue?",
+        "true": "Both hold for this one job: the company's record or a note naming it says it is private-equity-backed (PE-backed); and its record or a note naming it gives its revenue as $50-100M, meaning a yearly figure of $50 million up to $100 million.",
+        "false": "Either does not hold for this job, or is not stated."
+      }
+    },
+    "T27": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` a finance job?",
+          "true": "The title, or for a job given by a note the note's words about it, names finance as the function, such as VP Finance, Head of Finance, SVP Finance or Chief Financial Officer (CFO).",
+          "false": "The job is in another function, such as sales, marketing, product, engineering or customer success.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the VP, SVP or C-level?",
+          "true": "The title is VP, Vice President, Head of a function, Senior Vice President (SVP), or a chief officer title such as CFO.",
+          "false": "The title is at another level, such as Director or Senior Director, or no level can be told.",
+          "criterion": 3
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` bootstrapped?",
+          "true": "`jobs[{i}].company_record.ownership` is bootstrapped, or a note says that company is bootstrapped.",
+          "false": "The company's ownership is something else, such as venture-backed, private-equity-backed or public, or neither its record nor any note gives its ownership.",
+          "criterion": 4
+        }
+      ],
+      "record_questions": [
+        {
+          "question": "Do the `past_searches` show the person reached the shortlisted stage or a later stage in at least one past search?",
+          "true": "At least one past search line shows the person was shortlisted or went further, such as made the shortlist, final round (finalist) or placed. Reaching a later stage counts, since a finalist was also shortlisted. Whether they were placed in that search does not matter.",
+          "false": "No past search line shows the person got past the interview stage to the shortlist or beyond; the furthest stage in every line is contacted, screened or interviewed, or there are no past searches.",
+          "criterion": 5
+        }
+      ],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a VP-, SVP- or C-level finance job at a bootstrapped company?",
+        "true": "All hold for this one job: the title (or a note's words about it) is a finance job at VP, Head of, SVP or chief (CFO) level; and the company's record or a note says it is bootstrapped.",
+        "false": "Any one of these does not hold for this job, or is not stated."
+      }
+    },
+    "T28": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` a sales job?",
+          "true": "The title, or for a job given by a note the note's words about it, names sales or revenue as the function, such as VP Sales, Head of Sales or Chief Revenue Officer (CRO).",
+          "false": "The job is in another function, such as marketing, customer success, product, engineering or finance.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the vice-president (VP) level?",
+          "true": "The title is VP or Vice President of a function, or Head of a function.",
+          "false": "The title is at another level, such as Director, Senior Director, SVP or a chief officer (C-level).",
+          "criterion": 3
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` at the Series C funding stage?",
+          "true": "`jobs[{i}].company_record.funding_stage` is Series C, or a note says that company is at Series C.",
+          "false": "The company is at another stage, or neither its record nor any note gives its stage.",
+          "criterion": 4
+        },
+        {
+          "question": "Does the company of `jobs[{i}]` have a head count of 200 to 500 people?",
+          "true": "`jobs[{i}].company_record.head_count` is the 200 to 500 people band, or a note says that company has a head count in that band.",
+          "false": "The company's head count is in another band, or neither its record nor any note gives its head count.",
+          "criterion": 5
+        }
+      ],
+      "record_questions": [],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a VP-level sales job at a Series C company with 200 to 500 people?",
+        "true": "All hold for this one job: the title is VP or Head of Sales (or the note's words about the job say so); the company's record or a note says it is at Series C; and its record or a note says its head count is 200 to 500 people.",
+        "false": "Any one of these does not hold for this job, or is not stated."
+      }
+    },
+    "T29": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` an engineering job?",
+          "true": "The title, or for a job given by a note the note's words about it, names engineering as the function, such as VP Engineering, VP, Eng, Head of Engineering, SVP Engineering or Chief Technology Officer (CTO).",
+          "false": "The job is in another function, such as sales, marketing, product, customer success or finance.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the VP, SVP or C-level?",
+          "true": "The title is VP or Vice President of a function, Head of a function, Senior Vice President (SVP), or a chief officer title such as CTO. For a job given by a note, the note's words about the title are used.",
+          "false": "The title is at another level, such as Director or Senior Director.",
+          "criterion": 3
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` a healthtech company?",
+          "true": "`jobs[{i}].company_record.industry` is healthtech, or a note says that company is a health technology company.",
+          "false": "The company's industry is something else, or neither its record nor any note gives its industry.",
+          "criterion": 4
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` private-equity-backed?",
+          "true": "`jobs[{i}].company_record.ownership` is private-equity-backed (PE-backed), or a note says that company is backed by private equity.",
+          "false": "The company has another ownership, such as venture-backed, public or bootstrapped, or neither its record nor any note gives its ownership.",
+          "criterion": 5
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` headquartered in Boston?",
+          "true": "`jobs[{i}].company_record.headquarters` is Boston, or a note says that company is headquartered in Boston.",
+          "false": "The company is headquartered elsewhere, or neither its record nor any note gives its headquarters.",
+          "criterion": 6
+        }
+      ],
+      "record_questions": [],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a VP-, SVP- or C-level engineering job at a PE-backed healthtech company headquartered in Boston?",
+        "true": "All hold for this one job: the title is engineering at the VP, Head of, SVP or C-level (such as CTO); the company's record or a note says it is healthtech; its record or a note says it is private-equity-backed; and its record or a note says it is headquartered in Boston.",
+        "false": "Any one of these does not hold for this job, or is not stated."
+      }
+    },
+    "T3": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` a finance job?",
+          "true": "The job's title, or for a job given by a note the note's words about it, names finance as the function, such as VP Finance, Head of Finance, Finance Director or Chief Financial Officer (CFO).",
+          "false": "The job is in another function, such as sales, marketing, customer success, product or engineering.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the C-level?",
+          "true": "The title is a chief officer title, such as Chief Financial Officer (CFO), Chief Technology Officer or Chief Executive Officer, in the job's title or, for a job given by a note, in the note's words about it.",
+          "false": "The title is at another level, such as Director, Senior Director, VP, SVP or Head of a function.",
+          "criterion": 3
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` an e-commerce company?",
+          "true": "`jobs[{i}].company_record.industry` is e-commerce, or a note says that company is an e-commerce or online retail company.",
+          "false": "The company's industry is something else, or neither its record nor any note gives its industry.",
+          "criterion": 4
+        }
+      ],
+      "record_questions": [],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a C-level finance job, such as CFO, at an e-commerce company?",
+        "true": "All hold for this one job: the title is a chief finance officer title, such as CFO or Chief Financial Officer (for a job given by a note, the note's words about it say so); and the company's record or a note says it is an e-commerce company.",
+        "false": "Any one of these does not hold for this job, or is not stated."
+      }
+    },
+    "T30": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` a product job?",
+          "true": "The job's title, or for a job given by a note the note's words about it, names product as the function, such as VP Product, Head of Product, SVP Product or Chief Product Officer (CPO).",
+          "false": "The job is in another function, such as engineering, sales, marketing, customer success or finance.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the VP, SVP or C-level?",
+          "true": "The title is VP or Vice President, Head of a function, Senior Vice President (SVP), or a chief officer title such as CPO.",
+          "false": "The title is at another level, such as Director or Senior Director.",
+          "criterion": 3
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` a public company?",
+          "true": "`jobs[{i}].company_record.ownership` is public, or a note says that company is publicly owned or publicly traded.",
+          "false": "The company is venture-backed, private-equity-backed or bootstrapped, or neither its record nor any note says it is public.",
+          "criterion": 4
+        },
+        {
+          "question": "Does the company of `jobs[{i}]` have revenue over $500M?",
+          "true": "`jobs[{i}].company_record.revenue` is over $500M, or a note (including `jobs[{i}].notes_naming_company`) says that company's yearly revenue is over $500 million.",
+          "false": "The company's revenue is in a lower band, or neither its record nor any note gives its revenue.",
+          "criterion": 5
+        }
+      ],
+      "record_questions": [
+        {
+          "question": "Do the `past_searches` show the person reached the screened stage or any later stage in at least one of the firm's past searches?",
+          "true": "At least one line in `past_searches` shows the person was screened or went further: phone screen or screening call done, interviewed with client, made the shortlist, final round (finalist), or placed. The outcome does not matter, so a person who was not placed or who pulled out after a screen still counts.",
+          "false": "No line shows the person got beyond being contacted or reached out to, or `past_searches` is empty.",
+          "criterion": 6
+        }
+      ],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a VP-, SVP- or C-level product job at a public company with over $500M revenue?",
+        "true": "All hold for this one job: the title is VP, Head of, SVP or chief (CPO) of Product; the company's record or a note says it is public; and the company's record or a note says its revenue is over $500M.",
+        "false": "Any one of these does not hold for this job, or is not stated."
+      }
+    },
+    "T4": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` a product job?",
+          "true": "The job's title, or for a job given by a note the note's words about it, names product as the function, such as Director of Product, Senior Director, Product, Head of Product or Chief Product Officer (CPO).",
+          "false": "The job is in another function, such as engineering, sales, marketing, customer success or finance.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the Director or Senior Director level?",
+          "true": "The title is Director or Senior Director (Sr. Director) of a function.",
+          "false": "The title is at another level, such as VP, SVP, Head of a function, C-level, manager or individual contributor.",
+          "criterion": 3
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` a cybersecurity company?",
+          "true": "`jobs[{i}].company_record.industry` is cybersecurity, or a note says that company is a cybersecurity company.",
+          "false": "The company's industry is something else, or neither its record nor any note gives its industry.",
+          "criterion": 5
+        }
+      ],
+      "record_questions": [],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a Director- or Senior Director-level product job at a cybersecurity company?",
+        "true": "All hold for this one job: the title (or, for a job given by a note, the note's words) names product as the function; the level is Director or Senior Director; and the company's record or a note says it is a cybersecurity company.",
+        "false": "Any one of these does not hold for this job, or is not stated."
+      }
+    },
+    "T5": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` a sales job?",
+          "true": "The job's title, or for a job given by a note the note's words about it, names sales or revenue as the function, such as VP Sales, Head of Sales or Chief Revenue Officer (CRO).",
+          "false": "The job is in another function, such as marketing, customer success, product, engineering or finance.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the vice-president (VP) level?",
+          "true": "The title is VP or Vice President of a function, or Head of a function.",
+          "false": "The title is at another level, such as Director, Senior Director, SVP or a chief officer (C-level) title.",
+          "criterion": 3
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` a logistics company?",
+          "true": "`jobs[{i}].company_record.industry` is logistics, or a note says that company is a logistics company.",
+          "false": "The company's industry is something else, or neither its record nor any note gives its industry.",
+          "criterion": 4
+        },
+        {
+          "question": "Is the company of `jobs[{i}]` private-equity-backed?",
+          "true": "`jobs[{i}].company_record.ownership` is private-equity-backed (PE-backed), or a note says that company is backed by private equity.",
+          "false": "The company has another ownership, such as venture-backed, public or bootstrapped, or neither its record nor any note gives its ownership.",
+          "criterion": 5
+        }
+      ],
+      "record_questions": [],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a VP-level sales job at a PE-backed logistics company?",
+        "true": "All hold for this one job: the title (or the note's words for a job given by a note) is VP or Head of Sales; the company's record or a note says it is a logistics company; and its record or a note says it is private-equity-backed.",
+        "false": "Any one of these does not hold for this job, or is not stated."
+      }
+    },
+    "T6": {
+      "job_questions": [],
+      "record_questions": [
+        {
+          "question": "Do the `notes` say the person would move to London?",
+          "true": "A note says the person would relocate or move to London, or names London among places they would move to. A later note that only says they are happy where they are, or not looking now, does not take this back.",
+          "false": "No note says they would move to London. Living in London already, as `location` may show, is not moving there. Willingness to move to other places, such as Tel Aviv, does not count.",
+          "criterion": 1
+        }
+      ],
+      "grouped_job_question": null
+    },
+    "T7": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` a finance job?",
+          "true": "The job's title, or for a job given by a note the note's words about it, names finance as the function, such as VP Finance, Head of Finance, Finance Director or Chief Financial Officer (CFO).",
+          "false": "The job is in another function, such as sales, marketing, customer success, product or engineering.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the C-level?",
+          "true": "The title is a chief officer title, such as Chief Financial Officer (CFO), Chief Executive Officer or Chief Product Officer, as the title or, for a job given by a note, the note's words about it show.",
+          "false": "The title is at another level, such as Director, Senior Director, VP, SVP or Head of a function.",
+          "criterion": 3
+        }
+      ],
+      "record_questions": [
+        {
+          "question": "Do the `notes` show the person is actively looking for a new job right now?",
+          "true": "The newest note that speaks of how actively they are looking says they are actively looking, such as actively searching, urgently looking or hunting for a new role.",
+          "false": "The newest note on this says they are open to offers but not searching, are settled or happy where they are, or not looking at all; or no note says how actively they are looking.",
+          "criterion": 4
+        }
+      ],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a C-level finance job?",
+        "true": "Both hold for this one job: the title, or for a job given by a note the note's words about it, names finance as the function, and the title is a chief officer title such as Chief Financial Officer (CFO).",
+        "false": "Either does not hold for this job, or is not stated."
+      }
+    },
+    "T8": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` a marketing job?",
+          "true": "The job's title, or for a job given by a note the note's words about it, names marketing as the function, such as VP Marketing, VP, Mktg, Head of Marketing or Chief Marketing Officer (CMO).",
+          "false": "The job is in another function, such as sales, customer success, product, engineering or finance.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the vice-president (VP) level?",
+          "true": "The title is VP or Vice President of a function, or Head of a function.",
+          "false": "The title is at another level, such as Director, Senior Director, SVP or a chief officer (C-level).",
+          "criterion": 3
+        }
+      ],
+      "record_questions": [
+        {
+          "question": "Do the `notes` say the person wants a chief marketing officer (CMO) job next?",
+          "true": "The newest note that speaks of the job the person wants next says they want a CMO or Chief Marketing Officer role, or a C-level marketing role.",
+          "false": "No note says they want a C-level marketing job next, or the newest note about the job they want next names a different function or level. A job they already hold, such as a current CMO title, does not count as a job they want next.",
+          "criterion": 4
+        }
+      ],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a VP-level marketing job?",
+        "true": "Both hold for this one job: the title, or for a job given by a note the note's words about it, names marketing as the function, such as VP Marketing, VP, Mktg or Head of Marketing; and the level is VP or Head of the function.",
+        "false": "Either does not hold for this job, such as a marketing job at another level (Director, SVP, C-level) or a VP job in another function."
+      }
+    },
+    "T9": {
+      "job_questions": [
+        {
+          "question": "Is `jobs[{i}]` an engineering job?",
+          "true": "The title, or for a job given by a note the note's words about it, names engineering as the function, such as VP Engineering, Head of Engineering, SVP Engineering or Chief Technology Officer (CTO).",
+          "false": "The job is in another function, such as sales, marketing, product, customer success or finance.",
+          "criterion": 2
+        },
+        {
+          "question": "Is `jobs[{i}]` at the VP, SVP or C-level level?",
+          "true": "The title is VP or Vice President of a function, Head of a function, Senior Vice President (SVP), or a chief officer title such as CTO, CPO or CFO.",
+          "false": "The title is at another level, such as Director or Senior Director.",
+          "criterion": 3
+        }
+      ],
+      "record_questions": [
+        {
+          "question": "Do the `notes` say the person would move to Berlin?",
+          "true": "A note says the person would relocate or move to Berlin, or names Berlin among places they would move to. A later note that only says they are happy where they are or not looking does not take this back.",
+          "false": "No note says they would move to Berlin. Living in Berlin already, as `location` may show, is not moving there.",
+          "criterion": 4
+        }
+      ],
+      "grouped_job_question": {
+        "question": "Is `jobs[{i}]` a VP-, SVP- or C-level engineering job?",
+        "true": "Both hold for this one job: the title (or for a job given by a note, the note's words about it) names engineering as the function, such as VP Engineering, Head of Engineering, SVP Engineering or CTO; and the level is VP, Head of a function, SVP or a chief officer (C-level).",
+        "false": "Either does not hold for this job, such as a job in another function or at Director or Senior Director level."
+      }
+    }
+  }
+}

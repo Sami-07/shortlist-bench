@@ -41,7 +41,7 @@ export const CHECK_SETTINGS = {
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 // Structured outputs add a system prompt of their own, of unpublished size, to every request.
-const SCHEMA_PROMPT_ALLOWANCE = 2_000;
+export const SCHEMA_PROMPT_ALLOWANCE = 2_000;
 const CALL_TIMEOUT_MS = 120_000;
 const MAX_RETRIES = 6;
 // Live checks of one search run this many at a time unless the caller says otherwise. The account

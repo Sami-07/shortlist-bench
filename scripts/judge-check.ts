@@ -2,16 +2,15 @@ import nextEnv from "@next/env";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { BRIEFS } from "../src/lib/briefs";
 import { batchCheck } from "../src/lib/criteria-batch";
 import { CHECK_SETTINGS, checkRequest, maxCheckCostUsd, type PersonCheck } from "../src/lib/criteria-check";
 import { connectDatabase, type PipelineDatabase } from "../src/lib/db";
 import { readDatabaseUrl, readProviderEnv } from "../src/lib/env";
-import { generateFirm } from "../src/lib/firm";
 import { JUDGE_HIVE_MAX_TOKENS, JUDGE_HIVE_THINKING, judgeHivePrompt, judgeWithHive } from "../src/lib/judge-hive";
-import { drawJudgeCases, type JudgeCase } from "../src/lib/judge-pairs";
+import { readJudgeCases, type JudgeCase } from "../src/lib/judge-pairs";
 import {
   compareJudges,
+  JEV_CHECK_CAVEATS,
   JUDGE_CHECK_CAVEATS,
   JUDGE_CHECK_MEANING,
   JudgedPair,
@@ -39,15 +38,15 @@ const USAGE =
   "       pnpm judge --store\n" +
   "  --plan    prints the pairs, how true and false ones balance, and the most each judge can cost, at no cost\n" +
   "  --judge   runs one judge on every pair, or with --trial on N calls only, spending at most --budget dollars\n" +
-  "  --store   scores the three full runs against each other and saves them to bench.judge_check";
+  "  --store   scores the three full runs and Jev's (pnpm jev --score) against each other and saves them to bench.judge_check";
 
-// People drawn for each kind of near-miss in each search (see drawJudgeCases).
-const PER_KIND = 2;
 const FOLDER = ".checks/judge";
 // Below Hive's limit of 5 a second, which other jobs on the same key share.
 const HIVE_REQUESTS_PER_SECOND = 4;
 const HIVE_CONCURRENCY = 16;
 const JUDGES = ["haiku", "sonnet", "deepseek"] as const;
+// The judges --store compares: these three, and Jev, whose run pnpm jev --score saves here (docs/jev-check.md).
+const STORED = [...JUDGES, "jev"] as const;
 
 // A judge's run as saved on disk: what is stored for the site, less the comparisons, and its pairs.
 const JudgeRun = StoredJudge.omit({ comparisons: true }).extend({ pairs: z.array(JudgedPair) });
@@ -71,15 +70,7 @@ const owner = connectDatabase(ownerUrl.value);
 const pipeline = connectDatabase<PipelineDatabase>(pipelineUrl.value);
 
 try {
-  const stored = await owner.selectFrom("hidden.firm").select(["seed", "people"]).executeTakeFirstOrThrow();
-  const firm = generateFirm({ seed: stored.seed, size: stored.people, briefs: BRIEFS });
-  const noteRows = await owner.selectFrom("visible.chunk").select(["person_id", "note_seq"]).where("kind", "=", "note").execute();
-  const storedNotes = new Map<number, Set<number>>();
-  for (const row of noteRows) {
-    if (row.note_seq === null) continue;
-    storedNotes.set(row.person_id, (storedNotes.get(row.person_id) ?? new Set<number>()).add(row.note_seq));
-  }
-  const cases = drawJudgeCases(JUDGE_SEARCHES, firm, storedNotes, PER_KIND);
+  const { firm, cases } = await readJudgeCases(owner);
   const searchOf = (judgeCase: JudgeCase) => {
     const search = JUDGE_SEARCHES.find((known) => known.id === judgeCase.searchId);
     if (!search) throw new Error(`Search ${judgeCase.searchId} is unknown`);
@@ -137,9 +128,10 @@ try {
     // saved before either changed need not be run again.
     const SavedRun = JudgeRun.omit({ score: true, meaning: true, caveats: true });
     const runs = await Promise.all(
-      JUDGES.map(async (name) => {
+      STORED.map(async (name) => {
         const saved = SavedRun.parse(JSON.parse(await readFile(`${FOLDER}/judge-${name}.json`, "utf8")));
-        return { ...saved, score: scoreJudge(saved.pairs), meaning: JUDGE_CHECK_MEANING, caveats: JUDGE_CHECK_CAVEATS };
+        const caveats = name === "jev" ? JEV_CHECK_CAVEATS : JUDGE_CHECK_CAVEATS;
+        return { ...saved, score: scoreJudge(saved.pairs), meaning: JUDGE_CHECK_MEANING, caveats };
       }),
     );
     const judges = runs.map((run) => ({

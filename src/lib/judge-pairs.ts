@@ -1,7 +1,10 @@
+import type { Kysely } from "kysely";
+import { BRIEFS } from "./briefs";
 import { criteriaTruth, seatMeets, truthFacts } from "./criteria-truth";
-import type { Firm } from "./firm";
+import type { Database } from "./db";
+import { generateFirm, type Firm } from "./firm";
 import type { Criterion } from "./funnel-criteria";
-import type { JudgeSearch } from "./judge-searches";
+import { JUDGE_SEARCHES, type JudgeSearch } from "./judge-searches";
 import { factCode } from "./note-plan";
 import { randomFor, shuffle } from "./random";
 
@@ -115,4 +118,21 @@ export function drawJudgeCases(searches: JudgeSearch[], firm: Firm, storedNotes:
     }
   }
   return cases;
+}
+
+// People drawn for each kind of near-miss in each search (see drawJudgeCases).
+const PER_KIND = 2;
+
+// The judge check's calls, the same for every judge: the stored firm made again from its seed, and
+// the people drawn from it, given which of their planned notes are stored.
+export async function readJudgeCases(owner: Kysely<Database>): Promise<{ firm: Firm; cases: JudgeCase[] }> {
+  const stored = await owner.selectFrom("hidden.firm").select(["seed", "people"]).executeTakeFirstOrThrow();
+  const firm = generateFirm({ seed: stored.seed, size: stored.people, briefs: BRIEFS });
+  const noteRows = await owner.selectFrom("visible.chunk").select(["person_id", "note_seq"]).where("kind", "=", "note").execute();
+  const storedNotes = new Map<number, Set<number>>();
+  for (const row of noteRows) {
+    if (row.note_seq === null) continue;
+    storedNotes.set(row.person_id, (storedNotes.get(row.person_id) ?? new Set<number>()).add(row.note_seq));
+  }
+  return { firm, cases: drawJudgeCases(JUDGE_SEARCHES, firm, storedNotes, PER_KIND) };
 }
