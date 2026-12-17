@@ -53,7 +53,7 @@ describe("the Method page's stored results", () => {
     expect(html).toContain("People the sweep never read count as not passing");
     expect(html).toContain("Not measured");
     expect(html).toContain("Claude Haiku 5.5");
-    expect(html).toContain("90% (79% to 96%)");
+    expect(html.replace(/<[^>]*>/g, "|")).toContain("90%|79% to 96%");
     expect(html).toContain("2 of 80");
     expect(html).toContain("2 of 50");
     expect(html).toContain("counts as wrong");

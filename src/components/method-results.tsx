@@ -85,8 +85,19 @@ function Reviews({ run, reviews }: { run: MethodRun; reviews: ReviewComparison }
   );
 }
 
-const share = (rate: Rate) =>
-  rate.value === null ? "None" : `${formatPercent(rate.value)} (${formatPercent(rate.low ?? rate.value)} to ${formatPercent(rate.high ?? rate.value)})`;
+// A rate as its share, or as count of total, with its interval below.
+function RateCell({ rate, counted = false }: { rate: Rate; counted?: boolean }) {
+  return (
+    <td className={cell}>
+      {counted ? `${count(rate.count)} of ${count(rate.of)}` : rate.value === null ? "None" : formatPercent(rate.value)}
+      {rate.low !== null && rate.high !== null && (
+        <span className="block text-xs whitespace-nowrap text-muted-foreground">
+          {formatPercent(rate.low)} to {formatPercent(rate.high)}
+        </span>
+      )}
+    </td>
+  );
+}
 const pValue = (p: number) => (p < 0.001 ? "p < 0.001" : `p = ${p.toPrecision(2)}`);
 
 function Judges({ judges }: { judges: StoredJudge[] }) {
@@ -106,24 +117,17 @@ function Judges({ judges }: { judges: StoredJudge[] }) {
         Apart from any search, each model judged the same people against criteria whose truth the hidden facts give,
         with the criteria check&apos;s own prompt. Each share has its 95% interval.
       </p>
-      <Table label="Judge check" head={["Model", "Accuracy", "Near-misses let through", "False passes", "False fails", "No verdict", "Run"]}>
+      <Table label="Judge check" wide head={["Model", "Accuracy", "Near-misses let through", "False passes", "False fails", "No verdict", "Run"]}>
         {judges.map(({ judge, model, thinking, score, latencyMs }) => (
           <tr key={judge} className="border-b">
             <th scope="row" className={firstCell}>
               {modelName(model)}
               <span className="block text-xs font-normal text-muted-foreground">{thinking}</span>
             </th>
-            <td className={cell}>{share(score.accuracy)}</td>
-            <td className={cell}>
-              {count(score.nearMissesLetThrough.count)} of {count(score.nearMissesLetThrough.of)}
-              {score.nearMissesLetThrough.low !== null && score.nearMissesLetThrough.high !== null && (
-                <span className="block text-xs text-muted-foreground">
-                  {formatPercent(score.nearMissesLetThrough.low)} to {formatPercent(score.nearMissesLetThrough.high)}
-                </span>
-              )}
-            </td>
-            <td className={cell}>{share(score.falsePass)}</td>
-            <td className={cell}>{share(score.falseFail)}</td>
+            <RateCell rate={score.accuracy} />
+            <RateCell rate={score.nearMissesLetThrough} counted />
+            <RateCell rate={score.falsePass} />
+            <RateCell rate={score.falseFail} />
             <td className={cell}>
               {count(score.noVerdict)} of {count(score.pairs)}
             </td>
@@ -154,10 +158,11 @@ function Judges({ judges }: { judges: StoredJudge[] }) {
 const cell = "py-3 pl-4 text-right";
 const firstCell = "sticky left-0 bg-background py-3 pr-4 text-left font-medium";
 
-function Table({ label, head, children }: { label: string; head: string[]; children: ReactNode }) {
+// A wide table keeps a minimum width and scrolls on a phone; the others fit the screen.
+function Table({ label, head, wide = false, children }: { label: string; head: string[]; wide?: boolean; children: ReactNode }) {
   return (
     <ScrollBox label={label}>
-      <table className="w-full min-w-[36rem] text-sm">
+      <table className={`w-full text-sm ${wide ? "min-w-[40rem]" : ""}`}>
         <caption className="sr-only">{label}</caption>
         <thead className="border-b text-muted-foreground">
           <tr>

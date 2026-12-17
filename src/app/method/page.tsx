@@ -169,7 +169,7 @@ export default function MethodPage() {
           {BRIEFS.length} answer keys person by person. Each family is built to break a different way of searching:
         </p>
         <ScrollBox label="Briefs by family">
-          <table className="w-full min-w-[32rem] text-left text-sm">
+          <table className="w-full text-left text-sm">
             <caption className="sr-only">Briefs by family, in the dev and test sets</caption>
             <thead className="border-b text-muted-foreground">
               <tr>
@@ -288,7 +288,7 @@ export default function MethodPage() {
           person&apos;s score but never exclude them.
         </Lead>
         <ScrollBox label="Hard filters and soft boosts">
-          <table className="w-full min-w-[32rem] text-left text-sm">
+          <table className="w-full text-left text-sm">
             <caption className="sr-only">Which criteria filter and which boost, and why</caption>
             <thead className="border-b text-muted-foreground">
               <tr>
@@ -398,7 +398,7 @@ export default function MethodPage() {
           judge check, where it reads notes it wrote.
         </p>
         <ScrollBox label="Which model did what">
-          <table className="w-full min-w-[32rem] text-left text-sm">
+          <table className="w-full text-left text-sm">
             <caption className="sr-only">The model behind each job</caption>
             <thead className="border-b text-muted-foreground">
               <tr>
