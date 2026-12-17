@@ -20,10 +20,9 @@ import {
   TITLE_VARIANT_RATE,
 } from "@/lib/firm-visible";
 import { formatDate } from "@/lib/format";
-import { CHECK_DEPTH } from "@/lib/full-funnel";
+import { REVIEWS } from "@/lib/full-funnel";
 import { FUNNEL_SETTINGS } from "@/lib/funnel";
 import { PARSE_EFFORT, PARSE_MODEL } from "@/lib/funnel-criteria";
-import { MATCH_SIMILARITY } from "@/lib/hybrid";
 import { JUDGE_HIVE_THINKING } from "@/lib/judge-hive";
 import { SEARCH_TIME_LIMIT_MS } from "@/lib/live-search";
 import { loadMethodData } from "@/lib/method";
@@ -58,7 +57,6 @@ const BEFORE = [
   { id: "example", title: "A worked example" },
   { id: "pipelines", title: "The pipelines" },
   { id: "filters", title: "Hard filters and soft boosts" },
-  { id: "chunks", title: "Chunks and scoring" },
   { id: "metrics", title: "Metrics" },
 ];
 const AFTER = [
@@ -161,8 +159,7 @@ export default function MethodPage() {
         </Lead>
         <p className="mt-4 max-w-2xl leading-7 text-muted-foreground">
           The author reviewed all {BRIEFS.length} briefs. A second matcher, written only from each brief&apos;s approved
-          wording, matched all {BRIEFS.length} answer keys person by person. Each family breaks a different way of
-          searching:
+          wording, matched all {BRIEFS.length} answer keys person by person.
         </p>
         <ScrollBox label="Briefs by family">
           <table className="w-full text-left text-sm">
@@ -236,10 +233,19 @@ export default function MethodPage() {
           builds on Keyword and Vector; the funnel is a separate design, so its gain mixes several steps.
         </Lead>
         <dl className="mt-8 max-w-3xl space-y-4 leading-7 text-muted-foreground">
+          <Term term="Chunks">
+            one per profile, note and past-search line, each opening with name, current title, kind and date, so a note
+            that only says &ldquo;she&rdquo; can match. A profile chunk holds the headline, location and work history, with
+            the CRM&apos;s record of each company.
+          </Term>
           <Term term="Keyword">
             Postgres full-text search over every chunk, stemmed words joined with OR: requiring all matches almost nobody.
+            A person scores their best chunk plus 10% for each other chunk that shares a word.
           </Term>
-          <Term term="Vector">Cosine similarity between the sentence and every chunk.</Term>
+          <Term term="Vector">
+            Cosine similarity between the sentence and each person&apos;s best chunk, after a first pass over every
+            embedding&apos;s signs keeps the 6,000 nearest chunks.
+          </Term>
           <Term term="Hybrid">
             Keyword&apos;s and Vector&apos;s top {HYBRID_LANE_DEPTH} fused by reciprocal rank fusion: a person scores 1 /
             (60 + rank) in each.
@@ -252,25 +258,27 @@ export default function MethodPage() {
             {modelName(PARSE_MODEL)} reads the sentence into criteria. A structured lane over work-history rows and company
             records keeps its top {FUNNEL_SETTINGS.structuredDepth}; a notes lane, Vector with no filter,
             keeps its top {FUNNEL_SETTINGS.notesDepth}, finding facts told only in notes. Reciprocal rank fusion (constant{" "}
-            {FUNNEL_SETTINGS.mergeK}), the structured lane counting for more, merges them into a pool of{" "}
-            {FUNNEL_SETTINGS.poolSize}. A must-have past search keeps only people with a past-search line. No reranker: on
+            {FUNNEL_SETTINGS.mergeK}), the structured lane weighing {FUNNEL_SETTINGS.structuredWeight} to the notes
+            lane&apos;s 1, merges them into a pool of {FUNNEL_SETTINGS.poolSize}. A must-have past search keeps only people with a past-search line. No reranker: on
             the dev briefs it did not beat the merged order.
           </Term>
           <Term term="Full funnel (Haiku and Sonnet)">
             Funnel retrieval, then a criteria check: per call the model reads one person&apos;s whole record and gives each
             criterion pass or fail with a quote; a pass whose quote is not in the record becomes a fail. People who pass
-            every must-have come first, then the rest in the funnel&apos;s order. The two differ in model, {modelName(CHECK_SETTINGS.haiku.model)} or {modelName(CHECK_SETTINGS.sonnet.model)}, and output limit,{" "}
+            every must-have come first, then the rest in the funnel&apos;s order. The two differ in model,{" "}
+            {modelName(CHECK_SETTINGS.haiku.model)} or {modelName(CHECK_SETTINGS.sonnet.model)}, and output limit,{" "}
             {CHECK_SETTINGS.haiku.maxTokens.toLocaleString("en-US")} or {CHECK_SETTINGS.sonnet.maxTokens.toLocaleString("en-US")}{" "}
             tokens.
           </Term>
           <Term term="Adaptive and fixed review">
-            The benchmark&apos;s Full funnel (Haiku) checks pages of 10 until 3 pages in a row have nobody passing, or 500
-            people. Reviewing until matches run out was the author&apos;s design going in; tuning cut the stop from 5
-            empty pages to 3, which scored the same on the dev briefs with fewer checks. One similarity or rerank-score
-            cut for every search was tested and dropped: scores sit on a different scale for each brief. Full funnel
-            (Sonnet) and live search check the top {CHECK_DEPTH} at once: adaptive checks about three times as many, page
-            after page, so a visitor would wait 1.5 to 2 minutes, and live search stops at {SEARCH_TIME_LIMIT_MS / 1000}{" "}
-            seconds.
+            The benchmark&apos;s Full funnel (Haiku) checks pages of {REVIEWS.adaptive.pageSize} until{" "}
+            {REVIEWS.adaptive.pageSize * REVIEWS.adaptive.emptyPages} people judged in a row fail, or{" "}
+            {REVIEWS.adaptive.depth} people. Reviewing until matches run out was the author&apos;s design going in; tuning
+            cut the stop from 5 empty pages to {REVIEWS.adaptive.emptyPages}, as the fifth found one more right person
+            across the dev briefs for 24 more checks a brief. One similarity or rerank-score cut for every search was
+            tested and dropped: scores sit on a different scale for each brief. Full funnel (Sonnet) and live search check
+            the top {REVIEWS.fixed.depth} at once: on Sonnet, adaptive would reserve more than the spending cap; live, its
+            check would take about 2 minutes against 13 seconds, past the {SEARCH_TIME_LIMIT_MS / 1000}-second limit.
           </Term>
         </dl>
       </Section>
@@ -311,20 +319,8 @@ export default function MethodPage() {
         <p className="mt-6 max-w-2xl leading-7 text-muted-foreground">
           A matching must-have adds {FUNNEL_SETTINGS.boost.mustHave} to a row&apos;s score, a preference{" "}
           {FUNNEL_SETTINGS.boost.niceToHave}, and a company detail the record lacks {formatPercent(FUNNEL_SETTINGS.boost.unknownShare)}{" "}
-          of that. A person scores their best row. A job named only in a note counts as a current row
-          when a must-have company detail could match it.
-        </p>
-      </Section>
-
-      <Section entry={section("chunks")}>
-        <Lead>
-          Each profile, note and past-search line is a chunk. Its first line (name, current title, kind, date) lets a
-          note that only says &ldquo;she&rdquo; match.
-        </Lead>
-        <p className="mt-4 max-w-2xl leading-7 text-muted-foreground">
-          A profile chunk holds the headline, location and work history, with the CRM&apos;s record of each company.
-          Keyword and Vector score a person by their best chunk plus 10% for each
-          other matching chunk; in Vector a chunk matches at a cosine similarity of {MATCH_SIMILARITY} or more.
+          of that. A person scores their best row. A job named only in a note counts as a current row when a must-have
+          company detail could match it, unless it is the client of a past search that did not place them.
         </p>
       </Section>
 
@@ -337,8 +333,8 @@ export default function MethodPage() {
           </Term>
           <Term term="R-precision">the same in the top R, R being the answer key&apos;s size, so no key caps it.</Term>
           <Term term="Latency">
-            median and 95th percentile per search, end to end on one machine and database, so it moves with their load,
-            without rate-limit waits. Only live calls are timed; batch runs show &ldquo;Not measured&rdquo;.
+            median and 95th percentile per search, end to end, on one machine and database, without rate-limit waits.
+            Only live calls are timed.
           </Term>
           <Term term="Cost per search">
             from the tokens each paid call reported, at list price, or half through Anthropic&apos;s batch API.
@@ -361,8 +357,8 @@ export default function MethodPage() {
         </Lead>
         <ul className="mt-4 max-w-2xl list-disc space-y-2 pl-5 leading-7 text-muted-foreground">
           <li>
-            The parser&apos;s first prompt was written by someone who had also read the test briefs; the three clauses not
-            traceable to a dev brief were removed before any test run.
+            The parser&apos;s first prompt came from someone who had read the test briefs too; its three clauses not
+            traceable to a dev brief were cut before any test run.
           </li>
           <li>
             The criteria check&apos;s rules came from its mistakes on the dev briefs; one example that used a test
@@ -414,7 +410,7 @@ export default function MethodPage() {
           Every search on the <Link href="/search" className="text-primary underline-offset-4 hover:underline">Search page</Link>{" "}
           is logged with the access link&apos;s label, the query, time, outcome, latency and cost. A search refused for a limit
           only adds to the link&apos;s daily refusal count; each link records when it was first and last opened. Nothing
-          else about the visitor, such as an IP address, is kept.
+          else about the visitor, not even an IP address, is kept.
         </p>
       </Section>
 
@@ -434,7 +430,7 @@ export default function MethodPage() {
           <li>Only hidden facts are tested, never a soft quality such as &ldquo;a strong leader&rdquo;.</li>
           <li>The briefs were drafted with a Claude model, the family that checks people, so their wording may suit it.</li>
           <li>
-            The baselines had one constant tuned on the dev briefs, Vector&apos;s match threshold; the funnel had a full
+            The baselines were hardly tuned on the dev briefs; the funnel had a full
             tuning pass.
           </li>
           <li>
