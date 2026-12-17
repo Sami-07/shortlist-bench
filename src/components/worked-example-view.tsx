@@ -19,7 +19,7 @@ export function WorkedExampleView({ example }: { example: WorkedExample }) {
   return (
     <ol className="mt-8 grid gap-4 md:grid-cols-2">
       <Step number={1} title="Hidden fact">
-        <p>Made in code from the seed. {firstName}&apos;s seats:</p>
+        <p>{firstName}&apos;s seats:</p>
         <ul className="mt-2 space-y-1.5">
           {seats.map((seat) => (
             <li key={`${seat.company} ${seat.startYear}`} className={seat === newest ? "font-medium text-foreground" : ""}>
@@ -49,7 +49,6 @@ export function WorkedExampleView({ example }: { example: WorkedExample }) {
           it:
         </p>
         <blockquote className="mt-2 border-l-2 border-primary/40 pl-3 whitespace-pre-line wrap-break-word">{note.chunk}</blockquote>
-        <p className="mt-2">The first line is the chunk&apos;s context line, added in code.</p>
       </Step>
       <Step number={4} title="Answer key">
         <p>
