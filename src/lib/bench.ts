@@ -205,7 +205,7 @@ function criteriaCheckSettings(pipelines: PipelineName[], { checkers, hidden }: 
   for (const name of fullFunnels) {
     const checker = checkers?.[name];
     if (!checker) throw new Error(`The ${pipelineLabel(name)} pipeline needs a criteria checker`);
-    const leastCheck = maxCheckCostUsd(checker.settings, checkRequest(checker.settings, "", [], { personId: 0, name: "", parts: [] }), "standard");
+    const leastCheck = maxCheckCostUsd(checker.settings, checkRequest(checker.settings, "", [], { personId: 0, name: "", headline: "", parts: [] }), "standard");
     const cap = PROVIDER_CAP_USD.anthropic;
     if (cap !== undefined && review.depth * leastCheck > cap) {
       throw new Error(
