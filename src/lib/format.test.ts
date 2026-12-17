@@ -9,8 +9,8 @@ describe("formatting", () => {
     expect(formatUsd(0.01)).toBe("$0.01");
   });
 
-  it("writes latency in milliseconds under a second and seconds above, and says when it was not measured", () => {
-    expect(formatLatency(887.4)).toBe("887 ms");
+  it("writes latency in seconds, and says when it was not measured", () => {
+    expect(formatLatency(887.4)).toBe("0.9 s");
     expect(formatLatency(20_123)).toBe("20.1 s");
     expect(formatLatency(null)).toBe("Not measured");
   });

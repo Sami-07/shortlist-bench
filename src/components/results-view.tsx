@@ -31,25 +31,12 @@ export function ResultsView({ view, judges = [] }: { view: View; judges?: Stored
 
       {view.findings && <Findings findings={view.findings} />}
 
-      <Section title="Right people found, against cost">
+      <Section title="Results by search method">
         <p className="max-w-2xl leading-7 text-muted-foreground">
-          <Term>Right people found</Term> (recall at 100): of the people who truly fit a search, the share in its first
-          100 results. If 40 people fit and 30 of them are in the first 100, that is 75%.
-        </p>
-        <p className="mt-2 max-w-2xl leading-7 text-muted-foreground">
-          Each dot is one search method, averaged over the {searches}. Higher is better; further left is cheaper. Each
-          step along the bottom is ten times the cost of the last.{" "}
+          Each row is one way of searching, averaged over the {searches}. Criteria search was tuned on ten practice
+          searches; the other methods were hardly tuned.{" "}
           <Link href="/method#pipelines" className="text-primary underline-offset-4 hover:underline">How each method works</Link>.
         </p>
-        <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-          Criteria search was tuned on ten practice searches; the other methods were hardly tuned.
-        </p>
-        <div className="mt-8">
-          <RecallCostChart pipelines={view.pipelines} />
-        </div>
-      </Section>
-
-      <Section title="Results by search method">
         <MethodTable view={view} />
       </Section>
 
@@ -71,33 +58,6 @@ export function ResultsView({ view, judges = [] }: { view: View; judges?: Stored
         </Section>
       )}
 
-      <Section title="Four comparisons fixed before the test">
-        <Comparisons view={view} />
-      </Section>
-
-      <Section title="Results by type of search">
-        <p className="max-w-2xl leading-7 text-muted-foreground">
-          The searches come in six types, each built to trip up a different way of searching. Each cell gives right
-          people found, then right in the first 10 below it. These only describe what happened: {familySize} are too
-          few for a range.
-        </p>
-        <FamilyTable view={view} />
-      </Section>
-
-      {view.reviewDepth && (
-        <Section title="How much reading more people helps">
-          <p className="max-w-2xl leading-7 text-muted-foreground">
-            {view.reviewDepth.label} checks people one by one. Reading more people costs more; this shows how many more
-            of the right people it finds, averaged over {view.reviewDepth.briefs} {searchesName(view.set)}.
-          </p>
-          <ReviewDepthChart depth={view.reviewDepth} />
-        </Section>
-      )}
-
-      <Section title={`The ${searchesName(view.set)}`}>
-        <SearchList view={view} />
-      </Section>
-
       <Section title="What to improve next">
         <p className="max-w-2xl leading-7 text-muted-foreground">None of these is tested or in the scores yet.</p>
         <ul className="mt-4 max-w-2xl list-disc space-y-2 pl-5 leading-7 text-muted-foreground">
@@ -114,6 +74,51 @@ export function ResultsView({ view, judges = [] }: { view: View; judges?: Stored
           <li>Replay a real firm&apos;s past searches.</li>
         </ul>
       </Section>
+
+      <details className="mt-20 border-t pt-6 sm:mt-24">
+        <summary className="cursor-pointer text-lg font-semibold">More detail: statistics, costs and all {searches}</summary>
+        <Section title="Right people found, against cost">
+          <p className="max-w-2xl leading-7 text-muted-foreground">
+            Each dot is one search method, averaged over the {searches}. Higher is better; further left is cheaper. Each
+            step along the bottom is ten times the cost of the last.{" "}
+            <Link href="/method#pipelines" className="text-primary underline-offset-4 hover:underline">How each method works</Link>.
+          </p>
+          <div className="mt-8">
+            <RecallCostChart pipelines={view.pipelines} />
+          </div>
+        </Section>
+
+        <Section title="How time and cost were measured">
+          <MeasuringNotes view={view} />
+        </Section>
+
+        <Section title="Four comparisons fixed before the test">
+          <Comparisons view={view} />
+        </Section>
+
+        <Section title="Results by type of search">
+          <p className="max-w-2xl leading-7 text-muted-foreground">
+            The searches come in six types, each built to trip up a different way of searching. Each cell gives right
+            people found, then right in the first 10 below it. These only describe what happened: {familySize} are too
+            few for a range.
+          </p>
+          <FamilyTable view={view} />
+        </Section>
+
+        {view.reviewDepth && (
+          <Section title="How much reading more people helps">
+            <p className="max-w-2xl leading-7 text-muted-foreground">
+              {view.reviewDepth.label} checks people one by one. Reading more people costs more; this shows how many more
+              of the right people it finds, averaged over {view.reviewDepth.briefs} {searchesName(view.set)}.
+            </p>
+            <ReviewDepthChart depth={view.reviewDepth} />
+          </Section>
+        )}
+
+        <Section title={`The ${searchesName(view.set)}`}>
+          <SearchList view={view} />
+        </Section>
+      </details>
     </>
   );
 }
@@ -220,6 +225,9 @@ const REVIEW_WORDS: Record<NonNullable<PipelineSummary["review"]>, string> = {
   fixed: "Checks only the first 50",
 };
 
+// The searches without an AI model cost a fraction of a cent too small to mean anything in a table.
+const tableCost = (usd: number) => (usd > 0 && usd < 0.0001 ? "under $0.0001" : formatUsd(usd));
+
 function MethodTable({ view }: { view: View }) {
   const depth = view.reviewDepth;
   const { adaptive } = REVIEWS;
@@ -254,7 +262,7 @@ function MethodTable({ view }: { view: View }) {
                   <td className={cell}>{formatPercent(pipeline.precisionAt10)}</td>
                   <td className={cell}>{atTop(pipeline.rPrecision)}</td>
                   <td className={cell}>{formatLatency(pipeline.medianLatencyMs)}</td>
-                  <td className="py-3 text-right">{formatUsd(pipeline.costUsd)}</td>
+                  <td className="py-3 text-right">{tableCost(pipeline.costUsd)}</td>
                 </tr>
                 {/* Checking only the first 50 is scored on the same searches as reading on, so it
                     gets its own row only when reading on made the method's list. */}
@@ -276,15 +284,11 @@ function MethodTable({ view }: { view: View }) {
           </tbody>
         </table>
       </TableScroller>
-      {view.reach && (
-        <p className="mt-6 max-w-2xl leading-7 text-muted-foreground">
-          Of the {view.reach.right.toLocaleString("en-US")} people who truly fit, {view.reach.inReach.toLocaleString("en-US")} were in the first{" "}
-          {view.reach.depth.toLocaleString("en-US")} that {view.reach.label} could read and {view.reach.found.toLocaleString("en-US")} ended in
-          its first 100: the search lost {view.reach.right - view.reach.inReach} before any check, the AI check{" "}
-          {view.reach.inReach - view.reach.found}, by stopping early or judging wrongly.
-        </p>
-      )}
       <dl className="mt-6 grid max-w-3xl gap-2 text-sm leading-6 text-muted-foreground">
+        <Definition term="Right people found (recall at 100)">
+          of the people who truly fit a search, the share in its first 100 results. If 40 people fit and 30 of them are
+          in the first 100, that is 75%.
+        </Definition>
         <Definition term="Right in the first 10 (precision at 10)">
           of the first 10 results, the share who truly fit. 7 right out of 10 is 70%.
         </Definition>
@@ -309,6 +313,24 @@ function MethodTable({ view }: { view: View }) {
                 : " The row that checks only the first 50 is scored on the same searches, so it has no time of its own. Its cost is what checking those 50 people would have cost live.")}
           </Definition>
         )}
+      </dl>
+    </>
+  );
+}
+
+function MeasuringNotes({ view }: { view: View }) {
+  const depth = view.reviewDepth;
+  return (
+    <>
+      {view.reach && (
+        <p className="max-w-2xl leading-7 text-muted-foreground">
+          Of the {view.reach.right.toLocaleString("en-US")} people who truly fit, {view.reach.inReach.toLocaleString("en-US")} were in the first{" "}
+          {view.reach.depth.toLocaleString("en-US")} that {view.reach.label} could read and {view.reach.found.toLocaleString("en-US")} ended in
+          its first 100: the search lost {view.reach.right - view.reach.inReach} before any check, the AI check{" "}
+          {view.reach.inReach - view.reach.found}, by stopping early or judging wrongly.
+        </p>
+      )}
+      <dl className="mt-4 grid max-w-3xl gap-2 text-sm leading-6 text-muted-foreground">
         <Definition term="Time">
           the middle time of one search, start to finish, on the machine that ran the test, leaving out waits for
           providers&apos; rate limits.

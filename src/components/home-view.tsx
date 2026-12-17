@@ -75,12 +75,15 @@ export function HomeView({ view, examples }: { view: View; examples: StoredExamp
               {formatPercent(checked.precisionAt10)} right, up from {formatPercent(funnel.precisionAt10)}
               {checked.medianLatencyMs !== null && `, at about ${Math.round(checked.medianLatencyMs / 1000)} seconds a search`}. This
               was not one of the four planned comparisons, so it is a strong sign, not proof.
-              {/* The cause rests on the reasons written after reading this run's wrong matches. */}
-              {wrong &&
-                wrong.acceptedWrongly > 0 &&
-                ` Across everyone it accepted, about 1 in ${Math.round(wrong.accepted / wrong.acceptedWrongly)} were wrong (${formatPercent(wrong.acceptedWrongly / wrong.accepted)}), mostly from two searches it read too broadly.`}
               {check === "unclear" && " Whether it also finds more of the right people is too close to call."}
               {check === "clear" && " It also finds more of the right people, and that is clear."}
+            </Point>
+          )}
+          {/* The cause rests on the reasons written after reading this run's wrong matches. */}
+          {wrong && wrong.acceptedWrongly > 0 && (
+            <Point status={null}>
+              Across everyone it accepted, about 1 in {Math.round(wrong.accepted / wrong.acceptedWrongly)} were wrong (
+              {formatPercent(wrong.acceptedWrongly / wrong.accepted)}), mostly from two searches it read too broadly.
             </Point>
           )}
           {depthVerdict && (

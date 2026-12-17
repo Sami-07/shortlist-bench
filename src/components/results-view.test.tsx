@@ -55,12 +55,13 @@ const headings = (html: string) => [...html.matchAll(/<h2[^>]*>(.*?)<\/h2>/g)].m
 describe("the Results page", () => {
   it("shows only the views whose data the published run holds", () => {
     expect(headings(render(runOf(["keyword", "vector"]), noExtras))).toEqual([
-      "Right people found, against cost",
       "Results by search method",
+      "What to improve next",
+      "Right people found, against cost",
+      "How time and cost were measured",
       "Four comparisons fixed before the test",
       "Results by type of search",
       "The test searches",
-      "What to improve next",
     ]);
   });
 
@@ -85,13 +86,14 @@ describe("the Results page", () => {
     });
     expect(headings(html)).toEqual([
       "What we found",
-      "Right people found, against cost",
       "Results by search method",
+      "What to improve next",
+      "Right people found, against cost",
+      "How time and cost were measured",
       "Four comparisons fixed before the test",
       "Results by type of search",
       "How much reading more people helps",
       "The test searches",
-      "What to improve next",
     ]);
     expect(html).toContain("Criteria search was tuned on ten practice searches; the other methods were hardly tuned.");
     expect(html).toContain("These only describe what happened: 1 search each are too few for a range.");
@@ -212,7 +214,7 @@ describe("the Results page", () => {
       [...html.matchAll(new RegExp(`<th scope="row"[^>]*>${rowName}</th>(.*?)</tr>`, "g"))].map((row) =>
         [...(row[1] ?? "").matchAll(/<td[^>]*>(.*?)<\/td>/g)].map((cell) => cell[1]),
       );
-    expect(rowCells("funnel_a")[0]?.slice(3, 4)).toEqual(["900 ms"]);
+    expect(rowCells("funnel_a")[0]?.slice(3, 4)).toEqual(["0.9 s"]);
     expect(rowCells("funnel_b")[0]?.slice(3, 4)).toEqual(["Not measured"]);
     expect(html).toContain("only live calls are timed");
   });

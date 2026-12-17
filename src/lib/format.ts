@@ -13,7 +13,7 @@ export const formatUsd = (amount: number) => (amount === 0 ? "$0" : usdFormat.fo
 
 export function formatLatency(ms: number | null): string {
   if (ms === null) return "Not measured";
-  return ms < 1_000 ? `${Math.round(ms)} ms` : `${(ms / 1_000).toFixed(1)} s`;
+  return `${(ms / 1_000).toFixed(1)} s`;
 }
 
 // In UTC, so a date such as "2025-03-02" reads the same wherever the page is drawn.
