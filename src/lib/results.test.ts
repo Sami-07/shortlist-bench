@@ -127,6 +127,7 @@ describe("shapeResults", () => {
   it("leaves out the views whose data the run does not hold", () => {
     const view = shapeResults(twoTestBriefs, noExtras);
     expect(view.reviewDepth).toBeNull();
+    expect(view.reach).toBeNull();
     expect(view.findings).toBeNull();
   });
 
@@ -220,6 +221,29 @@ describe("recall by review depth", () => {
       recallByDepth: [depthRow("T1", [0.2, 0.6], null, reviewScores(30, 0.5, 0.5)), depthRow("T2", [0.4, 0.8], null, null)],
     };
     expect(() => shapeResults(twoTestBriefs, extras)).toThrow("the adaptive review's scores for some briefs only");
+  });
+});
+
+describe("who the review could reach", () => {
+  const haiku = runOf([brief("T1", "test", 1), brief("T2", "test", 2), brief("D1", "dev", 1)], {
+    T1: { full_funnel_haiku: { recall: 0.5, p10: 0.2, latencyMs: 1, costUsd: 0, keySize: 10 } },
+    T2: { full_funnel_haiku: { recall: 0.75, p10: 0.2, latencyMs: 1, costUsd: 0, keySize: 20 } },
+    D1: { full_funnel_haiku: { recall: 0, p10: 0, latencyMs: 1, costUsd: 0, keySize: 30 } },
+  });
+  const adaptive = { pageSize: 10, emptyPages: 4, depth: 1000, pipelines: {} };
+  const withReach = (criteriaCheck: typeof adaptive, rightInReach: Record<string, Record<string, number>>) => ({
+    ...haiku,
+    settings: { ...haiku.settings, criteriaCheck, rightInReach },
+  });
+
+  it("counts, over the scored briefs, the right people in the order the adaptive review could reach beside those it found", () => {
+    const view = shapeResults(withReach(adaptive, { full_funnel_haiku: { T1: 8, T2: 19, D1: 30 } }), noExtras);
+    expect(view.reach).toEqual({ label: "Full funnel (Haiku)", depth: 1000, right: 30, inReach: 27, found: 20 });
+  });
+
+  it("shows nothing when a scored brief has no count, or the review was fixed", () => {
+    expect(shapeResults(withReach(adaptive, { full_funnel_haiku: { T1: 8 } }), noExtras).reach).toBeNull();
+    expect(shapeResults(withReach({ ...adaptive, pageSize: 50, depth: 50 }, { full_funnel_haiku: { T1: 8, T2: 19 } }), noExtras).reach).toBeNull();
   });
 });
 

@@ -126,6 +126,17 @@ describe("the Results page", () => {
     expect(unknown).toContain("and no cost: the run did not keep which person each check&#x27;s call was about.");
   });
 
+  it("says how many right people were in the adaptive review's reach beside how many it found, when the run saved it", () => {
+    const run = runOf(["full_funnel_haiku"]);
+    const criteriaCheck = { pageSize: 10, emptyPages: 4, depth: 1000, pipelines: {} };
+    const html = render({ ...run, settings: { ...run.settings, criteriaCheck, rightInReach: { full_funnel_haiku: { T1: 11 } } } }, noExtras);
+    expect(html).toContain(
+      "Of the 12 people who truly match, 11 were in the top 1,000 that Full funnel (Haiku)&#x27;s review could reach and 10 were found in its top 100: " +
+        "the search lost 1 before any check, the review 1, by stopping early or judging wrongly.",
+    );
+    expect(render(run, noExtras)).not.toContain("could reach");
+  });
+
   it("explains a dash for R-precision: a key larger than the 100 people stored, or a run that did not store it", () => {
     const run = runOf(["keyword"]);
     const large = { ...run, results: run.results.map((result) => ({ ...result, answerKeySize: 140 })) };

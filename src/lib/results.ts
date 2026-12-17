@@ -172,6 +172,10 @@ export type ResultsView = {
   families: FamilyRow[];
   comparisons: Comparison[];
   reviewDepth: ReviewDepthView | null;
+  // Over the scored briefs: how many people truly match, how many of them were in the order the Haiku
+  // full funnel's adaptive review could reach, its first `depth`, and how many it found in its top
+  // 100. Null when the run did not save who was in reach, or its review was not adaptive.
+  reach: { label: string; depth: number; right: number; inReach: number; found: number } | null;
   findings: Finding[] | null;
 };
 
@@ -299,7 +303,23 @@ export function shapeResults(run: PublishedRun, extras: RunExtras): ResultsView 
     families: familyRows(run, scored),
     comparisons,
     reviewDepth: depth,
+    reach: reachOf(run, briefs),
     findings: extras.findings,
+  };
+}
+
+function reachOf(run: PublishedRun, briefs: ResultsView["briefs"]): ResultsView["reach"] {
+  const pipeline = "full_funnel_haiku";
+  const check = run.settings.criteriaCheck;
+  const counts = run.settings.rightInReach?.[pipeline];
+  const adaptive = check?.pageSize !== undefined && check.pageSize < check.depth;
+  if (!check || !adaptive || !counts || briefs.some((brief) => counts[brief.id] === undefined)) return null;
+  return {
+    label: pipelineLabel(pipeline),
+    depth: check.depth,
+    right: briefs.reduce((sum, brief) => sum + brief.answerKeySize, 0),
+    inReach: briefs.reduce((sum, brief) => sum + (counts[brief.id] ?? 0), 0),
+    found: briefs.reduce((sum, brief) => sum + resultFor(run, pipeline, brief.id).foundInTop100, 0),
   };
 }
 

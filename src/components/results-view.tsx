@@ -251,6 +251,14 @@ function PipelineTable({ view }: { view: View }) {
           </tbody>
         </table>
       </TableScroller>
+      {view.reach && (
+        <p className="mt-6 max-w-2xl leading-7 text-muted-foreground">
+          Of the {view.reach.right} people who truly match, {view.reach.inReach} were in the top{" "}
+          {view.reach.depth.toLocaleString("en-US")} that {view.reach.label}&apos;s review could reach and{" "}
+          {view.reach.found} were found in its top 100: the search lost {view.reach.right - view.reach.inReach} before
+          any check, the review {view.reach.inReach - view.reach.found}, by stopping early or judging wrongly.
+        </p>
+      )}
       <dl className="mt-6 grid max-w-3xl gap-2 text-sm leading-6 text-muted-foreground">
         <Definition term="Recall in top 100">
           of the people who truly match a brief, the share in the first 100 results.

@@ -61,6 +61,10 @@ const RunSettings = z.object({
   // Also saved by it: each full funnel's agreement with the hidden facts on each brief, over its
   // first 50 people, the same people for both models, so the two are compared like for like.
   modelAgreement: ModelAgreement.optional(),
+  // Saved when the run finishes: for each live full funnel, by brief, how many of the answer key were
+  // in the order its review could reach, so the page can tell who the search never ranked from who
+  // the review did not get to. Runs saved before have none.
+  rightInReach: z.record(z.string(), z.record(z.string(), z.number())).optional(),
   // The chunks and embeddings the run searched, as dataHash gives them. Older runs have none.
   data: z.string().nullable().default(null),
   // When the run was carried on after it stopped, once for each time.
@@ -298,7 +302,10 @@ async function runSearches({ owner, pipeline, voyage, parse, checkers, hidden }:
     return saved;
   });
   const lostAtStart = voyage?.lostRequests() ?? 0;
-  const withLostRequests = () => JSON.stringify({ ...settings, lostRequests: settings.lostRequests + (voyage?.lostRequests() ?? 0) - lostAtStart });
+  const withLostRequests = (finished: Partial<RunSettings> = {}) =>
+    JSON.stringify({ ...settings, ...finished, lostRequests: settings.lostRequests + (voyage?.lostRequests() ?? 0) - lostAtStart });
+  const keys = new Map<string, number[]>();
+  const rightInReach: NonNullable<RunSettings["rightInReach"]> = {};
   try {
     const saved = await owner.selectFrom("bench.result").select(["brief_id", "pipeline", "cost_usd"]).where("run_id", "=", id).execute();
     const done = new Set(saved.map((row) => `${row.brief_id} ${row.pipeline}`));
@@ -322,6 +329,7 @@ async function runSearches({ owner, pipeline, voyage, parse, checkers, hidden }:
     for (const [place, brief] of settings.briefs.entries()) {
       const key = await answerKey(owner, brief.id, people);
       if (key.length === 0) throw new Error(`Brief ${brief.id} has no answer key: run pnpm generate with this brief`);
+      keys.set(brief.id, key);
       // Each brief starts with the next pipeline, so no pipeline always runs right after the same
       // other one, finding in memory what that one read.
       const first = place % pipelines.length;
@@ -374,14 +382,19 @@ async function runSearches({ owner, pipeline, voyage, parse, checkers, hidden }:
       }
     }
 
-    // The run's agreement with the hidden facts, per full funnel, over every search it saved,
-    // including those saved before a stop.
-    const judged = await owner.selectFrom("bench.result").select(["pipeline", "detail", "criteria_truth"]).where("run_id", "=", id).execute();
+    // The run's agreement with the hidden facts, per full funnel, and the answer-key people each
+    // review could reach, over every search it saved, including those saved before a stop.
+    const judged = await owner.selectFrom("bench.result").select(["brief_id", "pipeline", "detail", "criteria_truth"]).where("run_id", "=", id).execute();
     const byPipeline = new Map<string, { agree: number; scored: number }>();
     for (const row of judged) {
-      if (row.detail === null || row.criteria_truth === null) continue;
+      if (row.detail === null) continue;
+      const detail = SearchDetail.parse(row.detail);
+      const key = keys.get(row.brief_id);
+      if (!key) throw new Error(`Run ${id} has a result for ${row.brief_id}, which is not among its briefs`);
+      if (detail.reachable) rightInReach[row.pipeline] = { ...rightInReach[row.pipeline], [row.brief_id]: foundIn(detail.reachable.length, detail.reachable, key) };
+      if (row.criteria_truth === null) continue;
       const total = byPipeline.get(row.pipeline) ?? { agree: 0, scored: 0 };
-      for (const field of factAgreement(SearchDetail.parse(row.detail), CriteriaTruth.parse(row.criteria_truth))) {
+      for (const field of factAgreement(detail, CriteriaTruth.parse(row.criteria_truth))) {
         total.agree += field.agree;
         total.scored += field.scored;
       }
@@ -407,7 +420,7 @@ async function runSearches({ owner, pipeline, voyage, parse, checkers, hidden }:
   }
   await owner
     .updateTable("bench.run")
-    .set({ status: "finished", finished_at: new Date(), settings: withLostRequests() })
+    .set({ status: "finished", finished_at: new Date(), settings: withLostRequests(Object.keys(rightInReach).length > 0 ? { rightInReach } : {}) })
     .where("id", "=", id)
     .execute();
 }

@@ -398,6 +398,8 @@ describe("the benchmark harness", () => {
 
     const runId = await runBenchmark(connections, { ...plan, pipelines: ["full_funnel_haiku"] });
     expect((await readRun(owner, runId))?.settings.criteriaCheck).toEqual({ ...REVIEWS.adaptive, pipelines: { full_funnel_haiku: CHECK_SETTINGS.haiku } });
+    // The notes lane finds all four people of the fixture firm, so T1's one right person was in reach.
+    expect((await readRun(owner, runId))?.settings.rightInReach).toEqual({ full_funnel_haiku: { T1: 1 } });
     // The warm-up reviews one person; the brief's search reads pages of 10.
     expect(pageSizes).toEqual([1, REVIEWS.adaptive.pageSize]);
   });
