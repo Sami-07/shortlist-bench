@@ -55,6 +55,9 @@ export const SearchDetail = z.object({
   lanes: z.object({ structured: z.array(z.number()), notes: z.array(z.number()) }),
   // Everyone sent to the criteria check, in the order it read them. Empty for Funnel retrieval.
   checked: z.array(CheckedPerson),
+  // A full funnel's whole order, everyone its review could reach, so the benchmark can check people
+  // past where the review stopped (src/lib/bench-complete.ts). Searches saved before have none.
+  reachable: z.array(z.number()).optional(),
   // Where a full funnel search's latency went: retrieval (parsing, both lanes and the merge),
   // reading the checked people's records, and the check. Funnel retrieval has none.
   timing: z.object({ retrievalMs: z.number(), readMs: z.number(), checkMs: z.number() }).optional(),

@@ -97,7 +97,13 @@ export async function fullFunnel(
   }));
   return {
     people: ranked.slice(0, request.limit),
-    detail: { criteria: found.criteria, lanes: found.lanes, checked, timing: { retrievalMs: found.latencyMs, readMs, checkMs: run.latencyMs } },
+    detail: {
+      criteria: found.criteria,
+      lanes: found.lanes,
+      checked,
+      reachable: reachable.map((person) => person.personId),
+      timing: { retrievalMs: found.latencyMs, readMs, checkMs: run.latencyMs },
+    },
     latencyMs: found.latencyMs + readMs + run.latencyMs,
     calls: [...found.calls, ...run.calls],
   };

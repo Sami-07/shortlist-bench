@@ -421,10 +421,12 @@ describe("the funnel", () => {
     const { checker, read, pages } = checkingAs([]);
     const deps = { voyage, parse: parsingAs(pastSeat), checker, clock: () => performance.now() };
 
-    await fullFunnel(pipeline, { query: PAST_SEAT_QUERY, limit: 10, people: null }, deps, undefined, { pageSize: 2, emptyPages: 1, depth: 3 });
+    const result = await fullFunnel(pipeline, { query: PAST_SEAT_QUERY, limit: 10, people: null }, deps, undefined, { pageSize: 2, emptyPages: 1, depth: 3 });
 
     expect(read.map((records) => records.map((record) => record.personId))).toEqual([ids(plain.people).slice(0, 3)]);
     expect(pages.map((page) => page?.size)).toEqual([2]);
+    // Saved in its order, so people past where the review stopped can be checked later.
+    expect(result.detail.reachable).toEqual(ids(plain.people).slice(0, 3));
   });
 
   it("ends a review once the last pageSize × emptyPages people the check judged all failed", () => {
