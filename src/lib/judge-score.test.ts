@@ -98,6 +98,17 @@ describe("a judge's score", () => {
     expect(score.byEvidence.notes?.pairs).toBe(2);
     expect(score.byEvidence.profile?.pairs).toBe(1);
   });
+
+  it("counts the near-misses let through, passed on every criterion, out of the people who miss exactly one", () => {
+    const person = (personId: number, truths: boolean[], verdicts: (boolean | null)[]) =>
+      truths.map((truth, i) => pair(personId, truth, verdicts[i] ?? null, "level", "profile", i));
+    const letThrough = person(1, [true, true, false], [true, true, true]);
+    const caught = person(2, [true, true, false], [true, true, false]);
+    const noVerdict = person(3, [true, true, false], [null, null, null]);
+    const meetsOnlyOne = person(4, [true, false, false], [true, true, true]);
+
+    expect(scoreJudge([...letThrough, ...caught, ...noVerdict, ...meetsOnlyOne]).nearMissesLetThrough).toEqual(rate(1, 3, 3));
+  });
 });
 
 describe("comparing two judges on the same pairs", () => {

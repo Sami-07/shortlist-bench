@@ -133,7 +133,15 @@ try {
     }, 0);
     console.log(`deepseek: each call reserves its own most as it starts, ${usd(deepseekMost)} for all of them`);
   } else if (args.store) {
-    const runs = await Promise.all(JUDGES.map(async (name) => JudgeRun.parse(JSON.parse(await readFile(`${FOLDER}/judge-${name}.json`, "utf8")))));
+    // Each run is scored again from its pairs and given the current meaning and caveats, so a run
+    // saved before either changed need not be run again.
+    const SavedRun = JudgeRun.omit({ score: true, meaning: true, caveats: true });
+    const runs = await Promise.all(
+      JUDGES.map(async (name) => {
+        const saved = SavedRun.parse(JSON.parse(await readFile(`${FOLDER}/judge-${name}.json`, "utf8")));
+        return { ...saved, score: scoreJudge(saved.pairs), meaning: JUDGE_CHECK_MEANING, caveats: JUDGE_CHECK_CAVEATS };
+      }),
+    );
     const judges = runs.map((run) => ({
       ...run,
       comparisons: Object.fromEntries(runs.filter((other) => other.judge !== run.judge).map((other) => [other.judge, compareJudges(run.pairs, other.pairs)])),
@@ -248,9 +256,9 @@ try {
     };
     await writeFile(`${FOLDER}/${jobName}.json`, JSON.stringify(run, null, 2));
 
+    const share = (value: number | null) => (value === null ? "n/a" : `${(value * 100).toFixed(1)}%`);
     const percent = (split: Split) => {
       const { accuracy, falsePass, falseFail } = split;
-      const share = (value: number | null) => (value === null ? "n/a" : `${(value * 100).toFixed(1)}%`);
       return (
         `accuracy ${share(accuracy.value)} (95% ${share(accuracy.low)} to ${share(accuracy.high)}), ` +
         `false pass ${share(falsePass.value)} of ${falsePass.of}, false fail ${share(falseFail.value)} of ${falseFail.of}, ` +
@@ -264,6 +272,10 @@ try {
     console.log(`All: ${percent(score)}`);
     for (const [name, split] of Object.entries(score.byEvidence)) console.log(`  evidence in ${name}: ${percent(split)}`);
     for (const [name, split] of Object.entries(score.byField)) console.log(`  ${name}: ${percent(split)}`);
+    const letThrough = score.nearMissesLetThrough;
+    console.log(
+      `Near-misses let through: ${letThrough.count} of ${letThrough.of}, ${share(letThrough.value)} (95% ${share(letThrough.low)} to ${share(letThrough.high)})`,
+    );
     const perCall = (count: number) => Math.round(count / chosen.length);
     console.log(`Tokens a call: ${perCall(tokens.input)} input (${perCall(tokens.cached)} cached), ${perCall(tokens.output)} output (${perCall(tokens.reasoning)} reasoning)`);
     console.log(`Cost: ${usd(costUsd)}, ${usd(costUsd / chosen.length)} a call; all ${cases.length} calls: about ${usd((costUsd / chosen.length) * cases.length)}`);

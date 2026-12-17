@@ -576,6 +576,12 @@ unreadable gives its pairs no verdict, and a pair with no verdict is wrong: it c
 pairs the error rates are taken over, but is neither a false pass nor a false fail, so 1 - accuracy is false passes,
 false fails and pairs with no verdict over all pairs. How many there were is stored.
 
+What decides a search's result is whether a person who misses one criterion is let through, so each judge also has
+**near-misses let through** (`nearMissesLetThrough`): of the people who miss exactly one criterion of their search,
+how many the judge passed on all three. A call with no verdict lets no one through. Each near-miss is one call, so its
+interval is Wilson's over the near-misses themselves. On the saved runs, Sonnet let through 2 of 80 (2.5%, 95% 0.7% to
+8.7%) and DeepSeek 3 of 80 (3.8%, 95% 1.3% to 10.5%).
+
 The three pairs of one call are one reply about one person, so they are not independent. Each rate's 95% interval is
 Wilson's, taken at the number of independent pairs the pairs are worth if every call's pairs went the same way:
 (m1 + m2 + ...)^2 / (m1^2 + m2^2 + ...) for calls giving m1, m2, ... pairs, which is the number of calls when each
@@ -586,7 +592,8 @@ nothing, and the p value is the chance of calls splitting at least that unevenly
 difference is labelled real or not.
 
 Cost comes from the ledger; latency, live calls only, so DeepSeek's alone. `pnpm judge --store` saves one row per judge
-in `bench.judge_check` (migration 0014), which the site's login can read. A batch's state and results and every Hive
+in `bench.judge_check` (migration 0014), which the site's login can read. It scores each saved run again from its
+pairs and stores the current meaning and caveats, so a run saved before either changed need not be run again. A batch's state and results and every Hive
 call are kept in `.checks/judge/<job>/`. Run again with the same arguments, a judge waits on its saved batch instead
 of making another, and reads every answered Hive call instead of paying for it again; only a Hive call that got no
 answer, such as one in flight when the run was killed, is made again. Each trial size is its own ledger job and

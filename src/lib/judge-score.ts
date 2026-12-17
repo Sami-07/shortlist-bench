@@ -34,7 +34,10 @@ export type Rate = z.infer<typeof Rate>;
 export const Split = z.object({ pairs: z.number(), noVerdict: z.number(), unprovenPasses: z.number(), accuracy: Rate, falsePass: Rate, falseFail: Rate });
 export type Split = z.infer<typeof Split>;
 
-export const JudgeScore = Split.extend({ byField: z.record(z.string(), Split), byEvidence: z.record(z.string(), Split) });
+// nearMissesLetThrough counts the near-misses, people who miss exactly one criterion of a search,
+// that the judge passed on every criterion, so a search would wrongly take them. A call with no
+// verdict lets no one through. Each near-miss is one call, so they are independent.
+export const JudgeScore = Split.extend({ nearMissesLetThrough: Rate, byField: z.record(z.string(), Split), byEvidence: z.record(z.string(), Split) });
 export type JudgeScore = z.infer<typeof JudgeScore>;
 
 const Z_95 = 1.96;
@@ -85,7 +88,14 @@ export function scoreJudge(pairs: JudgedPair[]): JudgeScore {
     const grouped = Map.groupBy(pairs, key);
     return Object.fromEntries([...grouped].map(([name, members]) => [name, split(members)]));
   };
-  return { ...split(pairs), byField: groups((pair) => pair.field), byEvidence: groups((pair) => pair.evidence) };
+  const nearMisses = [...Map.groupBy(pairs, callOf).values()].filter((members) => members.filter((pair) => !pair.truth).length === 1);
+  const letThrough = nearMisses.filter((members) => members.every((pair) => pair.verdict === true)).length;
+  return {
+    ...split(pairs),
+    nearMissesLetThrough: rate(letThrough, nearMisses.length, nearMisses.length),
+    byField: groups((pair) => pair.field),
+    byEvidence: groups((pair) => pair.evidence),
+  };
 }
 
 export const Comparison = z.object({
