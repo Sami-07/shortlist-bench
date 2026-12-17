@@ -48,7 +48,8 @@ copy the Secret Key. Hive has no free endpoint for checking a key, so `pnpm chec
 | `pnpm bench [--set dev\|test] [--family N] [--pipeline keyword,vector,hybrid,hybrid_rerank,funnel,full_funnel_haiku,full_funnel_sonnet] [--sample] [--review fixed\|adaptive] [--budget D] [--parse-budget P] [--check-budget C] [--voyage-tier free\|1]` | Runs the chosen briefs (default all) through the chosen pipelines (default all), scores each against its answer key and saves the run with its settings, results, latency, token usage and cost. `--sample` searches only the 200 people of the notes sample. `--review` sets how the full funnels' check reads each ranking: `adaptive` (the default) or `fixed` (see step 4 below); a resumed run keeps the review it started with. `D`, the most the bench may spend in total, is needed when a pipeline calls Voyage. `P`, the most the funnels' query parsing may spend on Anthropic in total (ledger job `funnel-parse`), is needed for a funnel. `C`, the most the full funnels' criteria checks may spend on Anthropic in total (ledger job `criteria-check`), is needed for a full funnel |
 | `pnpm bench --resume <run id> [--budget D] [--parse-budget P] [--check-budget C] [--voyage-tier free\|1]` | Carries on a run that stopped part way: it keeps the results the run saved and runs only the searches it has none for. It refuses unless the working tree is clean and at the commit the run started from, the funnel's settings are the code's, and the chunks and embeddings are the ones the run started with, so every result in a run comes from the same code and data. It records in the run's settings when it was carried on |
 | `pnpm tsx scripts/criteria-sample.ts --job NAME --budget D (--briefs D3,D7 --voyage-budget V --parse-budget P \| --from NAME [--people N \| --only 12,40]) [--model haiku\|sonnet] [--effort E] [--thinking adaptive\|between_tools] [--max-tokens N] [--batch]` | Measures the criteria check on dev briefs only, apart from any run: agreement with the hidden facts per criterion field and on passing every must-have, tokens with cache reads and writes, cost and latency split into retrieval, reading records and the check. `--from` checks again the people an earlier sample checked, with other settings, live or by batch. Saves each sample in `.checks/` after every brief |
-| `pnpm bench:publish <run id>` | Makes a finished run the published run, the only one the Results page shows |
+| `pnpm bench:complete <run id> --budget D [--depth 300\|500] [--plan]` | Finishes a test run by the batch API at half price: Haiku checks past where adaptive review stopped, Sonnet checks of the first 50 people of each brief, and the recall by review depth from them. `--plan` prints what it would cost and spends nothing. `D` is the most the `bench-complete` ledger job may spend in total. Safe to stop and run again (see "A test run in two steps") |
+| `pnpm bench:publish <run id> [--findings file.json]` | Makes a finished run the published run, the only one the Results page shows, writing the findings in the file on it. It refuses a test run reviewed adaptively that `pnpm bench:complete` has not finished |
 | `pnpm keys create <label> [--daily N] [--site URL]` | Makes an access key for one recipient, under a label that names them in the log, allowed N searches a UTC day (default 10), and prints its access link once. Only the key's SHA-256 is stored, so the link cannot be shown again. `--site` defaults to `https://bench.abdulsami.dev` |
 | `pnpm keys list` | Lists every key: active or revoked, its searches today (UTC) against its daily limit, how often it was refused today, when it was made, when its link was first and last opened, and its last search. An email scanner or link preview can open a link before its recipient does, so an opening alone does not show who opened it |
 | `pnpm keys revoke <label>` | Turns a key off for good. Its link and the cookie it set stop working on the next search |
@@ -462,24 +463,49 @@ Three views appear only when the published run holds their data; a run without i
 | --- | --- | --- |
 | Same pipeline, two models | the run's settings name two of its pipelines as `"modelComparison": ["<pipeline>", "<pipeline>"]` | the `settings` JSON of `bench.run` |
 | Findings | `bench.run.findings` holds 1 to 4 `{ "title", "body" }` objects | a `findings jsonb` column on `bench.run` |
-| Recall by review depth | every scored brief of one pipeline has `bench.result.recall_by_depth` | a `recall_by_depth jsonb` column on `bench.result`: `{ "points": [{ "reviewed", "recall" }], "adaptiveReviewed" }` |
+| Recall by review depth | every scored brief of one pipeline has `bench.result.recall_by_depth` | a `recall_by_depth jsonb` column on `bench.result`: `{ "points": [{ "reviewed", "recall" }], "fixed", "adaptive" }` |
 
 `modelComparison` names the two pipelines that differ only in the model running the criteria check, in the order the
 page shows them. A run that lacks either of them shows no comparison.
 
 `recall_by_depth` holds, for one brief, the recall in the top 100 when the criteria check reviews the top `reviewed`
-people (the same depths on every brief), and how many people adaptive mode reviewed on that brief before it stopped, or
-null. The page averages them and marks the average stopping point. The two columns must use exactly these names: the
-page reads them through `to_jsonb`, so it works before migration `0013_review_depth` adds them, and until then they
-read as null.
+people, and the scores of two reviews, each `{ "reviewed", "recallAt100", "precisionAt10", "precisionAt30",
+"rPrecision" }`: `fixed`, the first 50 people, and `adaptive`, what the live search really did. A sweep saved before
+both reviews were kept shows its points only. Every result row also has `r_precision`, its precision in the top R
+where R is the brief's answer key size (migration `0016_r_precision`; it is null on rows saved before).
 
-`pnpm bench` fills `modelComparison` when a run has both full funnels, writes `"batchPipelines": []` (it calls every
-model live), and saves `recall_by_depth` on the Haiku full funnel's rows (`recallByDepth` in `src/lib/bench.ts`). It
-is worked out from the search itself: had the check stopped after the first n people, those of them it passed would
-come first and everyone else would follow in the funnel's order. Points go every 10 people, as deep as every search of
-the run is sure to review: 10 to 50 in fixed mode, 10 to 40 in adaptive. A review inside the funnel's top 100 cannot
-change who is in the top 100, so a fixed review's points are all equal; only reviewing past 100 raises them. Nothing
-fills `findings` yet.
+### A test run in two steps
+
+The full funnel's live row is adaptive review's: the ranking, the top 100, the misses and its latency. Reading the
+funnel deeper, and checking on Sonnet as well, would cost twice as much live, so a test run is finished by the batch
+API at half price:
+
+1. `pnpm bench --set test --pipeline keyword,vector,hybrid,hybrid_rerank,funnel,full_funnel_haiku --budget D
+   --parse-budget P --check-budget C` runs every search live and measures its latency. The full funnel also saves its
+   whole order (`detail.reachable`), so the second step knows who it would have read next.
+2. `pnpm bench:complete <run id> --budget D [--depth 300|500] [--plan]` then, from that order:
+   - checks on Haiku, by batch, the people adaptive review did not read, down to 300 (or 500) a brief, so the first 50
+     are always read;
+   - checks on Sonnet, by batch, the first 50 people of each brief, with the same records, criteria and prompt as
+     Haiku's, and saves them as `full_funnel_sonnet` rows ranked as a fixed review ranks them, with the batch cost of
+     its checks plus the parse and embedding it reuses, and no latency;
+   - with no further paid call, saves `recall_by_depth` on Haiku's rows, and in the run's settings `reviewSweep:
+     { depth, api: "batch", costUsd }`, `modelComparison`, `batchPipelines: ["full_funnel_sonnet"]` and
+     `modelAgreement`, each model's agreement with the hidden facts on the first 50 people of each brief.
+
+   `--plan` spends nothing: it prints, from the run's own records and the mean tokens of its live Haiku checks, how many
+   checks each part makes, what they should cost and the most they could, and refuses when what is left under the
+   job's budget (ledger job `bench-complete`) or Anthropic's cap cannot cover them. Without `--plan` it prints the same,
+   then sends one batch per brief and model, each reserved at its most in the spend ledger before it is sent and
+   settled at its real cost; they go out in turns while what is left covers them. Each batch's id, state and raw
+   replies are kept in `.checks/bench-run-<run id>/`, so the command is safe to stop and run again: it picks up every
+   batch sent by its id and pays for none twice. A refused, cut-off or unanswered check is kept as such and never
+   passes. It refuses unless the working tree is clean and at the run's commit, and the chunks and embeddings are the
+   run's.
+
+`pnpm bench:publish` refuses a test run reviewed adaptively whose second step is missing, and says what to run.
+`pnpm bench:publish <run id> --findings findings.json` writes 1 to 4 findings, a JSON array of `{ "title", "body" }`,
+on the run as it publishes it; their numbers are the writer's to take from the run.
 
 Latency comes only from live calls. A run whose settings list pipelines as `"batchPipelines": ["<pipeline>"]`, because
 their model calls went through the batch API, shows their latency as not measured, whatever `latency_ms` holds.
