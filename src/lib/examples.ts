@@ -3,6 +3,7 @@ import { z } from "zod";
 import { DEPTH, WARM_UP_QUERY, WARM_UP_REVIEW } from "./bench";
 import type { Brief } from "./briefs";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
+import { REVIEWS } from "./full-funnel";
 import { formatLatency } from "./format";
 import { search, type SearchDeps } from "./pipelines";
 import { EvidenceSource, SearchDetail, type CheckedPerson } from "./search-detail";
@@ -97,7 +98,7 @@ export async function makeExamples(
   const examples: StoredExample[] = [];
   let spentUsd = 0;
   for (const [i, brief] of briefs.entries()) {
-    const result = await search(pipeline, { pipeline: "full_funnel_haiku", query: brief.sentence, limit: DEPTH }, searchDeps).catch((error: unknown) => {
+    const result = await search(pipeline, { pipeline: "full_funnel_haiku", query: brief.sentence, limit: DEPTH, review: REVIEWS.fixed }, searchDeps).catch((error: unknown) => {
       throw new Error(`The search for ${brief.id} failed, so no example was saved`, { cause: error });
     });
     if (!result.detail) throw new Error(`The search for ${brief.id} returned no criteria check`);

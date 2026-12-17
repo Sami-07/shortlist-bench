@@ -7,7 +7,7 @@ import type { PersonFacts } from "./facts";
 import { writeFirm, type Firm } from "./firm";
 import type { VisiblePerson } from "./firm-visible";
 import { CHECK_SETTINGS, type CheckPages, type CriteriaChecker, type PersonCheck } from "./criteria-check";
-import { fullFunnel, reviewDone } from "./full-funnel";
+import { fullFunnel, REVIEWS, reviewDone } from "./full-funnel";
 import { FUNNEL_SETTINGS, funnel, mergeLanes } from "./funnel";
 import { queryParser, QueryParseError, type Criterion, type QueryParser } from "./funnel-criteria";
 import { search } from "./pipelines";
@@ -357,7 +357,7 @@ describe("the funnel", () => {
 
     const result = await search(
       pipeline,
-      { pipeline: "full_funnel_haiku", query: PAST_SEAT_QUERY, limit: 10 },
+      { pipeline: "full_funnel_haiku", query: PAST_SEAT_QUERY, limit: 10, review: REVIEWS.fixed },
       { voyage, parse: parsingAs(pastSeat), checkers: { full_funnel_haiku: checker } },
     );
 
@@ -377,7 +377,7 @@ describe("the funnel", () => {
 
     const result = await search(
       pipeline,
-      { pipeline: "full_funnel_haiku", query: PAST_SEAT_QUERY, limit: 10 },
+      { pipeline: "full_funnel_haiku", query: PAST_SEAT_QUERY, limit: 10, review: REVIEWS.fixed },
       { voyage, parse: parsingAs(pastSeat), checkers: { full_funnel_haiku: checker } },
     );
 
@@ -392,7 +392,7 @@ describe("the funnel", () => {
 
     await search(
       pipeline,
-      { pipeline: "full_funnel_haiku", query: PAST_SEAT_QUERY, limit: 10 },
+      { pipeline: "full_funnel_haiku", query: PAST_SEAT_QUERY, limit: 10, review: REVIEWS.fixed },
       { voyage, parse: parsingAs(pastSeat), checkers: { full_funnel_haiku: checker }, onCheck: (check) => arrived.push(check.personId) },
     );
 
@@ -429,8 +429,16 @@ describe("the funnel", () => {
 
   it("needs a criteria checker for a full funnel", async () => {
     await expect(
-      search(pipeline, { pipeline: "full_funnel_sonnet", query: PAST_SEAT_QUERY, limit: 10 }, { voyage, parse: parsingAs(pastSeat) }),
+      search(pipeline, { pipeline: "full_funnel_sonnet", query: PAST_SEAT_QUERY, limit: 10, review: REVIEWS.fixed }, { voyage, parse: parsingAs(pastSeat) }),
     ).rejects.toThrow(/needs a query parser and a criteria checker/);
+  });
+
+  it("needs a review for a full funnel, so no caller gets one it did not name", async () => {
+    const { checker, read } = checkingAs([]);
+    await expect(
+      search(pipeline, { pipeline: "full_funnel_haiku", query: PAST_SEAT_QUERY, limit: 10 }, { voyage, parse: parsingAs(pastSeat), checkers: { full_funnel_haiku: checker } }),
+    ).rejects.toThrow("The Full funnel (Haiku) pipeline needs a review for its criteria check");
+    expect(read).toEqual([]);
   });
 });
 

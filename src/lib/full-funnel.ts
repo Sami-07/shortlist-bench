@@ -17,9 +17,10 @@ import { readRecords } from "./visible-record";
 export const Review = z.object({ pageSize: z.number(), emptyPages: z.number(), depth: z.number() });
 export type Review = z.infer<typeof Review>;
 
-// The two reviews tuned on the dev briefs (docs/tuning.md). Fixed, the default, checks the top 50
-// at once. Adaptive goes on in pages of 10 until 30 people judged in a row fail, up to 500: it finds more
-// right people on broad searches, but reviews about three times as many, one page after another.
+// The two reviews tuned on the dev briefs (docs/tuning.md). Fixed checks the top 50 at once: live
+// search and the stored examples use it, for the visitor's wait and the daily limit. Adaptive, the
+// benchmark's default, goes on in pages of 10 until 30 people judged in a row fail, up to 500: it finds
+// more right people on broad searches, but reviews about three times as many, one page after another.
 export const REVIEWS = {
   fixed: { pageSize: 50, emptyPages: 1, depth: 50 },
   adaptive: { pageSize: 10, emptyPages: 3, depth: 500 },
@@ -54,7 +55,7 @@ export async function fullFunnel(
   request: FullFunnelRequest,
   deps: FullFunnelDeps,
   settings: FunnelSettings = FUNNEL_SETTINGS,
-  review: Review = REVIEWS.fixed,
+  review: Review,
 ): Promise<FullFunnelResult> {
   // 1 to 3. Parse the query, search the two lanes and merge them into one pool.
   const found = await funnel(db, request, deps, settings);

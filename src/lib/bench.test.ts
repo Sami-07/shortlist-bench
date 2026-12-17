@@ -1,6 +1,6 @@
 import { sql, type Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { foundIn, precisionAt, publishRun, readPublishedRun, recallAt, recallByDepth, resumeBenchmark, runBenchmark } from "./bench";
+import { foundIn, precisionAt, publishRun, readPublishedRun, recallAt, readRun, recallByDepth, resumeBenchmark, runBenchmark } from "./bench";
 import { BRIEFS, type Brief } from "./briefs";
 import { CHECK_SETTINGS, type CriteriaChecker } from "./criteria-check";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
@@ -286,7 +286,7 @@ describe("the benchmark harness", () => {
   it("limits a run to the people given: every pipeline searches only them, answer keys count only them, and the run says so", async () => {
     const voyage = voyageClient({ fetch: fakeVoyage().fetch, apiKey: "k", ledger: owner, job: { name: "bench", budgetUsd: 1, log: () => {} }, tier: "1" });
     await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
-    const limited = { ...plan, pipelines: [...PIPELINE_NAMES], people: [2, 3] };
+    const limited = { ...plan, pipelines: [...PIPELINE_NAMES], people: [2, 3], review: REVIEWS.fixed };
 
     const parse: QueryParser = async () => ({
       criteria: [{ kind: "structured", field: "industry", value: ["fintech"], mustHave: true }],
@@ -367,6 +367,40 @@ describe("the benchmark harness", () => {
       expect.objectContaining({ provider: "voyage", model: "voyage-4", inputTokens: expect.any(Number), costUsd: expect.any(Number) }),
       expect.objectContaining({ provider: "voyage", model: "rerank-3", inputTokens: expect.any(Number), costUsd: expect.any(Number) }),
     ]);
+  });
+
+  it("reviews with the adaptive review when the plan names none, and refuses it on Sonnet before saving anything", async () => {
+    const voyage = voyageClient({ fetch: fakeVoyage().fetch, apiKey: "k", ledger: owner, job: { name: "bench", budgetUsd: 1, log: () => {} }, tier: "1" });
+    await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
+    const parse: QueryParser = async () => ({
+      criteria: [{ kind: "structured", field: "industry", value: ["fintech"], mustHave: true }],
+      call: { provider: "anthropic", model: "claude-haiku-5-5", inputTokens: 2000, outputTokens: 100, costUsd: 0.00025, latencyMs: 800, excludedMs: 2 },
+    });
+    const pageSizes: (number | undefined)[] = [];
+    const checker: CriteriaChecker = {
+      settings: CHECK_SETTINGS.haiku,
+      check: async (_query, criteria, records, _onCheck, pages) => {
+        pageSizes.push(pages?.size);
+        const checks = records.map((record) => ({
+          personId: record.personId,
+          outcome: "checked" as const,
+          problem: null,
+          results: criteria.map(() => ({ pass: false, quote: null, source: null, partId: null, unproven: false })),
+        }));
+        return { checks, calls: [], latencyMs: 1 };
+      },
+    };
+    const connections = { owner, pipeline, voyage, parse, checkers: { full_funnel_haiku: checker, full_funnel_sonnet: { ...checker, settings: CHECK_SETTINGS.sonnet } }, hidden: fixture };
+
+    await expect(runBenchmark(connections, { ...plan, pipelines: ["full_funnel_sonnet"] })).rejects.toThrow(
+      /^A review of up to 500 people on .+ reserves at least \$.+ a search, more than Anthropic's cap of \$15\.00/,
+    );
+    expect(await owner.selectFrom("bench.run").select("id").execute()).toEqual([]);
+
+    const runId = await runBenchmark(connections, { ...plan, pipelines: ["full_funnel_haiku"] });
+    expect((await readRun(owner, runId))?.settings.criteriaCheck).toEqual({ ...REVIEWS.adaptive, pipelines: { full_funnel_haiku: CHECK_SETTINGS.haiku } });
+    // The warm-up reviews one person; the brief's search reads pages of 10.
+    expect(pageSizes).toEqual([1, REVIEWS.adaptive.pageSize]);
   });
 
   it("refuses, before any paid call or saving anything, a run using vectors while a chunk of the people in play has no embedding", async () => {

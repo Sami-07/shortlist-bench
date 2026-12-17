@@ -22,7 +22,7 @@ const usage =
   "       pnpm bench --resume <run id> [--budget D] [--parse-budget D] [--check-budget D] [--voyage-tier free|1]\n" +
   `  --pipeline     one or more of ${PIPELINE_NAMES.join(", ")} (default: all)\n` +
   "  --sample       search only the 200 people of the notes sample, and score against their part of each answer key\n" +
-  "  --review       how the full funnels' criteria check reads each ranking: fixed (the top 50, the default) or adaptive (pages of 10 until 30 people in a row fail, up to 500)\n" +
+  "  --review       how the full funnels' criteria check reads each ranking: adaptive (pages of 10 until 30 people judged in a row fail, up to 500; the default) or fixed (the top 50, as live search checks)\n" +
   "  --resume       carry on a run that stopped part way, running only the searches it has no result for, with the same code\n" +
   "  --budget       the most the bench may spend in total, across all its runs; needed when a pipeline calls Voyage\n" +
   "  --parse-budget the most the funnels' query parsing may spend on Anthropic in total, across all runs; needed for a funnel\n" +
@@ -34,7 +34,7 @@ const { values } = parseArgs({
     family: { type: "string" },
     pipeline: { type: "string" },
     sample: { type: "boolean", default: false },
-    review: { type: "string", default: "fixed" },
+    review: { type: "string" },
     resume: { type: "string" },
     budget: { type: "string" },
     "parse-budget": { type: "string" },
@@ -49,15 +49,16 @@ const resume = values.resume === undefined ? null : Number(values.resume);
 const tier = values["voyage-tier"];
 const budget = Number(values.budget ?? 0);
 const briefs = BRIEFS.filter((brief) => (values.set === undefined || brief.set === values.set) && (family === null || brief.family === family));
-const review = values.review === "fixed" || values.review === "adaptive" ? REVIEWS[values.review] : null;
-const choosesSearches = values.set !== undefined || family !== null || values.pipeline !== undefined || values.sample || values.review !== "fixed";
+// Left out, the run takes the benchmark's default review; a resumed run keeps the review it started with.
+const review = values.review === "fixed" || values.review === "adaptive" ? REVIEWS[values.review] : undefined;
+const choosesSearches = values.set !== undefined || family !== null || values.pipeline !== undefined || values.sample || values.review !== undefined;
 if (
   pipelines.length !== requested.length ||
   (values.set !== undefined && values.set !== "dev" && values.set !== "test") ||
   (family !== null && !BRIEFS.some((brief) => brief.family === family)) ||
   (resume !== null && (!Number.isInteger(resume) || resume < 1 || choosesSearches)) ||
   !isVoyageTier(tier) ||
-  review === null ||
+  (values.review !== undefined && review === undefined) ||
   !(budget >= 0) ||
   briefs.length === 0
 ) {

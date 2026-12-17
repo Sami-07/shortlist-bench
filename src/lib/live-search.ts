@@ -2,7 +2,7 @@ import { sql, type Kysely } from "kysely";
 import { hashKey } from "./access-keys";
 import { DEPTH } from "./bench";
 import { CHECK_SETTINGS, liveChecker, type CriteriaChecker } from "./criteria-check";
-import { passesMustHaves } from "./full-funnel";
+import { passesMustHaves, REVIEWS } from "./full-funnel";
 import type { LiveDatabase, LiveSearchOutcome, PipelineDatabase } from "./db";
 import type { ShownPerson } from "./examples";
 import { QueryParseError, queryParser, type Criterion, type QueryParser } from "./funnel-criteria";
@@ -184,7 +184,7 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
   try {
     const result = await search(
       deps.pipeline,
-      { pipeline: "full_funnel_haiku", query: opened.query, limit: DEPTH },
+      { pipeline: "full_funnel_haiku", query: opened.query, limit: DEPTH, review: REVIEWS.fixed },
       {
         voyage: voyageClient({ fetch: deps.fetch, apiKey: deps.voyageKey, ledger, job, tier: VOYAGE_TIER }),
         parse: parseAndSend,

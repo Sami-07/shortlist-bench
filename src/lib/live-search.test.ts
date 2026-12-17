@@ -5,7 +5,7 @@ import { z } from "zod";
 import { createAccessKey, DEFAULT_DAILY_SEARCHES, revokeAccessKey } from "./access-keys";
 import type { Database } from "./db";
 import { embedChunks } from "./embed";
-import { writeFirm } from "./firm";
+import { generateFirm, writeFirm, type Firm } from "./firm";
 import { LIVE_SEARCH_JOB, linkDailySearches, openLink, openLiveSearch, REFUSALS, readQuery, runLiveSearch, type LiveEvent, type LiveSearchDeps } from "./live-search";
 import { jobSpentUsd } from "./spend";
 import { openTestDatabases } from "./test-database";
@@ -40,11 +40,15 @@ function fakeAnthropic(answer: (body: string) => Response | null = () => null) {
   };
 }
 
-// The fixture firm, embedded, with an active key for one test recipient, and a fetch that sends
+// The fixture firm, or the one given, embedded, with an active key for one test recipient, and a fetch that sends
 // Anthropic's requests to fakeAnthropic and Voyage's to fakeVoyage, counting every request.
-async function setUp({ anthropic = fakeAnthropic(), voyageAnswer }: { anthropic?: (body: string) => Promise<Response>; voyageAnswer?: (url: string) => Response | null } = {}) {
+async function setUp({
+  anthropic = fakeAnthropic(),
+  voyageAnswer,
+  firm = fixture,
+}: { anthropic?: (body: string) => Promise<Response>; voyageAnswer?: (url: string) => Response | null; firm?: Firm } = {}) {
   const databases = await openTestDatabases();
-  await writeFirm(databases.owner, fixture, []);
+  await writeFirm(databases.owner, firm, []);
   const voyage = fakeVoyage();
   const embedJob = { name: "embed", budgetUsd: 1, log: () => {} };
   await embedChunks({ db: databases.owner, voyage: voyageClient({ fetch: voyage.fetch, apiKey: "k", ledger: databases.owner, job: embedJob, tier: "1" }), log: () => {} }, { personIds: null });
@@ -345,6 +349,18 @@ describe("running a live search", () => {
     expect(logged?.waited_ms).toBeGreaterThanOrEqual(done.latencyMs);
     expect(logged?.cost_usd).toBeCloseTo(costUsd, 12);
     expect(logged?.cost_usd).toBeCloseTo(await jobSpentUsd(owner, LIVE_SEARCH_JOB), 12);
+    await close();
+  });
+
+  it("checks the top 50 people at once, the fixed review, however many it finds", async () => {
+    const { key, deps, close } = await setUp({ firm: generateFirm({ seed: 1, size: 60, briefs: [] }) });
+
+    const events = await search(deps, key);
+
+    const done = events.at(-1);
+    if (done?.stage !== "done") throw new Error("The search did not finish");
+    expect(done.detail.lanes.notes.length).toBeGreaterThan(50);
+    expect(done.detail.checked).toHaveLength(50);
     await close();
   });
 
