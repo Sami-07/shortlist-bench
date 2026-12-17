@@ -65,7 +65,6 @@ describe("shapeResults", () => {
         precisionAt30: 0,
         rPrecision: null,
         medianLatencyMs: 150,
-        p95LatencyMs: 200,
         costUsd: 0,
         review: null,
       },
@@ -77,7 +76,6 @@ describe("shapeResults", () => {
         precisionAt30: 0,
         rPrecision: null,
         medianLatencyMs: 400,
-        p95LatencyMs: 500,
         costUsd: 0.000003,
         review: null,
       },
@@ -132,8 +130,8 @@ describe("shapeResults", () => {
 
   it("has no latency for a pipeline whose model calls went through the batch API", () => {
     const [keyword, vector] = shapeResults(twoTestBriefs, { ...noExtras, batchPipelines: ["vector"] }).pipelines;
-    expect([keyword?.medianLatencyMs, keyword?.p95LatencyMs]).toEqual([150, 200]);
-    expect([vector?.medianLatencyMs, vector?.p95LatencyMs]).toEqual([null, null]);
+    expect(keyword?.medianLatencyMs).toBe(150);
+    expect(vector?.medianLatencyMs).toBeNull();
   });
 
   it("passes the findings through", () => {

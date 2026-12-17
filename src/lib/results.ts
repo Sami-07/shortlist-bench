@@ -48,7 +48,7 @@ export const ReviewScores = z.object({
 export type ReviewScores = z.infer<typeof ReviewScores>;
 
 // One review averaged over briefs. R-precision and cost are null unless every brief has one.
-export function averageReviews(scores: ReviewScores[]): ReviewScores {
+function averageReviews(scores: ReviewScores[]): ReviewScores {
   const rPrecisions = scores.flatMap((score) => score.rPrecision ?? []);
   const costs = scores.flatMap((score) => score.costUsd ?? []);
   return {
@@ -126,7 +126,6 @@ export type PipelineSummary = {
   rPrecision: number | null;
   // Null for a pipeline run through the batch API: latency comes only from live calls.
   medianLatencyMs: number | null;
-  p95LatencyMs: number | null;
   costUsd: number;
   // Which review of the criteria check made a full funnel's list; null for the other pipelines.
   review: "adaptive" | "fixed" | null;
@@ -242,7 +241,6 @@ export function shapeResults(run: PublishedRun, extras: RunExtras): ResultsView 
       precisionAt30: mean(results.map((result) => result.precisionAt30)),
       rPrecision: rPrecisions.length === scored.length ? mean(rPrecisions) : null,
       medianLatencyMs: batched ? null : median(latencies),
-      p95LatencyMs: batched ? null : percentile(95, latencies),
       costUsd: mean(results.map((result) => result.costUsd)),
       review: reviewOf(pipeline),
     };
@@ -442,16 +440,10 @@ function reviewDepth(runId: number, scored: BriefSettings[], extras: RunExtras):
 
 export const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
 
-export function median(values: number[]): number {
+function median(values: number[]): number {
   const sorted = values.toSorted((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
-}
-
-// Nearest rank: the smallest value at or above p% of the values.
-function percentile(p: number, values: number[]): number {
-  const sorted = values.toSorted((a, b) => a - b);
-  return sorted[Math.max(0, Math.ceil((p / 100) * sorted.length) - 1)];
 }
 
 // A share above 0% never shows as 0%, and one below 100% never as 100%.

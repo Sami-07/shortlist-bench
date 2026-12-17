@@ -79,7 +79,8 @@ API at half price:
 
    With `--without-sonnet` it skips Sonnet: no Sonnet rows, `modelAgreement` for Haiku alone, and `sonnetLeftOut: true`
    in the settings, so publishing takes the run as whole and the pages leave Sonnet out instead of showing it missing.
-   Sonnet is in none of the test plan's comparisons. A completion that has sent Sonnet's batches refuses `--without-sonnet`; one begun without it
+   Sonnet is in none of the test plan's comparisons. The published run, 25, was completed this way: its second step
+   checked down to 300 people a brief for $1.01 at batch price. A completion that has sent Sonnet's batches refuses `--without-sonnet`; one begun without it
    and run again with Sonnet collects Haiku's batches by their ids and pays for none twice.
 
    `--plan` spends nothing: it prints, from the run's own records and the mean tokens of its live Haiku checks, how many
@@ -112,11 +113,11 @@ their model calls went through the batch API, shows their latency as not measure
 
 It reads the published run on every request through the `bench_site` login, so a newly published run
 appears without a redeploy, and the build never needs the database. It scores the run's test briefs, or its dev briefs
-when it has no test briefs and then says so, and says when the run searched only a sample. It shows quality against
-cost per search (recall in the top 100 and precision in the top 10, one dot per pipeline), the pipeline diagram, a table
-per pipeline with median and 95th percentile latency and cost, and a table by family. Its data shaping is in
-`src/lib/results.ts`; the charts are plain HTML and CSS drawn on the server, and the only client code counts up the
-figures in the hero.
+when it has no test briefs and then says so, and says when the run searched only a sample. It shows recall in the top
+100 against cost per search (one dot per pipeline), a table per pipeline with median latency and cost, the four
+comparisons of [test-plan.md](test-plan.md), and a table by family. How each pipeline works is on the Method page. Its
+data shaping is in `src/lib/results.ts`; the charts are plain HTML and CSS drawn on the server, and the only client
+code counts up the figures in the hero.
 
 Two views appear only when the published run holds their data; a run without it shows neither:
 

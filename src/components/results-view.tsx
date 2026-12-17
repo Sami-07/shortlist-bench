@@ -1,7 +1,7 @@
+import Link from "next/link";
 import { Fragment, type ReactNode } from "react";
 import { AnimatedNumber } from "@/components/animated-number";
-import { PipelineDiagram } from "@/components/pipeline-diagram";
-import { QualityCostChart } from "@/components/quality-cost-chart";
+import { RecallCostChart } from "@/components/recall-cost-chart";
 import { ReviewDepthChart } from "@/components/review-depth-chart";
 import { formatDate, formatLatency, formatUsd } from "@/lib/format";
 import { pipelineLabel } from "@/lib/pipelines";
@@ -27,26 +27,18 @@ export function ResultsView({ view }: { view: View }) {
 
       {view.findings && <Findings findings={view.findings} />}
 
-      <Section title="Quality against cost per search">
+      <Section title="Recall against cost per search">
         <p className="max-w-2xl leading-7 text-muted-foreground">
-          Each dot is one pipeline, averaged over the {view.briefs.length} {briefWord}. Higher is better; further
-          left is cheaper. The cost axis is logarithmic: each step is ten times the last.
+          Each dot is one pipeline&apos;s recall in the top 100, averaged over the {view.briefs.length} {briefWord}. Higher
+          is better; further left is cheaper. The cost axis is logarithmic: each step is ten times the last. The{" "}
+          <Link href="/method#pipelines" className="text-primary underline-offset-4 hover:underline">Method page</Link>{" "}
+          says how each pipeline works.
         </p>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
           The baselines were barely tuned; the funnel was tuned on ten practice briefs, the dev set.
         </p>
         <div className="mt-8">
-          <QualityCostChart pipelines={view.pipelines} />
-        </div>
-      </Section>
-
-      <Section title="The pipelines">
-        <p className="max-w-2xl leading-7 text-muted-foreground">
-          Each pipeline takes the recruiter&apos;s sentence and returns a ranked list of people from the firm&apos;s
-          records. None of them can read the hidden facts that decide who truly matches.
-        </p>
-        <div className="mt-8">
-          <PipelineDiagram pipelines={view.pipelines} />
+          <RecallCostChart pipelines={view.pipelines} />
         </div>
       </Section>
 
@@ -193,12 +185,11 @@ const REVIEW_WORDS: Record<NonNullable<PipelineSummary["review"]>, string> = {
 
 function PipelineTable({ view }: { view: View }) {
   const depth = view.reviewDepth;
-  const deepseek = view.pipelines.some((pipeline) => pipeline.pipeline === "full_funnel_deepseek");
   const rPrecision = (share: number | null) => (share === null ? "—" : formatPercent(share));
   return (
     <>
       <TableScroller label="Results by pipeline">
-        <table className="w-full min-w-[46rem] text-left text-sm">
+        <table className="w-full min-w-[40rem] text-left text-sm">
           <caption className="sr-only">Scores, latency and cost per pipeline</caption>
           <thead className="border-b text-muted-foreground">
             <tr>
@@ -208,7 +199,6 @@ function PipelineTable({ view }: { view: View }) {
               <th scope="col" className={headCell}>Precision in top 30</th>
               <th scope="col" className={`${headCell} whitespace-nowrap`}>R-precision</th>
               <th scope="col" className={headCell}>Median latency</th>
-              <th scope="col" className={headCell}>95th percentile latency</th>
               <th scope="col" className="py-3 text-right font-medium">Cost per search</th>
             </tr>
           </thead>
@@ -227,7 +217,6 @@ function PipelineTable({ view }: { view: View }) {
                   <td className={cell}>{formatPercent(pipeline.precisionAt30)}</td>
                   <td className={cell}>{rPrecision(pipeline.rPrecision)}</td>
                   <td className={cell}>{formatLatency(pipeline.medianLatencyMs)}</td>
-                  <td className={cell}>{formatLatency(pipeline.p95LatencyMs)}</td>
                   <td className="py-3 text-right">{formatUsd(pipeline.costUsd)}</td>
                 </tr>
                 {/* The fixed review is scored on the same searches as the adaptive one, so it
@@ -242,7 +231,6 @@ function PipelineTable({ view }: { view: View }) {
                     <td className={cell}>{formatPercent(depth.fixed.precisionAt10)}</td>
                     <td className={cell}>{formatPercent(depth.fixed.precisionAt30)}</td>
                     <td className={cell}>{rPrecision(depth.fixed.rPrecision)}</td>
-                    <td className={cell}>—</td>
                     <td className={cell}>—</td>
                     <td className="py-3 text-right">{depth.fixed.costUsd === null ? "—" : formatUsd(depth.fixed.costUsd)}</td>
                   </tr>
@@ -289,20 +277,14 @@ function PipelineTable({ view }: { view: View }) {
           </Definition>
         )}
         <Definition term="Latency">
-          end to end for one search on the machine that ran the benchmark, including its round trip to the database.
-          It leaves out time we spend pacing requests to a provider&apos;s rate limit, waiting after requests the
-          provider refused, and recording what each call cost.
+          end to end for one search on the machine that ran the benchmark, leaving out waits for providers&apos; rate
+          limits.
           {view.pipelines.some((pipeline) => pipeline.medianLatencyMs === null) &&
             " It is not measured for a pipeline whose model calls went through the batch API: only live calls are timed."}
-          {deepseek &&
+          {view.pipelines.some((pipeline) => pipeline.pipeline === "full_funnel_deepseek") &&
             view.deepseekAtOnce !== null &&
             ` The other pipelines ran one search at a time, with nothing beside them. ${pipelineLabel("full_funnel_deepseek")} ran its searches afterwards, ${view.deepseekAtOnce} at a time, so its latency was measured under that load.`}
         </Definition>
-        {deepseek && (
-          <Definition term={pipelineLabel("full_funnel_deepseek")}>
-            its checker, DeepSeek V4.1 Flash, also wrote the recruiter notes it reads.
-          </Definition>
-        )}
         <Definition term="Cost per search">
           what the search&apos;s paid calls cost at list prices, averaged.
           {depth?.adaptive &&
@@ -372,10 +354,11 @@ function FamilyTable({ view }: { view: View }) {
   );
 }
 
-// A share's difference in percentage points, signed so a gap reads the right way round.
+// A share's difference in percentage points. The sign comes from the unrounded share, so a range
+// end just below zero reads −0.0, not 0.0 as if it touched zero.
 function formatPoints(share: number): string {
   const points = Math.round(share * 1000) / 10;
-  return `${points > 0 ? "+" : points < 0 ? "−" : ""}${Math.abs(points).toFixed(1)} points`;
+  return `${share > 0 ? "+" : share < 0 ? "−" : ""}${Math.abs(points).toFixed(1)} points`;
 }
 
 function Comparisons({ view }: { view: View }) {
@@ -383,14 +366,13 @@ function Comparisons({ view }: { view: View }) {
   return (
     <>
       <p className="max-w-2xl leading-7 text-muted-foreground">
-        On each brief we take the first score minus the second. The gap is the average of those differences, and its
-        range is a 98.75% interval from a paired t-test over the briefs, wide enough that all four ranges hold together
-        at least 95% of the time. These four were fixed in the test plan before any pipeline in them ran on a test brief; no other
-        pair is tested.
+        On each brief we take the first score minus the second; the gap is the average. The range is where the true gain
+        probably lies: a 98.75% interval, wide enough that all four ranges hold together at least 95% of the time. A gap
+        is settled when its whole range is above zero or below it. These four were fixed before any pipeline in them ran
+        on a test brief; no other pair is tested.
       </p>
       <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-        A gap is settled when its whole range lies on one side of zero. The briefs come in six families, each written
-        to one pattern, so they are not fully independent of each other.
+        The briefs come in six families, each written to one pattern, so they are not fully independent.
         {withoutInterval && " A range is made only for a run of the 30 test briefs."}
       </p>
       {/* A list rather than a table, so on a phone each gap sits under its comparison instead of

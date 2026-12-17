@@ -143,8 +143,7 @@ results are read was fixed before the test run, in [docs/test-plan.md](docs/test
 ## Adding a search method
 
 1. In `src/lib/pipelines.ts`, add its name to `PIPELINE_NAMES` and its label to `PIPELINE_LABELS`. The type checker
-   then points at the two other places that must know it: the `switch` in `search()`, where the new case returns its
-   ranked people, and `PIPELINE_STAGES` in `src/components/pipeline-diagram.tsx`, which draws it on the site.
+   then points at the `switch` in `search()`, where the new case returns its ranked people.
 2. Search through the `db` that `search()` is given: it is the pipeline login and reads only the `visible` schema. If
    the method needs a SQL function, add it in a new migration at the end of `migrations` in `src/lib/db.ts`, in the
    `visible` schema, granted to `bench_pipeline` as `keyword_people` is, and run `pnpm db:migrate`.

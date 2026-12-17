@@ -1,34 +1,23 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
-import { cache, Suspense, type ReactNode } from "react";
-import { CheckModelRows, FullFunnelTerms, ModelRow, modelName, resultSections, ScrollBox, Term } from "@/components/method-results";
+import { Suspense, type ReactNode } from "react";
+import { CheckAgreement, modelName } from "@/components/method-results";
 import { WorkedExampleView } from "@/components/worked-example-view";
 import { DEPTH } from "@/lib/bench";
 import { BRIEFS } from "@/lib/briefs";
 import { CHECK_SETTINGS } from "@/lib/criteria-check";
 import { siteDatabase } from "@/lib/db";
-import { FIRM_YEAR } from "@/lib/facts";
-import { COMPANY_COUNT, FULL_SIZE, PLANT_MATCH_RATE, PLANT_RATE, SEARCH_COUNT } from "@/lib/firm";
-import {
-  MISSING_OWNERSHIP_RATE,
-  MISSING_REVENUE_RATE,
-  MISSING_STAGE_RATE,
-  STALE_OLDER_RATE,
-  STALE_RECENT_FROM,
-  STALE_RECENT_RATE,
-  TITLE_VARIANT_RATE,
-} from "@/lib/firm-visible";
+import { COMPANY_COUNT, FULL_SIZE, PLANT_RATE, SEARCH_COUNT } from "@/lib/firm";
 import { formatDate } from "@/lib/format";
-import { FUNNEL_SETTINGS } from "@/lib/funnel";
-import { PARSE_EFFORT, PARSE_MODEL } from "@/lib/funnel-criteria";
-import { JUDGE_HIVE_THINKING } from "@/lib/judge-hive";
+import { REVIEWS } from "@/lib/full-funnel";
+import { PARSE_MODEL } from "@/lib/funnel-criteria";
 import { loadMethodData } from "@/lib/method";
 import { NOTES_MODEL } from "@/lib/notes-hive";
 import { SPOT_CHECK_MODEL } from "@/lib/notes-spot-check";
-import { HYBRID_LANE_DEPTH, RERANK_DEPTH } from "@/lib/pipelines";
-import { FAMILIES, formatPercent } from "@/lib/results";
-import { EMBEDDING_DIMENSIONS, EMBEDDING_MODEL, RERANK_MODEL } from "@/lib/voyage";
+import { RERANK_DEPTH } from "@/lib/pipelines";
+import { formatPercent } from "@/lib/results";
+import { EMBEDDING_MODEL, RERANK_MODEL } from "@/lib/voyage";
 import storedExample from "@/lib/worked-example.json";
 import { WorkedExample } from "@/lib/worked-example";
 
@@ -38,39 +27,13 @@ export const metadata: Metadata = {
 };
 
 const example = WorkedExample.parse(storedExample);
-const devBriefs = BRIEFS.filter((brief) => brief.set === "dev");
-const testBriefs = BRIEFS.filter((brief) => brief.set === "test");
-
-// Read once per request, for the table of contents and the sections that show stored results.
-const methodData = cache(async () => {
-  await connection();
-  return loadMethodData(siteDatabase);
-});
-
-// Sections before and after the stored results, which appear between them once they exist.
-const BEFORE = [
-  { id: "data", title: "Two layers of data" },
-  { id: "notes", title: "Notes and the leak check" },
-  { id: "answer-keys", title: "Briefs and answer keys" },
-  { id: "example", title: "A worked example" },
-  { id: "pipelines", title: "The pipelines" },
-  { id: "filters", title: "Hard filters and soft boosts" },
-  { id: "metrics", title: "Metrics" },
-];
-const AFTER = [
-  { id: "tuning", title: "Dev and test split" },
-  { id: "models", title: "Which model did what" },
-  { id: "logging", title: "Live searches are logged" },
-  { id: "limits", title: "Known limits" },
-];
-type Entry = { id: string; title: string };
+const practice = BRIEFS.filter((brief) => brief.set === "dev").length;
+const test = BRIEFS.filter((brief) => brief.set === "test").length;
+const deepseek = modelName(NOTES_MODEL);
+const haiku = modelName(CHECK_SETTINGS.haiku.model);
+const { adaptive, fixed } = REVIEWS;
 
 export default function MethodPage() {
-  const section = (id: string) => {
-    const entry = [...BEFORE, ...AFTER].find((known) => known.id === id);
-    if (!entry) throw new Error(`The Method page has no section ${id}`);
-    return entry;
-  };
   return (
     <main className="mx-auto w-full max-w-5xl flex-1 px-5 pb-24 sm:px-8">
       <header className="pt-16 sm:pt-24">
@@ -84,136 +47,63 @@ export default function MethodPage() {
         </p>
       </header>
 
-      <Suspense fallback={<Contents entries={[...BEFORE, ...AFTER]} />}>
-        <FullContents />
-      </Suspense>
-
-      <Section entry={section("data")}>
-        <Lead>
-          Code makes the truth first, with no model, then writes a messy visible record from it.
-        </Lead>
+      <Section id="data" title="A made-up firm">
+        <Lead>Code writes the truth first, with no model, then a messy record from it.</Lead>
         <div className="mt-8 grid gap-3 text-sm leading-6 sm:grid-cols-[1fr_auto_1fr] sm:items-stretch">
           <Box title="Hidden facts" note="Never read by a pipeline">
-            Every seat held (function, level, company, years), location, where and how readily they would move, pay, the
-            seat wanted next, and each past-search candidacy. Each company&apos;s industry, funding stage,
-            ownership, revenue, head count and headquarters.
+            Every job held (function, level, company, years), location, where they would move, pay, the job wanted
+            next and each past-search candidacy. Each company&apos;s industry, funding stage, ownership, revenue, head
+            count and headquarters.
           </Box>
           <span aria-hidden="true" className="self-center text-center text-muted-foreground">
             <span className="sm:hidden">↓</span>
             <span className="hidden sm:inline">→</span>
           </span>
           <Box title="Visible record" note="All a pipeline can read">
-            Profiles (name, headline, location), work-history rows, the CRM&apos;s company records, a line per past-search
-            candidacy, and 2 to 4 recruiter notes or call summaries per person.
+            Profiles, work-history rows, the CRM&apos;s company records, a line per past-search candidacy, and 2 to 4
+            recruiter notes per person.
           </Box>
         </div>
-        <p className="mt-6 max-w-2xl leading-7 text-muted-foreground">
-          The firm holds {FULL_SIZE.toLocaleString("en-US")} people, {COMPANY_COUNT.toLocaleString("en-US")} companies and{" "}
-          {SEARCH_COUNT} past searches. The visible record is messy on purpose:
-        </p>
-        <ul className="mt-4 max-w-2xl list-disc space-y-1 pl-5 leading-7 text-muted-foreground">
-          <li>About {formatPercent(TITLE_VARIANT_RATE)} of titles are written another way (&ldquo;Head of Engineering&rdquo;, &ldquo;VP, Eng&rdquo;).</li>
-          <li>
-            A profile is stale, its newest job told only in a note, for {formatPercent(STALE_RECENT_RATE)} of people whose
-            newest job began in {STALE_RECENT_FROM} or later and {formatPercent(STALE_OLDER_RATE)} of others with more than
-            one job.
-          </li>
-          <li>
-            Company records lack the funding stage for about {formatPercent(MISSING_STAGE_RATE)} of companies that have one,
-            the ownership for {formatPercent(MISSING_OWNERSHIP_RATE)} and the revenue for {formatPercent(MISSING_REVENUE_RATE)}.
-          </li>
-        </ul>
-        <p className="mt-4 max-w-2xl leading-7 text-muted-foreground">
-          Hidden facts sit in a schema the pipelines&apos; login cannot read; this site&apos;s login reads only stored
-          runs.
-        </p>
+        <P>
+          The firm holds {FULL_SIZE.toLocaleString("en-US")} people, {COMPANY_COUNT.toLocaleString("en-US")} companies
+          and {SEARCH_COUNT} past searches. The record is messy on purpose: titles are written many ways, some profiles
+          miss the newest job, and some company records lack details. The pipelines&apos; database login cannot read
+          the hidden facts.
+        </P>
       </Section>
 
-      <Section entry={section("notes")}>
+      <Section id="notes" title="Notes, and how they were checked">
         <Lead>
-          Code plans each note&apos;s date and hidden facts. {modelName(NOTES_MODEL)} wrote all 60,555 notes from those
-          plans for $11.52, told to add no fact of a kind a brief can test.
+          Code plans each note: its date and the hidden facts it must tell. {deepseek} wrote all 60,555 notes from those
+          plans, told to add no fact a brief could test.
         </Lead>
-        <p className="mt-4 max-w-2xl leading-7 text-muted-foreground">
-          Each passed a word scan and a blind reading: the same model read it without the plan, and code compared what
-          it found with the plan. Failed people were rewritten, up to ten times a round.
-        </p>
-        <dl className="mt-6 grid max-w-3xl gap-4 border-y py-6 sm:grid-cols-3">
-          <Figure value="126 of 130" label="errors the checks caught, 96 the writer made and 34 planted, on 174 notes labelled during the build" />
-          <Figure value="1 of 44" label="good notes the checks rejected, on the same set" />
-          <Figure value="0 of 62" label="notes Claude Haiku flagged, of a random 500, that contradict a hidden fact" />
-        </dl>
-        <p className="mt-4 max-w-2xl leading-7 text-muted-foreground">
-          In that leak check, by a different model family, an LLM reviewer, not the author, read the 62 flagged notes:
-          none contradicts a fact; 2 (0.4% of the 500) hint at something the plan did not give. The 500 were drawn before
-          two rules were added and 111 people&apos;s notes rewritten.
-        </p>
+        <P>
+          The same model then read each note back blind, without its plan, and code compared what it found with the
+          plan. A person whose notes lost, added or changed a fact was written again. As a second opinion,{" "}
+          {modelName(SPOT_CHECK_MODEL)}, from another model family, read 500 random notes. An LLM reviewer read the 62
+          it flagged: none contradicts a hidden fact, and 2 hint at something the plan did not give.
+        </P>
       </Section>
 
-      <Section entry={section("answer-keys")}>
+      <Section id="answer-keys" title="Briefs and answer keys">
         <Lead>
-          A brief is a recruiter&apos;s sentence plus a rule over hidden facts. Its answer key is exactly the people the
-          rule selects, so it is code, not anyone&apos;s judgement.
+          A brief is a recruiter&apos;s sentence plus a rule over the hidden facts, written in code. Its answer key is
+          exactly the people the rule selects, so no one&apos;s judgement decides it.
         </Lead>
-        <p className="mt-4 max-w-2xl leading-7 text-muted-foreground">
-          The author reviewed all {BRIEFS.length} briefs. A second matcher, written only from each brief&apos;s approved
-          wording, matched all {BRIEFS.length} answer keys person by person.
-        </p>
-        <ScrollBox label="Briefs by family">
-          <table className="w-full text-left text-sm">
-            <caption className="sr-only">Briefs by family, in the dev and test sets</caption>
-            <thead className="border-b text-muted-foreground">
-              <tr>
-                <th scope="col" className="py-3 pr-4 font-medium">Family</th>
-                <th scope="col" className="py-3 pr-4 font-medium">Why it is hard</th>
-                <th scope="col" className="py-3 pr-4 text-right font-medium">Dev</th>
-                <th scope="col" className="py-3 text-right font-medium">Test</th>
-              </tr>
-            </thead>
-            <tbody className="tabular-nums">
-              {[...FAMILIES].map(([family, { name, hard }]) => (
-                <tr key={family} className="border-b">
-                  <th scope="row" className="py-3 pr-4 font-medium">{name}</th>
-                  <td className="py-3 pr-4 text-muted-foreground">{hard}</td>
-                  <td className="py-3 pr-4 text-right">{devBriefs.filter((brief) => brief.family === family).length}</td>
-                  <td className="py-3 text-right">{testBriefs.filter((brief) => brief.family === family).length}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </ScrollBox>
-        <p className="mt-6 max-w-2xl leading-7 text-muted-foreground">
-          Matches are planted: {formatPercent(PLANT_RATE)} of people, never one a past search placed, are drawn again until
-          they fit one brief, {formatPercent(PLANT_MATCH_RATE)} as a match and the rest as a near-miss that breaks exactly
-          one condition. The rule still decides the answer key, which holds 12 to 78 people per brief.
-        </p>
-        <details className="mt-6 max-w-2xl">
-          <summary className="cursor-pointer font-semibold">How the briefs&apos; words are read</summary>
-          <ul className="mt-2 list-disc space-y-1 pl-5 leading-7 text-muted-foreground">
-            <li>
-              A time window means overlap: a seat from 2021 to 2024 matches &ldquo;between 2019 and 2022&rdquo;, as does
-              one ending in 2019. A current seat runs to {FIRM_YEAR}.
-            </li>
-            <li>A past-seat brief also counts someone who still holds that seat.</li>
-            <li>
-              &ldquo;VP&rdquo; means VP exactly, not SVP. &ldquo;Leader&rdquo; means VP, SVP or C-level, and &ldquo;head
-              of&rdquo; VP or SVP.
-            </li>
-            <li>People &ldquo;from&rdquo; a kind of company are those whose current employer is that kind.</li>
-            <li>
-              Reaching a past-search stage counts any later stage too; &ldquo;not placed&rdquo; means not placed in that
-              same search.
-            </li>
-            <li>
-              A company has one funding stage and one owner for all time, so &ldquo;a Series B fintech in 2019&rdquo; is a
-              fintech that is Series B in the data.
-            </li>
-            <li>Company conditions use the company&apos;s true details, even where the visible record lacks them.</li>
-          </ul>
-        </details>
+        <P>
+          There are {practice} practice briefs, used for tuning, and {test} test briefs, which give the reported numbers.
+          All {BRIEFS.length} were drafted with a Claude model and reviewed by the author. They come in six families, each
+          built to trip up a different way of searching, such as a past job in a time window or a fact told only in
+          notes.
+        </P>
+        <P>
+          Matches are planted: {formatPercent(PLANT_RATE)} of people are drawn again until they fit one brief, as a match
+          or as a near-miss that breaks one condition. The rule still decides the answer key, which holds 12 to 78
+          people per brief.
+        </P>
       </Section>
 
-      <Section entry={section("example")}>
+      <Section id="example" title="A worked example">
         <Lead>
           {example.person.name}, fictional like everyone here, is in the answer key because of a hidden fact. The profile
           does not show it; one note does.
@@ -225,206 +115,118 @@ export default function MethodPage() {
         </p>
       </Section>
 
-      <Section entry={section("pipelines")}>
-        <Lead>
-          Each pipeline turns the sentence into up to {DEPTH} ranked people. Hybrid + rerank builds on Hybrid, which
-          builds on Keyword and Vector; the funnel is a separate design, so its gain mixes several steps.
-        </Lead>
-        <dl className="mt-8 max-w-3xl space-y-4 leading-7 text-muted-foreground">
-          <Term term="Chunks">
-            one per profile, note and past-search line, each opening with name, current title, kind and date, so a note
-            that only says &ldquo;she&rdquo; can match. A profile chunk holds the headline, location and work history, with
-            the CRM&apos;s record of each company.
-          </Term>
+      <Section id="pipelines" title="The pipelines">
+        <Lead>Each pipeline turns the sentence into up to {DEPTH} ranked people.</Lead>
+        <dl className="mt-6 max-w-3xl space-y-4 leading-7 text-muted-foreground">
           <Term term="Keyword">
-            Full-text search over every chunk: a chunk matches if it shares any stemmed word with the sentence, since
-            requiring all matches almost nobody. BM25 scores each match: a rare word counts for more than a common one,
-            a repeated word adds less each time, and a short chunk counts for more than a long one with the same match. A
-            person scores their best chunk plus 10% for each other chunk that shares a word.
+            full-text search over every part of a record (the profile, each note, each past-search line), scored with
+            BM25, the ranking search engines use by default.
           </Term>
           <Term term="Vector">
-            Cosine similarity between the sentence and each person&apos;s best chunk, with every chunk scored in full.
+            each part is embedded with Voyage&apos;s {EMBEDDING_MODEL}, and a person scores by their part closest in
+            meaning to the sentence.
           </Term>
-          <Term term="Hybrid">
-            Keyword&apos;s and Vector&apos;s top {HYBRID_LANE_DEPTH} fused by reciprocal rank fusion: a person scores 1 /
-            (60 + rank) in each.
-          </Term>
+          <Term term="Hybrid">Keyword&apos;s and Vector&apos;s rankings merged by reciprocal rank fusion.</Term>
           <Term term="Hybrid + rerank">
-            Hybrid&apos;s top {RERANK_DEPTH}, reordered by {RERANK_MODEL} reading each whole record, which changes only
-            who is in the top 10 and 30.
+            Hybrid&apos;s top {RERANK_DEPTH}, reordered by Voyage&apos;s {RERANK_MODEL} reading each whole record.
           </Term>
           <Term term="Funnel retrieval">
-            {modelName(PARSE_MODEL)} reads the sentence into criteria. A structured lane over work-history rows and company
-            records keeps its top {FUNNEL_SETTINGS.structuredDepth.toLocaleString("en-US")}; a notes lane, Vector with no filter,
-            keeps its top {FUNNEL_SETTINGS.notesDepth.toLocaleString("en-US")}, finding facts told only in notes. Reciprocal rank fusion (constant{" "}
-            {FUNNEL_SETTINGS.mergeK}), the structured lane weighing {FUNNEL_SETTINGS.structuredWeight} to the notes
-            lane&apos;s 1, merges them into a pool of {FUNNEL_SETTINGS.poolSize.toLocaleString("en-US")}. A must-have past search keeps only people with a past-search line. No reranker: on
-            the dev briefs it did not beat the merged order.
+            {modelName(PARSE_MODEL)} splits the sentence into criteria, such as level, years and industry. Two searches
+            run side by side: one over jobs, the work-history rows joined to the CRM&apos;s company records, counting a
+            job that only a note names; one over notes, which is Vector with no filter. Their rankings are merged. It is
+            a separate design from Hybrid, so its gain over Hybrid mixes several steps.
           </Term>
-          {/* Sonnet is named only when the published run has it. */}
-          <Suspense fallback={<FullFunnelTerms sonnet={false} />}>
-            <PublishedFullFunnelTerms />
-          </Suspense>
+          <Term term="Full funnel (Haiku) and Full funnel (DeepSeek)">
+            Funnel retrieval, then an AI check of one person at a time by {haiku} or {deepseek}: it reads the whole
+            record and passes or fails each criterion with a quote. Code looks for the quote in the record, and a pass
+            whose quote is not there becomes a fail. People who pass every must-have come first. The check reads on in
+            pages of {adaptive.pageSize} until {adaptive.pageSize * adaptive.emptyPages} people in a row fail, up to{" "}
+            {adaptive.depth.toLocaleString("en-US")}; live search checks only the first {fixed.depth}, to answer in
+            seconds. Each search reads the sentence into criteria itself, and a sentence can be read differently from one
+            search to the next, so the two full funnels can check different criteria for the same brief.
+          </Term>
         </dl>
+        <P>
+          A verified quote can still mislead: it may drop a &ldquo;not&rdquo; just before it, or come from an older
+          note.
+        </P>
       </Section>
 
-      <Section entry={section("filters")}>
-        <ScrollBox label="Hard filters and soft boosts">
-          <table className="w-full text-left text-sm">
-            <caption className="sr-only">Criteria used as filters or boosts</caption>
-            <thead className="border-b text-muted-foreground">
-              <tr>
-                <th scope="col" className="py-3 pr-4 font-medium">Criterion</th>
-                <th scope="col" className="py-3 pr-4 font-medium">Used as</th>
-                <th scope="col" className="py-3 font-medium">Why</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr className="border-b align-top">
-                <th scope="row" className="py-3 pr-4 font-medium">Years (as overlap), industry</th>
-                <td className="py-3 pr-4">Hard filter, when a must-have</td>
-                <td className="py-3 text-muted-foreground">Every row has its years and every company its industry.</td>
-              </tr>
-              <tr className="border-b align-top">
-                <th scope="row" className="py-3 pr-4 font-medium">Function and level</th>
-                <td className="py-3 pr-4">Soft boost</td>
-                <td className="py-3 text-muted-foreground">
-                  Read from titles by recruiter patterns; a strict filter would drop the Head of Engineering who is a
-                  real VP.
-                </td>
-              </tr>
-              <tr className="border-b align-top">
-                <th scope="row" className="py-3 pr-4 font-medium">Funding stage, ownership, revenue, head count, headquarters</th>
-                <td className="py-3 pr-4">Soft boost</td>
-                <td className="py-3 text-muted-foreground">Company records lack some of these.</td>
-              </tr>
-            </tbody>
-          </table>
-        </ScrollBox>
-        <p className="mt-6 max-w-2xl leading-7 text-muted-foreground">
-          A matching must-have adds {FUNNEL_SETTINGS.boost.mustHave} to a row&apos;s score, a preference{" "}
-          {FUNNEL_SETTINGS.boost.niceToHave}, and a company detail the record lacks {formatPercent(FUNNEL_SETTINGS.boost.unknownShare)}{" "}
-          of that. A person scores their best row. A job named only in a note counts as a current row when a must-have
-          company detail could match it, unless it is the client of a past search that did not place them.
-        </p>
-      </Section>
-
-      <Section entry={section("metrics")}>
+      <Section id="metrics" title="Metrics">
         <dl className="max-w-3xl space-y-3 leading-7 text-muted-foreground">
-          <Term term={`Recall in top ${DEPTH}`}>the share of the answer key in the pipeline&apos;s first {DEPTH} results.</Term>
+          <Term term={`Recall in top ${DEPTH}`}>the share of the answer key in the first {DEPTH} results.</Term>
           <Term term="Precision in top 10 and top 30">
-            the share of those places held by answer-key people, empty places counting as misses. Answer keys hold 12 to
-            78 people, so on a small one the top 30 cannot reach 100%.
+            the share of those places held by answer-key people. On an answer key of 12, the top 30 cannot reach 100%.
           </Term>
           <Term term="R-precision">the same in the top R, R being the answer key&apos;s size, so no key caps it.</Term>
-          <Term term="Latency">
-            median and 95th percentile per search, end to end, on one machine and database, without rate-limit waits.
-            Only live calls are timed.
+          <Term term="Time">
+            the median per search, end to end on one machine, without waits for providers&apos; rate limits. Only live
+            calls are timed.
           </Term>
           <Term term="Cost per search">
-            from the tokens each paid call reported, at list price, or half through Anthropic&apos;s batch API.
+            from the tokens each paid call reported, at list price, or half that through a batch API.
           </Term>
         </dl>
-        <p className="mt-4 max-w-2xl leading-7 text-muted-foreground">
-          An evidence quote is always in the record but can mislead: it may drop a &ldquo;not&rdquo; just before it, or
-          come from an older note.
-        </p>
       </Section>
 
-      <Suspense fallback={null}>
-        <StoredResults />
-      </Suspense>
-
-      <Section entry={section("tuning")}>
+      <Section id="tuning" title="Practice and test briefs">
         <Lead>
-          Everything was tuned on the {devBriefs.length} dev briefs; the {testBriefs.length} test briefs give the reported
-          numbers.
+          Everything was tuned on the {practice} practice briefs; the {test} test briefs give the reported numbers.
         </Lead>
         <ul className="mt-4 max-w-2xl list-disc space-y-2 pl-5 leading-7 text-muted-foreground">
+          <li>The funnel had a full tuning pass; the other methods were hardly tuned.</li>
           <li>
-            The parser&apos;s first prompt came from someone who had read the test briefs too; its three clauses not
-            traceable to a dev brief were cut before the parser ran on any test brief.
+            The parser&apos;s first prompt was written by someone who had read the test briefs too. The parts not
+            traceable to a practice brief were removed before the parser ran on any test brief.
           </li>
           <li>
-            The criteria check&apos;s rules came from its mistakes on the dev briefs; one example that used a test
-            brief&apos;s years was changed before the check ran on any test brief.
+            One example in the check&apos;s prompt used a test brief&apos;s years. It was changed before the check ran on
+            any test brief.
+          </li>
+          <li>
+            The four comparisons on the{" "}
+            <Link href="/" className="text-primary underline-offset-4 hover:underline">Results page</Link> were fixed
+            before any test brief ran.
           </li>
         </ul>
       </Section>
 
-      <Section entry={section("models")}>
-        <Lead>
-          {modelName(NOTES_MODEL)} wrote the notes, read them back, and judges its own notes in the judge check and in
-          the criteria check of Full funnel (DeepSeek). The parsing, the leak check and the other criteria checks are
-          Claude, another family.
-        </Lead>
-        <ScrollBox label="Which model did what">
-          <table className="w-full text-left text-sm">
-            <caption className="sr-only">The model behind each job</caption>
-            <thead className="border-b text-muted-foreground">
-              <tr>
-                <th scope="col" className="py-3 pr-4 font-medium">Job</th>
-                <th scope="col" className="py-3 font-medium">Model</th>
-              </tr>
-            </thead>
-            <tbody>
-              <ModelRow job="Write notes, read them back blind" model={modelName(NOTES_MODEL)} detail="on Hive; the blind reading at temperature 0" />
-              <ModelRow job="Leak check of 500 notes" model={modelName(SPOT_CHECK_MODEL)} />
-              <ModelRow job="Read a search into criteria" model={modelName(PARSE_MODEL)} detail={`effort ${PARSE_EFFORT}`} />
-              <Suspense fallback={<CheckModelRows sonnet={false} />}>
-                <PublishedCheckModelRows />
-              </Suspense>
-              <ModelRow
-                job="Judge check"
-                model={[CHECK_SETTINGS.haiku.model, CHECK_SETTINGS.sonnet.model, NOTES_MODEL].map(modelName).join(", ")}
-                detail={`Claude by batch with the pipelines' settings; DeepSeek live, ${JUDGE_HIVE_THINKING.effort}-effort thinking`}
-              />
-              <ModelRow job="Embed chunks and searches" model={EMBEDDING_MODEL} detail={`Voyage AI, ${EMBEDDING_DIMENSIONS} dimensions`} />
-              <ModelRow job="Rerank, in Hybrid + rerank" model={RERANK_MODEL} detail="Voyage AI" />
-            </tbody>
-          </table>
-        </ScrollBox>
-        <p className="mt-6 max-w-2xl leading-7 text-muted-foreground">
-          Claude&apos;s API here takes no temperature, so a repeat run can differ slightly.
-        </p>
-        <Suspense fallback={null}>
-          <BatchPipelines />
-        </Suspense>
+      <Suspense fallback={null}>
+        <StoredAgreement />
+      </Suspense>
+
+      <Section id="models" title="Which model did what">
+        <P>
+          {deepseek} wrote the notes, read them back, and checks people in Full funnel (DeepSeek), so it checks notes it
+          wrote. {haiku} reads searches into criteria, checks people in Full funnel (Haiku) and live search, and gave the
+          second opinion on the notes. Voyage AI embeds and reranks. Claude&apos;s API here takes no temperature, so a
+          repeat run can differ slightly.
+        </P>
       </Section>
 
-      <Section entry={section("logging")}>
-        <p className="max-w-2xl leading-7 text-muted-foreground">
+      <Section id="logging" title="Live searches are logged">
+        <P>
           Every search on the <Link href="/search" className="text-primary underline-offset-4 hover:underline">Search page</Link>{" "}
-          is logged with the access link&apos;s label, the query, time, outcome, latency and cost. A search refused for a limit
-          only adds to the link&apos;s daily refusal count; each link records when it was first and last opened. Nothing
-          else about the visitor, not even an IP address, is kept.
-        </p>
+          is logged with the access link&apos;s label, the query, time, outcome, latency and cost. Nothing else about the
+          visitor, not even an IP address, is kept.
+        </P>
       </Section>
 
-      <Section entry={section("limits")}>
+      <Section id="limits" title="Known limits">
         <ul className="max-w-2xl list-disc space-y-2 pl-5 leading-7 text-muted-foreground">
           <li>
-            One model wrote the notes from a plan, so they are more regular than a real firm&apos;s, and many matches are
-            planted, so how common they are means nothing.
+            The firm is invented and many matches are planted, so how common they are means nothing. One model wrote the
+            notes from a plan, so they are more regular than a real firm&apos;s.
           </li>
+          <li>Every tested fact is somewhere in the visible record; a real firm&apos;s record often lacks it.</li>
           <li>
-            Code puts every tested fact somewhere in the visible record; a real CRM often lacks it.
-          </li>
-          <li>
-            The parser reads searches into the briefs&apos; own fields, and the title patterns cover every title form in
-            the firm: a closer fit than a real CRM would give.
+            The parser reads searches into the briefs&apos; own fields, and the funnel&apos;s title rules cover every
+            title in the firm: a closer fit than a real CRM would give.
           </li>
           <li>Only hidden facts are tested, never a soft quality such as &ldquo;a strong leader&rdquo;.</li>
           <li>The briefs were drafted with a Claude model, the family that checks people, so their wording may suit it.</li>
           <li>
-            The baselines were hardly tuned on the dev briefs; the funnel had a full
-            tuning pass.
-          </li>
-          <li>
-            The pipeline comparisons and their intervals were fixed before the test briefs ran (see the{" "}
-            <Link href="/" className="text-primary underline-offset-4 hover:underline">Results page</Link>). The{" "}
-            {testBriefs.length} test briefs come in {FAMILIES.size} families, each written to one pattern, so they are not
-            fully independent.
+            The {test} test briefs come in six families, each written to one pattern, so they are not fully independent.
           </li>
           <li>
             Home field: one person designed the data, approved the briefs and built the funnel. The scores show how the
@@ -432,76 +234,42 @@ export default function MethodPage() {
           </li>
         </ul>
       </Section>
+
+      <p className="mt-20 max-w-2xl border-t pt-8 leading-7 text-muted-foreground sm:mt-24">
+        The full detail is in the{" "}
+        <a href="https://github.com/Sami-07/shortlist-bench/tree/main/docs" className="text-primary underline-offset-4 hover:underline">
+          docs folder on GitHub
+        </a>
+        .
+      </p>
     </main>
   );
 }
 
-async function FullContents() {
-  const data = await methodData();
-  const stored = resultSections(data).map(({ id, title }) => ({ id, title }));
-  return <Contents entries={[...BEFORE, ...stored, ...AFTER]} />;
-}
-
-function Contents({ entries }: { entries: Entry[] }) {
-  return (
-    <nav aria-labelledby="contents-heading" className="mt-10 border-y py-6">
-      <h2 id="contents-heading" className="text-sm font-medium">
-        On this page
-      </h2>
-      <ol className="mt-3 gap-x-8 text-sm sm:columns-2 lg:columns-3">
-        {entries.map((entry) => (
-          <li key={entry.id} className="py-0.5 break-inside-avoid">
-            <a href={`#${entry.id}`} className="text-muted-foreground hover:text-primary">
-              {entry.title}
-            </a>
-          </li>
-        ))}
-      </ol>
-    </nav>
-  );
-}
-
-async function StoredResults() {
-  const data = await methodData();
-  if (data.failed) {
+// Read on every request, so a newly published run appears without a redeploy.
+async function StoredAgreement() {
+  await connection();
+  const { run, failed } = await loadMethodData(siteDatabase);
+  if (failed) {
     return (
       <p role="status" className="mt-20 max-w-2xl rounded-lg border p-4 leading-7 sm:mt-24">
         The stored results could not be loaded, so this page leaves them out for now. Everything else on it is fixed text.
       </p>
     );
   }
-  return resultSections(data).map(({ id, title, body }) => (
-    <Section key={id} entry={{ id, title }}>
-      {body}
-    </Section>
-  ));
-}
-
-async function PublishedFullFunnelTerms() {
-  const { run } = await methodData();
-  return <FullFunnelTerms sonnet={run?.sonnet ?? false} />;
-}
-
-async function PublishedCheckModelRows() {
-  const { run } = await methodData();
-  return <CheckModelRows sonnet={run?.sonnet ?? false} />;
-}
-
-async function BatchPipelines() {
-  const { run } = await methodData();
-  if (!run || run.batchPipelines.length === 0) return null;
+  if (!run || run.agreement.length === 0) return null;
   return (
-    <p className="mt-4 max-w-2xl leading-7 text-muted-foreground">
-      Run {run.runId} sent these through the batch API: {run.batchPipelines.join(", ")}.
-    </p>
+    <Section id="check-agreement" title="How often the check agrees">
+      <CheckAgreement run={run} />
+    </Section>
   );
 }
 
-function Section({ entry, children }: { entry: Entry; children: ReactNode }) {
+function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <section id={entry.id} aria-labelledby={`${entry.id}-heading`} className="mt-20 scroll-mt-8 sm:mt-24">
-      <h2 id={`${entry.id}-heading`} className="mb-4 text-2xl font-semibold tracking-tight">
-        {entry.title}
+    <section id={id} aria-labelledby={`${id}-heading`} className="mt-20 scroll-mt-8 sm:mt-24">
+      <h2 id={`${id}-heading`} className="mb-4 text-2xl font-semibold tracking-tight">
+        {title}
       </h2>
       {children}
     </section>
@@ -510,6 +278,19 @@ function Section({ entry, children }: { entry: Entry; children: ReactNode }) {
 
 function Lead({ children }: { children: ReactNode }) {
   return <p className="max-w-2xl text-lg leading-8">{children}</p>;
+}
+
+function P({ children }: { children: ReactNode }) {
+  return <p className="mt-4 max-w-2xl leading-7 text-muted-foreground">{children}</p>;
+}
+
+function Term({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt className="inline font-medium text-foreground">{term}: </dt>
+      <dd className="inline">{children}</dd>
+    </div>
+  );
 }
 
 function Box({ title, note, children }: { title: string; note: string; children: ReactNode }) {
@@ -521,13 +302,3 @@ function Box({ title, note, children }: { title: string; note: string; children:
     </div>
   );
 }
-
-function Figure({ value, label }: { value: string; label: string }) {
-  return (
-    <div className="flex flex-col-reverse justify-end gap-1">
-      <dt className="text-sm leading-5 text-muted-foreground">{label}</dt>
-      <dd className="text-2xl font-semibold tracking-tight tabular-nums sm:text-3xl">{value}</dd>
-    </div>
-  );
-}
-

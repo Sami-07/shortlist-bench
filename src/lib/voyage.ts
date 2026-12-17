@@ -5,7 +5,7 @@ import { paidCall, type Job, type Ledger, type ProviderCall } from "./spend";
 
 export const EMBEDDING_MODEL = "voyage-4";
 // Matches the halfvec(512) column in migration 0007; docs/providers.md says why 512.
-export const EMBEDDING_DIMENSIONS = 512;
+const EMBEDDING_DIMENSIONS = 512;
 export const RERANK_MODEL = "rerank-3";
 
 // Requests and tokens per minute. With no payment method on the account Voyage allows 3 and

@@ -9,6 +9,12 @@ The dev briefs: family 1 is D1 and D2, family 2 D3 and D4, family 3 D5 and D6, f
 D9 and D10. Their answer keys hold 23 to 74 people, 427 in all; every one fits in a top 100, so recall in the top 100
 can reach 100% on every brief.
 
+## What the test briefs touched
+
+The parser's first prompt was written by someone who had read the test briefs too. Its three clauses not traceable to
+a dev brief were cut before the parser ran on any test brief. The criteria check's rules came from its mistakes on the
+dev briefs; one example in its prompt used a test brief's years and was changed before the check ran on any test brief.
+
 ## How it was measured
 
 Everything was scored offline from data saved once: each brief's criteria as run 12 parsed them, its query

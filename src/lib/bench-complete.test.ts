@@ -267,7 +267,7 @@ describe("completing a run by the batch API", () => {
     const published = await readPublishedRun(site);
     if (!published) throw new Error("The run is published");
     const view = shapeResults(published, await readRunExtras(site, runId));
-    expect(view.pipelines.find((row) => row.pipeline === "full_funnel_sonnet")).toMatchObject({ medianLatencyMs: null, p95LatencyMs: null });
+    expect(view.pipelines.find((row) => row.pipeline === "full_funnel_sonnet")).toMatchObject({ medianLatencyMs: null });
   });
 
   it("picks up the batches it sent when run again after a stop, paying for none twice", async () => {

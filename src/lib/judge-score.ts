@@ -1,6 +1,6 @@
 import type { Kysely } from "kysely";
 import { z } from "zod";
-import type { Database, SiteDatabase } from "./db";
+import type { Database } from "./db";
 import { Criterion } from "./funnel-criteria";
 import { CheckOutcome } from "./search-detail";
 
@@ -171,11 +171,6 @@ export const StoredJudge = z.object({
   caveats: z.array(z.string()),
 });
 export type StoredJudge = z.infer<typeof StoredJudge>;
-
-export async function readJudgeChecks(site: Kysely<SiteDatabase>): Promise<StoredJudge[]> {
-  const rows = await site.selectFrom("bench.judge_check").select("result").orderBy("judge").execute();
-  return rows.map((row) => StoredJudge.parse(row.result));
-}
 
 // Replaces every stored judge with these in one transaction, so the judges stored were always
 // compared with each other.

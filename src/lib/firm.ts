@@ -337,7 +337,7 @@ const REASON_WEIGHTS: Record<Exclude<SearchStage, "placed">, number[]> = {
 // exactly one condition. Planting only shapes the data: who is in an answer key is still decided
 // by running the rule over the finished hidden facts.
 export const PLANT_RATE = 0.1;
-export const PLANT_MATCH_RATE = 0.4;
+const PLANT_MATCH_RATE = 0.4;
 // A planted person is drawn like anyone else, again and again, until one fits the plant; after
 // this many tries the person stays as they naturally were.
 const PLANT_ATTEMPTS = 2000;

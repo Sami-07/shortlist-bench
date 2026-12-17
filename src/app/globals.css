@@ -92,26 +92,6 @@
     @apply font-sans;
   }
 }
-/* The pipeline diagram's connectors: a sheen runs along each line three times on load, never for reduced motion. */
-.pipeline-flow {
-  background: linear-gradient(90deg, var(--border) 0%, var(--primary) 50%, var(--border) 100%) 0 0 / 200% 100%;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .pipeline-flow {
-    animation: pipeline-flow 2.4s linear 3;
-  }
-}
-
-@keyframes pipeline-flow {
-  from {
-    background-position: 100% 0;
-  }
-  to {
-    background-position: -100% 0;
-  }
-}
-
 /* The hero's faint grid, fading out from the top left behind the title. */
 .hero-grid {
   background-image:

@@ -152,7 +152,8 @@ is the exception: `pnpm bench:complete` checks it on Haiku's criteria and order
    visible record (`src/lib/visible-record.ts`): profile, notes oldest first with their dates, past-search lines, and
    the CRM's record of every company a note or past-search line names, as whole words, that the work history does not.
    The model reads one person per call (`src/lib/criteria-check.ts`) and gives, for every criterion, pass or fail, the
-   part it relied on and a quote from it. The instructions and the search's criteria are the same for every person, so
+   part it relied on and a quote from it. On Claude the reply may use at most 5,000 output tokens on Haiku and 3,000 on
+   Sonnet (`CHECK_SETTINGS`), with adaptive thinking at medium effort. The instructions and the search's criteria are the same for every person, so
    both are cached; only the record is read at full price. Every quote is looked for in the stored text
    (`src/lib/quote.ts`), allowing only different spacing and quotation marks, and only on whole words. A pass whose
    quote is not there becomes a fail marked unproven, and a fail keeps its quote only if it is there. A refusal, a

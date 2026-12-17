@@ -68,6 +68,17 @@ of making another, and reads every answered Hive call instead of paying for it a
 answer, such as one in flight when the run was killed, is made again. Each trial size is its own ledger job and
 folder, so a trial of another size pays for its own calls and its cost is not mixed with another's.
 
+**Stored result.** Over the 474 pairs, rounded, with each share's 95% interval:
+
+| Judge | Accuracy | Near-misses let through | False passes | False fails | No verdict | Run |
+| --- | --- | --- | --- | --- | --- | --- |
+| DeepSeek V4.1 Flash, high effort, up to 12,000 thinking tokens | 98% (94% to 99%) | 3 of 80 (1% to 10%) | 4% (2% to 8%) | <1% (<1% to 3%) | 0 | live, median 4.5 s |
+| Claude Haiku 5.5, adaptive thinking at medium effort | 96% (92% to 98%) | 2 of 80 (1% to 9%) | 2% (1% to 5%) | 5% (3% to 10%) | 0 | batch |
+| Claude Sonnet 5.5, adaptive thinking at medium effort | 93% (88% to 96%) | 2 of 80 (1% to 9%) | 4% (2% to 8%) | 10% (6% to 16%) | 0 | batch |
+
+The exact sign test over calls gives p = 0.33 for DeepSeek against Haiku, p = 0.0015 for DeepSeek against Sonnet and
+p = 0.052 for Haiku against Sonnet. No winner is declared.
+
 **Trial (2026-12-17), on the searches as they were then.** Haiku on 10 calls cost $0.0019, Sonnet on 3 $0.0072,
 DeepSeek on 10 $0.0073. Projected for all 158 calls: Haiku about $0.03, Sonnet about $0.38, DeepSeek about $0.11, with
 a median DeepSeek call of 5.8 seconds (90th percentile 15.2) and about two minutes for all its calls. A batch of 10 took

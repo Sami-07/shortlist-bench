@@ -6,11 +6,10 @@ import {
   JUDGE_CHECK_CAVEATS,
   JUDGE_CHECK_MEANING,
   rate,
-  readJudgeChecks,
   replaceJudgeChecks,
   scoreJudge,
   type JudgedPair,
-  type StoredJudge,
+  StoredJudge,
 } from "./judge-score";
 import { openTestDatabases } from "../test-helpers/test-database";
 
@@ -162,11 +161,14 @@ describe("stored judge results", () => {
     caveats: JUDGE_CHECK_CAVEATS,
   });
 
+  const readStored = async (site: Awaited<ReturnType<typeof openTestDatabases>>["site"]) =>
+    (await site.selectFrom("bench.judge_check").select("result").orderBy("judge").execute()).map((row) => StoredJudge.parse(row.result));
+
   it("are read back by the site's login as they were saved", async () => {
     const { owner, site, close } = await openTestDatabases();
     await replaceJudgeChecks(owner, [storedFor("haiku"), storedFor("deepseek")]);
 
-    expect(await readJudgeChecks(site)).toEqual([storedFor("deepseek"), storedFor("haiku")]);
+    expect(await readStored(site)).toEqual([storedFor("deepseek"), storedFor("haiku")]);
     await close();
   });
 
@@ -176,7 +178,7 @@ describe("stored judge results", () => {
 
     await replaceJudgeChecks(owner, [storedFor("deepseek")]);
 
-    expect((await readJudgeChecks(site)).map((stored) => stored.judge)).toEqual(["deepseek"]);
+    expect((await readStored(site)).map((stored) => stored.judge)).toEqual(["deepseek"]);
     await expect(sql`select * from bench.judge_check`.execute(pipeline)).rejects.toThrow();
     await close();
   });

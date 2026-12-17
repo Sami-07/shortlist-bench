@@ -2,6 +2,13 @@
 
 The TL;DR, Results, Method, Misses and Search pages, live search with access links, and how the site is deployed.
 
+## Method page
+
+`/method` is fixed text, plus one table read from the published run through `bench_site` (`src/lib/method.ts`): how
+often each full funnel's criteria check agrees with the hidden facts on the first 50 people of each scored brief. If
+that read fails, the page says so and shows the rest. It keeps to what a visitor needs and links to these docs for
+the full detail.
+
 ## Search page
 
 `/search` shows example searches anyone can open, with no access link. Each was run ahead of time

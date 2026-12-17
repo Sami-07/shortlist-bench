@@ -30,7 +30,7 @@ the same from any current level. Company names, years, pay inside its band and t
 The wording, topics, habits, opening and manner are drawn from the seed for each person, fact and note, so they are
 reproducible and leave the firm unchanged. About 85% of notes get one work subject, drawn from 20 for the function of
 the person's last job, and about a third get a personal topic, from 48; across all 60,555 notes no subject or topic is in more than 1% of
-notes. The prompt never holds the briefs,
+notes. All 60,555 notes of the firm cost $11.52 to write. The prompt never holds the briefs,
 the answer keys, who was planted, or any fact the plan does not give that note. `--sample` writes 200 people chosen to
 cover every development brief's matches and near-misses (`notesSample` in `src/lib/notes-job.ts`). The database
 never records why a person was chosen, but until everyone has notes, the people who have them are the sample. When a
@@ -105,8 +105,8 @@ responses stay on disk and rebuild them.
 ## Measuring the blind reading
 
 `pnpm notes:eval --budget D` runs the reading, and the word scan, over a fixed set of
-notes whose errors are known (`scripts/notes-reading-cases.ts`: 130 with an error, real ones from earlier runs and
-planted ones, and 44 that are right) and reports how many errors each catches and how many right notes each rejects.
+notes whose errors are known (`scripts/notes-reading-cases.ts`: 130 with an error, 96 the writer made in earlier runs
+and 34 planted, and 44 that are right) and reports how many errors each catches and how many right notes each rejects.
 The set is never in the prompt. Readings are kept on disk by the note's text. On 2026-12-16, with places read in the
 note's own words, the reading alone caught 76 of the 130 errors (58.5%) and the reading with the word scan 126
 (96.9%), as before; each rejected 1 of the 44 right notes (2.3%), against 3 before. With `--haiku` the same set
@@ -142,3 +142,7 @@ stored: until then a note stored later can take the place of one chosen before. 
 has all their planned notes and the findings, and lists each flagged note with its planned facts and the reason in
 `--out` for reading by hand. The spot check flagged about 14% of good sample notes, mostly reading talk about work as a
 hint, so read the flagged notes before quoting its share as a leak rate.
+
+On the whole firm, the spot check read a fixed random 500 notes and flagged 62. An LLM reviewer, not the author, read
+those 62: none contradicts a hidden fact, and 2 (0.4% of the 500) hint at something the plan did not give. The 500 were
+drawn before two rules were added and 111 people's notes were written again.

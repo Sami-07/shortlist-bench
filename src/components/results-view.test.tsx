@@ -54,8 +54,7 @@ const headings = (html: string) => [...html.matchAll(/<h2[^>]*>(.*?)<\/h2>/g)].m
 describe("the Results page", () => {
   it("shows only the views whose data the published run holds", () => {
     expect(headings(render(runOf(["keyword", "vector"]), noExtras))).toEqual([
-      "Quality against cost per search",
-      "The pipelines",
+      "Recall against cost per search",
       "Results by pipeline",
       "Four comparisons fixed before the test",
       "Results by type of search",
@@ -84,8 +83,7 @@ describe("the Results page", () => {
     });
     expect(headings(html)).toEqual([
       "What we found",
-      "Quality against cost per search",
-      "The pipelines",
+      "Recall against cost per search",
       "Results by pipeline",
       "Four comparisons fixed before the test",
       "Results by type of search",
@@ -168,16 +166,14 @@ describe("the Results page", () => {
     expect(html).not.toContain("Sonnet");
   });
 
-  it("says under the table that DeepSeek wrote the notes it reads, and how many of its searches ran at once after the others", () => {
+  it("says how many of DeepSeek's searches ran at once after the others", () => {
     const run = runOf(["keyword", "full_funnel_haiku", "full_funnel_deepseek"]);
     const parallel = render({ ...run, settings: { ...run.settings, deepseekAtOnce: 3 } }, noExtras);
-    expect(parallel).toContain("its checker, DeepSeek V4.1 Flash, also wrote the recruiter notes it reads.");
     expect(parallel).toContain(
       "The other pipelines ran one search at a time, with nothing beside them. Full funnel (DeepSeek) ran its searches afterwards, 3 at a time, so its latency was measured under that load.",
     );
     // A run saved before searches ran at once says nothing of it.
     expect(render(run, noExtras)).not.toContain("ran afterwards");
-    expect(render(runOf(["keyword"]), noExtras)).not.toContain("recruiter notes it reads");
   });
 
   it("says plainly that the fourth comparison was not run on a run that holds Sonnet rather than DeepSeek", () => {
@@ -186,10 +182,23 @@ describe("the Results page", () => {
     expect(html).toContain("Left out. This run has no Full funnel (DeepSeek), so this comparison was not run.");
   });
 
-  it("still draws the page for a run naming a pipeline this site has no diagram stages for", () => {
+  it("still draws the page for a run naming a pipeline this site does not know", () => {
     const html = render(runOf(["keyword", "funnel_a"]), noExtras);
-    expect(html).toContain("Not drawn: funnel_a");
-    expect(html).toContain("Keyword search");
+    expect(html).toContain(">funnel_a</th>");
+  });
+
+  it("shows a range end just below zero as −0.0, not as touching zero, and leaves it not settled", () => {
+    const briefs = Array.from({ length: 30 }, (_, i) => ({ id: `T${i + 1}`, set: "test" as const, family: 1, sentence: "A brief" }));
+    const run = runOf(["funnel", "hybrid"]);
+    // The differences alternate 0.2987 and -0.1013: the range runs from about -0.0002 to +0.1976.
+    const results = briefs.flatMap((b, i) =>
+      ["funnel", "hybrid"].map((pipeline) => ({ ...run.results[0], briefId: b.id, pipeline, recallAt100: pipeline === "funnel" ? (i % 2 === 0 ? 0.7987 : 0.3987) : 0.5 })),
+    );
+    const html = render({ ...run, settings: { ...run.settings, pipelines: ["funnel", "hybrid"], briefs }, results }, noExtras);
+    const figures = [...html.matchAll(/Funnel retrieval against Hybrid<\/p>.*?<\/div>(.*?)<\/li>/g)].map((row) =>
+      [...(row[1] ?? "").matchAll(/<p[^>]*><span[^>]*>[^<]*<\/span>(?:<span[^>]*>)?([^<]*)/g)].map((figure) => figure[1]),
+    );
+    expect(figures).toEqual([["+9.9 points", "−0.0 points to +19.8 points", "Not settled"]]);
   });
 
   it("shows latency as not measured, never as a number, for a pipeline run through the batch API", () => {
@@ -198,8 +207,8 @@ describe("the Results page", () => {
       [...html.matchAll(new RegExp(`<th scope="row"[^>]*>${rowName}</th>(.*?)</tr>`, "g"))].map((row) =>
         [...(row[1] ?? "").matchAll(/<td[^>]*>(.*?)<\/td>/g)].map((cell) => cell[1]),
       );
-    expect(rowCells("funnel_a")[0]?.slice(4, 6)).toEqual(["900 ms", "900 ms"]);
-    expect(rowCells("funnel_b")[0]?.slice(4, 6)).toEqual(["Not measured", "Not measured"]);
+    expect(rowCells("funnel_a")[0]?.slice(4, 5)).toEqual(["900 ms"]);
+    expect(rowCells("funnel_b")[0]?.slice(4, 5)).toEqual(["Not measured"]);
     expect(html).toContain("only live calls are timed");
   });
 

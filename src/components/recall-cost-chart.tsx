@@ -5,48 +5,21 @@ import { formatPercent, type PipelineSummary } from "@/lib/results";
 
 type Point = { name: string; number: number; x: number; y: number; summary: string };
 
-// The headline chart: one dot per pipeline, quality up the side and cost per search along the
-// bottom, drawn twice, once for each measure of quality. Every value is also in the table below it.
-export function QualityCostChart({ pipelines }: { pipelines: PipelineSummary[] }) {
+// The headline chart: one dot per pipeline, recall in the top 100 up the side and cost per search
+// along the bottom. Every value is also in the table below it.
+export function RecallCostChart({ pipelines }: { pipelines: PipelineSummary[] }) {
   const scale = costScale(pipelines.map((pipeline) => pipeline.costUsd));
-  const panels = [
-    {
-      title: "Recall in the top 100",
-      meaning: "Of the people who truly match a brief, the share found in the first 100 results.",
-      quality: (pipeline: PipelineSummary) => pipeline.recallAt100,
-    },
-    {
-      title: "Precision in the top 10",
-      meaning: "Of the first 10 results, the share who truly match.",
-      quality: (pipeline: PipelineSummary) => pipeline.precisionAt10,
-    },
-  ];
-
+  const points = pipelines.map((pipeline, i) => ({
+    name: pipeline.label,
+    number: i + 1,
+    x: scale.position(pipeline.costUsd),
+    y: pipeline.recallAt100,
+    summary: `${pipeline.label}: ${formatPercent(pipeline.recallAt100)} at ${formatUsd(pipeline.costUsd)} per search`,
+  }));
+  const description = `Recall in the top 100 against cost per search. ${points.map((point) => point.summary).join(". ")}.`;
   return (
-    <div className="max-w-3xl space-y-14">
-      {panels.map((panel) => {
-        const points = pipelines.map((pipeline, i) => {
-          const quality = panel.quality(pipeline);
-          return {
-            name: pipeline.label,
-            number: i + 1,
-            x: scale.position(pipeline.costUsd),
-            y: quality,
-            summary: `${pipeline.label}: ${formatPercent(quality)} at ${formatUsd(pipeline.costUsd)} per search`,
-          };
-        });
-        const summaries = points.map((point) => point.summary).join(". ");
-        const description = `${panel.title} against cost per search. ${summaries}.`;
-        return (
-          <div key={panel.title}>
-            <h3 className="font-medium">{panel.title}</h3>
-            <p className="mt-1 text-sm leading-6 text-muted-foreground">{panel.meaning}</p>
-            <div role="img" aria-label={description}>
-              <Plot points={points} costTicks={scale.ticks} />
-            </div>
-          </div>
-        );
-      })}
+    <div role="img" aria-label={description} className="max-w-3xl">
+      <Plot points={points} costTicks={scale.ticks} />
     </div>
   );
 }

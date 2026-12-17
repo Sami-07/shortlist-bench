@@ -11,7 +11,8 @@ with the stage it reached and, if not placed, why. For each company: industry, f
 headcount and headquarters. From those it writes the *visible record*, what a CRM would hold: names, headlines,
 locations, work-history rows, company records and one short line per past-search candidacy, with deliberate mess.
 About half of all titles are written in another form ("Head of Engineering", "VP, Eng", "Eng Director"), about 15% of
-profiles are stale and miss the person's newest seat, and the company record lacks the funding stage for about a fifth
+profiles are stale and miss the person's newest seat (34% of people whose newest seat began in 2024 or later, and 3%
+of others with more than one seat), and the company record lacks the funding stage for about a fifth
 of companies that have one, the ownership for a tenth and the revenue for a quarter. Every title names exactly one
 level; "Head of" always means VP.
 
@@ -36,10 +37,14 @@ for development, in six families (a past seat in a time window, a current seat p
 searches, the current seat only, a leader at a kind of company, and company details plus history). Each is a
 recruiter's sentence plus a typed rule over hidden facts, in `src/lib/briefs.ts`. The answer key is exactly the people
 the rule selects, and nothing else. A time window means overlap: a seat from 2021 to 2024 matches "between 2019 and
-2022", and a current seat runs to 2026. "Leader" means VP, SVP or C-level and "Head of" VP or SVP. Company conditions
+2022", as does one ending in 2019, and a current seat runs to 2026. A past-seat brief also counts someone who still
+holds that seat. "VP" means VP exactly, not SVP; "Leader" means VP, SVP or C-level and "Head of" VP or SVP. People
+"from" a kind of company are those whose current employer is that kind. A company has one funding stage and one owner
+for all time, so "a Series B fintech in 2019" is a fintech that is Series B in the data. Company conditions
 use the company's true details, even where the visible record lacks them. Reaching a search stage counts that stage
 or any later one, and "not placed" means not placed in that same search. Pay and size bands in the data line up with
-the brief's edges, so "under $300k" is a whole number of bands.
+the brief's edges, so "under $300k" is a whole number of bands. A second matcher, written only from each brief's
+approved wording, matched all 40 answer keys person by person.
 
 ## Planting
 
