@@ -5,7 +5,7 @@ import { sql, type Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { readPublishedRun, readRun, runBenchmark } from "./bench";
-import { completeRun, planCompletion, reviewScores } from "./bench-complete";
+import { completeRun, planCompletion, planLines, reviewScores } from "./bench-complete";
 import { planBenchmark } from "./bench-plan";
 import { BRIEFS } from "./briefs";
 import { CHECK_SETTINGS, type CriteriaChecker, type PersonCheck } from "./criteria-check";
@@ -63,10 +63,12 @@ const usage = { input_tokens: 800, output_tokens: 200, cache_creation_input_toke
 
 // Stands in for the Message Batches API: each batch has ended by its first look, and answers each
 // person as verdict said when it was made. A pass quotes the first line of the person's profile, as
-// a real one must. While broken, every look at a batch fails, as when the job is stopped part way.
+// a real one must. While broken, every look at a batch fails, as when the job is stopped part way;
+// a model it refuses has its batches refused when they are created, so none is made.
 function fakeBatches(verdict: (model: string, personId: number) => Verdict) {
   const batches: { id: string; requests: BatchRequest[]; lines: unknown[] }[] = [];
   let broken = false;
+  let refused: string | null = null;
   const message = (request: BatchRequest, pass: boolean, stopReason: string) => {
     const profile = /\[profile\][^\n]*\n([^\n]+)/.exec(request.params.messages[0]?.content ?? "")?.[1] ?? "";
     const checks = [{ criterion: 1, source: pass ? "profile" : "", quote: pass ? profile : "", pass }];
@@ -78,6 +80,7 @@ function fakeBatches(verdict: (model: string, personId: number) => Verdict) {
     if (init?.method === "POST") {
       const id = `msgbatch_${batches.length + 1}`;
       const { requests } = BatchBody.parse(JSON.parse(String(init.body)));
+      if (requests.some((request) => request.params.model === refused)) return new Response("invalid request", { status: 400 });
       const lines = requests.flatMap((request) => {
         const answer = verdict(request.params.model, Number(request.custom_id.split("-").at(-1)));
         if (answer === "missing") return [];
@@ -101,6 +104,9 @@ function fakeBatches(verdict: (model: string, personId: number) => Verdict) {
     batches,
     setBroken: (to: boolean) => {
       broken = to;
+    },
+    setRefused: (model: string | null) => {
+      refused = model;
     },
   };
 }
@@ -129,8 +135,9 @@ describe("completing a run by the batch API", () => {
   const sonnetCall = anthropicCostUsd("claude-sonnet-5-5", usage, "batch");
 
   // The live step: T1 through the Haiku full funnel, whose adaptive review here stops at the first
-  // person it fails, and it fails everyone. Returns the run, the funnel's order and the search's calls.
-  const liveRun = async () => {
+  // person it fails, and it fails everyone, each check costing call. Returns the run, the funnel's
+  // order and the search's calls.
+  const liveRun = async (call: ProviderCall = liveCall) => {
     const voyage = voyageClient({ fetch: fakeVoyage().fetch, apiKey: "k", ledger: owner, job: { name: "bench", budgetUsd: 1, log: () => {} }, tier: "1" });
     await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
     const parse: QueryParser = async () => ({
@@ -145,7 +152,7 @@ describe("completing a run by the batch API", () => {
           checks.push({ personId: record.personId, outcome: "checked", problem: null, results: criteria.map(() => ({ pass: false, quote: null, source: null, partId: null, unproven: false })) });
           if (pages && checks.length % pages.size === 0 && pages.done(checks)) break;
         }
-        return { checks, calls: checks.map((check) => ({ ...liveCall, personId: check.personId })), latencyMs: 1 };
+        return { checks, calls: checks.map((check) => ({ ...call, personId: check.personId })), latencyMs: 1 };
       },
     };
     const runId = await runBenchmark(
@@ -160,6 +167,26 @@ describe("completing a run by the batch API", () => {
     completeRun({ owner, pipeline }, runId, { ...given, fetch, apiKey: "k", hidden: fixture, sleep: async () => {} });
   const asked = (api: ReturnType<typeof fakeBatches>, model: string) =>
     api.batches.flatMap((batch) => batch.requests.filter((request) => request.params.model === model).map((request) => request.custom_id));
+
+  // What each judge of the stored judge check spent on the same 158 calls, both by batch.
+  const storedJudge = (judge: "haiku" | "sonnet", costUsd: number): StoredJudge => {
+    const rate = { count: 1, of: 1, value: 1, low: null, high: null };
+    const split = { pairs: 1, noVerdict: 0, unprovenPasses: 0, accuracy: rate, falsePass: rate, falseFail: rate };
+    return {
+      judge,
+      model: CHECK_SETTINGS[judge].model,
+      settings: {},
+      thinking: "adaptive",
+      calls: 158,
+      outcomes: { checked: 158, refused: 0, cut_off: 0, failed: 0 },
+      costUsd,
+      latencyMs: null,
+      score: { ...split, nearMissesLetThrough: rate, byField: {}, byEvidence: {} },
+      comparisons: {},
+      meaning: JUDGE_CHECK_MEANING,
+      caveats: JUDGE_CHECK_CAVEATS,
+    };
+  };
 
   it("checks Haiku past adaptive review and Sonnet on the first 50, sends again what got no answer, and saves only once all are answered", async () => {
     const { runId, order, read, usage: liveUsage } = await liveRun();
@@ -262,6 +289,52 @@ describe("completing a run by the batch API", () => {
     expect((await readRun(owner, runId))?.settings.reviewSweep?.depth).toBe(300);
   });
 
+  it("collects the batches sent before a stop, freeing what they hold, before it checks the budget for the rest", async () => {
+    const { runId } = await liveRun();
+    const api = fakeBatches(() => "fail");
+    const planned = await planCompletion({ owner, pipeline }, runId, options());
+    const [haikuBatch, sonnetBatch] = planned.batches;
+    if (!haikuBatch || !sonnetBatch?.expectedUsd) throw new Error("The plan has a Haiku batch and a Sonnet one");
+    // Stopped after Haiku's batch was made and before Sonnet's was: Haiku's holds its most.
+    api.setBroken(true);
+    api.setRefused(CHECK_SETTINGS.sonnet.model);
+    await expect(complete(runId, api.fetch)).rejects.toThrow("2 batches did not finish");
+    api.setBroken(false);
+    api.setRefused(null);
+    // Enough for what Haiku's batch really costs and for Sonnet's, but not while Haiku's holds its most.
+    const budget = 3 * haikuCall + sonnetBatch.expectedUsd + sonnetBatch.mostUsd + 0.000001;
+    expect(budget - haikuBatch.mostUsd).toBeLessThan(sonnetBatch.expectedUsd + sonnetBatch.mostUsd);
+
+    expect(planLines(await planCompletion({ owner, pipeline }, runId, options(budget)))).toContain(
+      `  1 batches were sent before and hold ${usd(haikuBatch.mostUsd)} reserved: they are collected first, which frees it.`,
+    );
+    await complete(runId, api.fetch, options(budget));
+
+    expect(api.batches).toHaveLength(2);
+    expect((await readRun(owner, runId))?.settings.reviewSweep?.depth).toBe(300);
+  });
+
+  it("waits for a batch out to settle when the cap has room for only one at a time", async () => {
+    // The live checks used the tokens the fake batches answer with, so each batch costs what is expected.
+    const { runId } = await liveRun({ ...liveCall, inputTokens: 2000, cacheReadTokens: 1200, outputTokens: 200 });
+    // A stored judge check where Sonnet cost what Haiku did, so Sonnet's batch is expected as cheap.
+    await owner.insertInto("bench.judge_check").values([
+      { judge: "haiku", result: JSON.stringify(storedJudge("haiku", 0.04)) },
+      { judge: "sonnet", result: JSON.stringify(storedJudge("sonnet", 0.04)) },
+    ]).execute();
+    const api = fakeBatches(() => "fail");
+    const [haikuBatch, sonnetBatch] = (await planCompletion({ owner, pipeline }, runId, options())).batches;
+    if (!haikuBatch?.expectedUsd || !sonnetBatch?.expectedUsd) throw new Error("The plan has a Haiku batch and a Sonnet one");
+    const room = haikuBatch.expectedUsd + sonnetBatch.expectedUsd + Math.max(haikuBatch.mostUsd, sonnetBatch.mostUsd) + 0.000001;
+    expect(room).toBeLessThan(haikuBatch.mostUsd + sonnetBatch.mostUsd);
+    await owner.insertInto("spend").values({ provider: "anthropic", job: "other", model: "claude-haiku-5-5", reserved_usd: 15 - room, cost_usd: 15 - room }).execute();
+
+    await complete(runId, api.fetch);
+
+    expect(api.batches).toHaveLength(2);
+    expect((await readRun(owner, runId))?.settings.reviewSweep?.depth).toBe(300);
+  });
+
   it("stops, rather than paying again, when the ledger holds batches the folder does not", async () => {
     const { runId } = await liveRun();
     const api = fakeBatches(() => "fail");
@@ -328,26 +401,6 @@ describe("completing a run by the batch API", () => {
     expect((await readRun(owner, runId))?.settings.reviewSweep).toBeUndefined();
   });
 
-  // What each judge of the stored judge check spent on the same 158 calls, both by batch.
-  const storedJudge = (judge: "haiku" | "sonnet", costUsd: number): StoredJudge => {
-    const rate = { count: 1, of: 1, value: 1, low: null, high: null };
-    const split = { pairs: 1, noVerdict: 0, unprovenPasses: 0, accuracy: rate, falsePass: rate, falseFail: rate };
-    return {
-      judge,
-      model: CHECK_SETTINGS[judge].model,
-      settings: {},
-      thinking: "adaptive",
-      calls: 158,
-      outcomes: { checked: 158, refused: 0, cut_off: 0, failed: 0 },
-      costUsd,
-      latencyMs: null,
-      score: { ...split, nearMissesLetThrough: rate, byField: {}, byEvidence: {} },
-      comparisons: {},
-      meaning: JUDGE_CHECK_MEANING,
-      caveats: JUDGE_CHECK_CAVEATS,
-    };
-  };
-
   it("expects Sonnet's checks to cost what Sonnet spent against Haiku in the judge check, where it is stored", async () => {
     const { runId } = await liveRun();
     const haikuExpected = anthropicCostUsd("claude-haiku-5-5", { input_tokens: 1000, cache_read_input_tokens: 2000, cache_creation_input_tokens: 0, output_tokens: 400 }, "batch");
@@ -364,6 +417,22 @@ describe("completing a run by the batch API", () => {
     const plan = await planCompletion({ owner, pipeline }, runId, options());
     expect((await sonnetBatch())?.expectedUsd).toBeCloseTo(4 * 8 * haikuExpected, 12);
     expect(plan.sonnetSource).toBe("8.0 times Haiku's, as in the stored judge check, where both checked the same 158 calls by batch");
+  });
+
+  it("expects Sonnet's checks at the dearer of the judge check and its own checks in completed runs", async () => {
+    const completed = await liveRun();
+    const { runId } = await liveRun();
+    // In the judge check Sonnet cost what Haiku did; its own checks by batch cost sonnetCall each.
+    await owner.insertInto("bench.judge_check").values([
+      { judge: "haiku", result: JSON.stringify(storedJudge("haiku", 0.04)) },
+      { judge: "sonnet", result: JSON.stringify(storedJudge("sonnet", 0.04)) },
+    ]).execute();
+    await complete(completed.runId, fakeBatches(() => "fail").fetch);
+
+    const plan = await planCompletion({ owner, pipeline }, runId, options());
+
+    expect(plan.batches.find((batch) => batch.model === "sonnet")?.expectedUsd).toBeCloseTo(4 * sonnetCall, 12);
+    expect(plan.sonnetSource).toBe(`the dearer of two stored sources, ${usd(sonnetCall)} a check, as Sonnet's 4 full funnel checks by batch in stored runs cost`);
   });
 
   it("plans a test run and its second step before any of it is paid for, in totals only", async () => {
@@ -385,7 +454,7 @@ describe("completing a run by the batch API", () => {
       `    Checks, 189 people a brief expected, as adaptive review read on the dev briefs, 500 at most: expected ${usd(190 * liveCall.costUsd)}, at most ${usd(501 * liveCall.costUsd)}`,
       "  Step two, pnpm bench:complete, by batch at half price:",
       `    Haiku, from where adaptive review stopped down to 300 a brief: expected ${usd((111 * liveCall.costUsd) / 2)}, at most ${usd((300 * liveCall.costUsd) / 2)}`,
-      `    Sonnet, the first 50 people of each brief, at Haiku's tokens at Sonnet's price, likely low, as no judge check by batch is stored: expected ${usd(50 * sonnetPerCheck)}, at most ${usd(50 * sonnetPerCheck)}`,
+      `    Sonnet, the first 50 people of each brief, at Haiku's tokens at Sonnet's price, likely low, as nothing Sonnet spent by batch is stored: expected ${usd(50 * sonnetPerCheck)}, at most ${usd(50 * sonnetPerCheck)}`,
       `  Anthropic: ${usd(15)} left under its cap of ${usd(15)}. Step one should spend expected ${usd(stepOne.expected)}, at most ${usd(stepOne.most)} of it.`,
       `  Step two needs ${usd((111 * liveCall.costUsd) / 2 + 50 * sonnetPerCheck + 50 * sonnetPerCheck)}, its expected cost and room to reserve one part of 50 at its most: after step one's expected cost it fits; after its most it fits.`,
       "  Every brief's answer key holds 100 people or fewer: yes.",

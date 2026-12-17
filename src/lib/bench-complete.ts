@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { Insertable, Kysely } from "kysely";
+import { sql, type Insertable, type Kysely } from "kysely";
 import { z } from "zod";
 import { answerKey, DEPTH, foundIn, holdingBenchLock, precisionAt, readRun, recallAt, type RunSettings } from "./bench";
 import { meanUsage, PART, sonnetPerHaiku, splitCalls } from "./bench-plan";
@@ -95,6 +95,8 @@ export type CompletionPlan = {
   sonnetSource: string;
   // What is left to reserve in: the job's budget and Anthropic's cap, less what each has spent.
   roomUsd: number;
+  // What the batches sent but not collected hold reserved, at their most, until they are collected.
+  heldUsd: number;
   // What the batches not sent yet need: their expected cost, and room for the dearest of them at its most.
   neededUsd: number;
   problem: string | null;
@@ -202,18 +204,28 @@ export async function planCompletion({ owner, pipeline }: Connections, runId: nu
 
   // A batch reserves its most before it is sent, and batches go out while what is left covers them,
   // so the job finishes if the checks cost about what is expected. With nothing to expect from,
-  // every batch is needed at its most.
+  // every batch is needed at its most. Batches sent before are collected first, which frees what
+  // they hold less what they cost, so the room is what is left once they settle as expected.
   const budget = options.job.budgetUsd;
   if (budget === undefined) throw new Error(`Job ${options.job.name} has no budget`);
   const cap = PROVIDER_CAP_USD.anthropic ?? Infinity;
   const roomUsd = Math.min(budget - (await jobSpentUsd(owner, options.job.name)), cap - (await spentUsd(owner, "anthropic")));
+  const { held } = await owner
+    .selectFrom("spend")
+    .select(({ fn }) => fn.coalesce(fn.sum<number>("reserved_usd"), sql<number>`0`).as("held"))
+    .where("job", "=", options.job.name)
+    .where("settled_at", "is", null)
+    .executeTakeFirstOrThrow();
+  const heldUsd = Number(held);
+  const sentCostUsd = batches.filter((batch) => batch.state === "sent").reduce((sum, batch) => sum + (batch.expectedUsd ?? batch.mostUsd), 0);
   const unsent = batches.filter((batch) => batch.state === "new");
   const neededUsd = unsent.reduce((sum, batch) => sum + (batch.expectedUsd ?? batch.mostUsd), 0) + Math.max(0, ...unsent.map((batch) => batch.mostUsd));
   const problem =
-    neededUsd > roomUsd
-      ? `The batches not sent yet need ${usd(neededUsd)}, but ${usd(roomUsd)} is left under job ${options.job.name}'s budget of ${usd(budget)} and Anthropic's cap of ${usd(cap)}: raise --budget, or the cap if the account allows it`
+    neededUsd > roomUsd + heldUsd - sentCostUsd
+      ? `The batches not sent yet need ${usd(neededUsd)}, but ${usd(roomUsd + heldUsd - sentCostUsd)} is left under job ${options.job.name}'s budget of ${usd(budget)} ` +
+        `and Anthropic's cap of ${usd(cap)}, once those sent before settle as expected: raise --budget, or the cap if the account allows it`
       : null;
-  return { runId, settings, depth: options.depth, briefs, batches, liveChecks: liveChecks.length, sonnetSource: sonnet.source, roomUsd, neededUsd, problem };
+  return { runId, settings, depth: options.depth, briefs, batches, liveChecks: liveChecks.length, sonnetSource: sonnet.source, roomUsd, heldUsd, neededUsd, problem };
 }
 
 // The plan as the owner reads it before paying: totals only, so no test brief's size is shown.
@@ -231,17 +243,18 @@ export function planLines(plan: CompletionPlan): string[] {
     `  Sonnet, the first ${FIRST} people of each brief: ${total(of("sonnet"))}`,
     `  In all: ${total(plan.batches)}`,
     `  Expected: Haiku's from the mean tokens of the run's ${plan.liveChecks} live Haiku checks; Sonnet's ${plan.sonnetSource}. At most: every check using its whole token limit.`,
-    `  ${sent} batches were sent before. The rest need ${usd(plan.neededUsd)}: their expected cost, and room to reserve the dearest at its most. ${usd(plan.roomUsd)} is left.`,
+    `  ${sent} batches were sent before and hold ${usd(plan.heldUsd)} reserved: they are collected first, which frees it.`,
+    `  The rest need ${usd(plan.neededUsd)}: their expected cost, and room to reserve the dearest at its most. ${usd(plan.roomUsd)} is left now.`,
     `  Every brief's answer key holds ${STORED_DEPTH} people or fewer: ${plan.briefs.every((brief) => brief.answerKey.length <= STORED_DEPTH) ? "yes" : "no"}.`,
   ];
 }
 
 type BatchResult = Awaited<ReturnType<typeof batchCheck>>;
 
-// Sends the plan's batches and waits for them all. Batches sent before go first: they are reserved
-// already. Any other goes out only while what is left covers its most, and takes that from it; one
-// that ends gives back what it did not spend. Otherwise it waits for one in flight to end. The spend
-// ledger checks every reservation again.
+// Sends the plan's batches and waits for them all. One sent before is collected: it is reserved
+// already. A new one goes out only while what is left covers its most, and takes that from it; one
+// that ends gives back what it did not spend. Otherwise it waits for one in flight to end, and fails
+// only when none is. The spend ledger checks every reservation again.
 async function sendBatches(
   owner: Kysely<Database>,
   plan: CompletionPlan,
@@ -249,7 +262,7 @@ async function sendBatches(
 ): Promise<Map<Batch, BatchResult>> {
   const done = new Map<Batch, BatchResult>();
   const failures: unknown[] = [];
-  const waiting = plan.batches.toSorted((a, b) => Number(a.state === "new") - Number(b.state === "new"));
+  const waiting = [...plan.batches];
   const inFlight = new Set<Promise<void>>();
   let roomUsd = plan.roomUsd;
   while (waiting.length > 0) {
@@ -443,16 +456,23 @@ async function saveCompletion(owner: Kysely<Database>, runId: number, { sweeps, 
   });
 }
 
-// Completes the run: plans it and refuses what the budget cannot cover, sends the batches, reads
-// their verdicts, scores them and saves the result, holding the benchmark's lock throughout, so two
-// copies started together cannot both send the batches.
+// Completes the run: collects the batches sent before, which spends nothing new and frees what they
+// hold, then plans the rest and refuses what the budget cannot cover, sends them, reads the verdicts,
+// scores them and saves the result, holding the benchmark's lock throughout, so two copies started
+// together cannot both send the batches.
 export async function completeRun(
   db: Connections,
   runId: number,
   options: CompletionOptions & { fetch: typeof globalThis.fetch; apiKey: string; hidden: HiddenFacts; sleep?: (ms: number) => Promise<void> },
 ): Promise<void> {
   await holdingBenchLock(db.owner, async (owner) => {
-    const plan = await planCompletion({ owner, pipeline: db.pipeline }, runId, options);
+    let plan = await planCompletion({ owner, pipeline: db.pipeline }, runId, options);
+    const sent = plan.batches.filter((batch) => batch.state === "sent");
+    if (sent.length > 0) {
+      options.job.log(`Collecting the ${sent.length} batches sent before, before anything else is sent.`);
+      await sendBatches(owner, { ...plan, batches: sent }, options);
+      plan = await planCompletion({ owner, pipeline: db.pipeline }, runId, options);
+    }
     for (const line of planLines(plan)) options.job.log(line);
     if (plan.problem) throw new BudgetExceededError(plan.problem);
     const results = await sendBatches(owner, plan, options);

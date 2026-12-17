@@ -496,13 +496,16 @@ API at half price:
 
    `--plan` spends nothing: it prints, from the run's own records and the mean tokens of its live Haiku checks, how many
    checks each part makes, what they should cost and the most they could, and refuses when what is left under the
-   job's budget (ledger job `bench-complete-<run id>`) or Anthropic's cap cannot cover them. Sonnet's estimate is
-   Haiku's times what Sonnet spent against Haiku on the same calls in the stored judge check, or, without one, Haiku's
-   tokens at Sonnet's price; the plan says which. Without `--plan` it prints the same, then sends batches of at most 50
+   job's budget (ledger job `bench-complete-<run id>`) or Anthropic's cap cannot cover them. Sonnet's estimate is the
+   dearer of Haiku's times what Sonnet spent against Haiku on the same calls in the stored judge check, and what
+   Sonnet's own checks cost by batch in completed runs, or, without either, Haiku's tokens at Sonnet's price; the plan
+   says which. Without `--plan` it prints the same, then sends batches of at most 50
    people of one brief and model, each reserved at its most in the spend ledger before it is sent and settled at its
    real cost; they go out in turns while what is left covers them. Each batch's id, state and raw replies are kept in
    `.checks/bench-run-<run id>/`, written to a temporary file and renamed, so the command is safe to stop and run
-   again: it picks up every batch sent by its id and pays for none twice. Only one copy runs at a time, under the
+   again: it first collects every batch sent before by its id, which spends nothing new and frees what they hold
+   reserved, then checks the budget for the rest, and pays for none twice. A batch that does not fit while others are
+   out waits for them to settle. Only one copy runs at a time, under the
    bench's lock. A refused or cut-off check is a verdict, kept as such, and never passes; a check that expired,
    errored or got no answer is sent again by the next run of the command, and nothing is saved until every check has
    an answer. It stops if the ledger holds more of this run's batches than the folder, rather than pay again. It
