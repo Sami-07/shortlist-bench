@@ -150,10 +150,11 @@ pnpm keys log                          # the latest searches
 
 Opening the link stores the key in a cookie the page's scripts cannot read and redirects to `/search`. Only the
 key's SHA-256 is stored. Each search is a `POST` to `/api/search`, which checks the key again on the server, runs the
-full funnel on Haiku and streams each stage back to the page. Live search has its own budget, set in the database
-function `live.limits()` (migration `0012_live_search`): $1.50 in all and $1 a UTC day, with a daily number of
-searches per key (10 by default) and at most three running at once per key. A search starts only if the budgets can
-see it to its end. The details are in [docs/site.md](docs/site.md).
+full funnel on Haiku, checks the first 50 people it ranks and streams each stage back to the page. Show more checks
+the next 50 of the same ranking with the same criteria, and counts as one of the key's searches. Live search has its
+own budget, set in the database function `live.limits()` (migration `0012_live_search`): $1.50 in all and $1 a UTC
+day, with a daily number of searches per key (10 by default) and at most three running at once per key. A search
+starts only if the budgets can see it to its end. The details are in [docs/site.md](docs/site.md).
 
 ## Docs
 

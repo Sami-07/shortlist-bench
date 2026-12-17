@@ -1,37 +1,52 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 import { CriteriaChips, Part, PersonRow, SearchCost } from "@/components/search-result";
 import type { ShownPerson } from "@/lib/examples";
 import { formatLatency, formatUsd } from "@/lib/format";
 import type { Criterion } from "@/lib/funnel-criteria";
 import type { LiveCheck, LiveEvent } from "@/lib/live-search";
+import { REVIEWS, reviewDone } from "@/lib/review-rule";
 
 // The search box for a visitor whose access link unlocked live search. It sends the search to
 // /api/search and draws each stage as the server streams it: the criteria, the people to check,
-// each person's check as it ends, then the final ranking with its time and cost. Only types come
-// from the server's modules.
+// each person's check as it ends, then the final ranking with its time and cost. Show more then
+// checks the next people of the same ranking, a page at a time, and adds them to it. Only types
+// and the review rule, which imports only types, come from the server's modules.
 
 type Done = Extract<LiveEvent, { stage: "done" }>;
-type Search = {
+type More = Extract<LiveEvent, { stage: "more" }>;
+export type Search = {
   query: string;
-  running: boolean;
+  // What is running: the search itself, a page of more people (Show more), or nothing.
+  running: "search" | "more" | null;
   criteria: Criterion[] | null;
+  // Everyone sent to the criteria check, in the ranking's order, page after page.
   people: ShownPerson[] | null;
+  // How many of the people are merged into the final ranking: those whose search or page has ended.
+  merged: number;
   checks: Record<number, LiveCheck>;
   done: Done | null;
+  // How many people of the ranking are still unchecked, once the search is done.
+  remaining: number;
+  // The last page of more people that ended, with how many people it checked.
+  lastPage: (More & { people: number }) | null;
   problem: string | null;
+  // Whether Show more was refused in a way trying again cannot change: the link or the search no
+  // longer works.
+  moreRefused: boolean;
 };
 
 // Kept in step with MAX_QUERY_LENGTH in src/lib/live-search.ts, which the server enforces.
 const MAX_QUERY_LENGTH = 300;
+const COULD_NOT_START = "The search could not start. Try again in a minute.";
 const LOST = "The connection to the site was lost before the search finished. Try again in a minute.";
 const UNREADABLE = "The site sent part of the search in a form this page could not read, so it stopped showing it. Try again in a minute.";
 
 export function LiveSearch({ dailySearches }: { dailySearches: number }) {
   const [search, setSearch] = useState<Search | null>(null);
-  // The running search, or null. A second submit while one runs is ignored, so the button stays
-  // enabled and keeps keyboard focus.
+  // The running search or page, or null. A second submit or click while one runs is ignored, so
+  // the buttons stay enabled and keep keyboard focus.
   const running = useRef<AbortController | null>(null);
   // Leaving the page stops the search, and the server then starts no new paid call.
   useEffect(() => () => running.current?.abort(), []);
@@ -44,31 +59,37 @@ export function LiveSearch({ dailySearches }: { dailySearches: number }) {
     reading.current = null;
     window.scrollBy(0, kept.row.getBoundingClientRect().top - kept.top);
   }, [search]);
+  const summary = useRef<HTMLParagraphElement>(null);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (running.current) return;
-    const query = String(new FormData(event.currentTarget).get("query") ?? "");
+  function keepOpenRow() {
+    const row = [...document.querySelectorAll("#live-people details[open]")].find((open) => open.getBoundingClientRect().bottom > 0);
+    reading.current = row ? { row, top: row.getBoundingClientRect().top } : null;
+  }
+
+  // Sends one request to /api/search, showing start and then each line it streams back, and
+  // returns what is shown at the end. failed gives what to show when it stops early, with the
+  // HTTP status of a refusal.
+  async function stream(body: { query: string } | { searchId: number; have: number }, start: Search, failed: (current: Search, problem: string, status: number | null) => Search) {
     const stop = new AbortController();
     running.current = stop;
-    let current: Search = { query, running: true, criteria: null, people: null, checks: {}, done: null, problem: null };
-    const show = (next: Partial<Search>) => {
-      current = { ...current, ...next };
-      setSearch(current);
+    let current = start;
+    const show = (next: Search) => {
+      current = next;
+      setSearch(next);
     };
-    show({});
+    show(start);
     try {
       const response = await fetch("/api/search", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ query }),
+        body: JSON.stringify(body),
         signal: stop.signal,
       });
       if (!response.ok || !response.body) {
         const refusal: unknown = await response.json().catch(() => null);
         const message = typeof refusal === "object" && refusal !== null && "message" in refusal ? String(refusal.message) : null;
-        show({ running: false, problem: message ?? "The search could not start. Try again in a minute." });
-        return;
+        show(failed(current, message ?? COULD_NOT_START, response.status));
+        return current;
       }
       const lines = response.body.pipeThrough(new TextDecoderStream()).getReader();
       let buffered = "";
@@ -85,29 +106,69 @@ export function LiveSearch({ dailySearches }: { dailySearches: number }) {
             event = JSON.parse(line) as LiveEvent;
           } catch (error) {
             console.error("Live search sent a line that is not JSON:", error);
-            show({ running: false, problem: UNREADABLE });
+            show(failed(current, UNREADABLE, null));
             await lines.cancel();
-            return;
+            return current;
           }
-          if (event.stage === "criteria") show({ criteria: event.criteria });
-          else if (event.stage === "people") show({ people: event.people });
-          else if (event.stage === "check") show({ checks: { ...current.checks, [event.check.personId]: event.check } });
+          const people = current.people ?? [];
+          if (event.stage === "criteria") show({ ...current, criteria: event.criteria });
+          else if (event.stage === "people") show({ ...current, people: [...people, ...event.people] });
+          else if (event.stage === "check") show({ ...current, checks: { ...current.checks, [event.check.personId]: event.check } });
           else if (event.stage === "done") {
-            const row = [...document.querySelectorAll("#live-people details[open]")].find((open) => open.getBoundingClientRect().bottom > 0);
-            reading.current = row ? { row, top: row.getBoundingClientRect().top } : null;
-            show({ done: event, running: false });
-          }
-          else show({ problem: event.message, running: false });
+            keepOpenRow();
+            show({ ...current, running: null, done: event, merged: people.length, remaining: event.remaining });
+          } else if (event.stage === "more") {
+            keepOpenRow();
+            const lastPage = { ...event, people: people.length - current.merged };
+            show({ ...current, running: null, merged: people.length, remaining: event.remaining, lastPage });
+          } else show(failed(current, event.message, null));
         }
       }
-      if (current.running) show({ running: false, problem: LOST });
+      if (current.running) show(failed(current, LOST, null));
     } catch (error) {
-      if (stop.signal.aborted) return;
+      if (stop.signal.aborted) return current;
       console.error("Live search failed in the browser:", error);
-      show({ running: false, problem: LOST });
+      show(failed(current, LOST, null));
     } finally {
       running.current = null;
     }
+    return current;
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (running.current) return;
+    const query = String(new FormData(event.currentTarget).get("query") ?? "");
+    const start: Search = {
+      query,
+      running: "search",
+      criteria: null,
+      people: null,
+      merged: 0,
+      checks: {},
+      done: null,
+      remaining: 0,
+      lastPage: null,
+      problem: null,
+      moreRefused: false,
+    };
+    await stream({ query }, start, (current, problem) => ({ ...current, running: null, problem }));
+  }
+
+  // The server is told how many people the page already shows, so a page that never arrived is
+  // checked again. A page that stops early leaves the result as it was before the click, so trying
+  // again checks the same people.
+  async function showMore() {
+    if (running.current || !search?.done) return;
+    const before: Search = { ...search, problem: null };
+    const body = { searchId: search.done.searchId, have: search.merged };
+    const shown = await stream(body, { ...before, running: "more" }, (_current, problem, status) => ({
+      ...before,
+      problem,
+      moreRefused: status === 400 || status === 401 || status === 403 || status === 404,
+    }));
+    // The button goes once everyone found has been checked, so focus moves to the line saying so.
+    if (shown.remaining === 0 || shown.moreRefused) summary.current?.focus();
   }
 
   return (
@@ -129,7 +190,7 @@ export function LiveSearch({ dailySearches }: { dailySearches: number }) {
           />
           <button
             type="submit"
-            aria-disabled={search?.running === true}
+            aria-disabled={search?.running != null}
             className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary aria-disabled:opacity-60"
           >
             Search
@@ -137,30 +198,24 @@ export function LiveSearch({ dailySearches }: { dailySearches: number }) {
         </div>
         <p id="live-search-note" className="mt-2 text-sm text-muted-foreground">
           Live searches are logged: the search, when it ran, how long it took, what it cost and which invite link ran it, and when
-          the link was opened. This link allows {dailySearches} searches a day, counted from midnight UTC; a search that fails on
-          the site&apos;s side does not count.
+          the link was opened. This link allows {dailySearches} searches a day, counted from midnight UTC. Each Show more counts as
+          one, and a search that fails on the site&apos;s side does not count.
         </p>
       </form>
-      {search && <LiveResult search={search} />}
+      {search && <LiveResult search={search} onMore={showMore} summary={summary} />}
     </>
   );
 }
 
-function LiveResult({ search }: { search: Search }) {
-  const { criteria, people, checks, done } = search;
-  // While checks arrive the rows keep the order they were sent to the check in, and each fills in
-  // as its check ends; once the search is done they take the final ranking's order.
-  const rows = !people
-    ? []
-    : !done
-      ? people.map((person) => ({ person, result: checks[person.personId] ?? null }))
-      : done.detail.checked
-          .toSorted((a, b) => a.rank - b.rank)
-          .map((result) => {
-            const person = people.find((candidate) => candidate.personId === result.personId);
-            if (!person) throw new Error(`Person ${result.personId} is in the ranking but was not sent with the people found`);
-            return { person, result };
-          });
+export function LiveResult({ search, onMore, summary }: { search: Search; onMore: () => void; summary: RefObject<HTMLParagraphElement | null> }) {
+  const { criteria, checks, done, running, remaining } = search;
+  const people = search.people ?? [];
+  // While checks arrive the people being checked keep the order they were sent to the check in,
+  // and each fills in as its check ends. Once their search or page ends they are merged into the
+  // final ranking: those who pass every must-have first, then the rest, each in the ranking's order.
+  const passes = (person: ShownPerson) => checks[person.personId]?.passesMustHaves === true;
+  const inRanking = people.slice(0, search.merged);
+  const rows = [...inRanking.filter(passes), ...inRanking.filter((person) => !passes(person)), ...people.slice(search.merged)];
   return (
     <article aria-labelledby="live-sentence" className="mt-12 wrap-break-word">
       <h2 id="live-sentence" className="text-2xl font-semibold tracking-tight text-balance">
@@ -180,16 +235,36 @@ function LiveResult({ search }: { search: Search }) {
           <CriteriaChips criteria={criteria} />
         </Part>
       )}
-      {criteria && people && (
+      {criteria && search.people && (
         <Part title={done ? "Who it found" : "People to check"}>
           {people.length === 0 ? (
             <p className="text-muted-foreground">The search found nobody to check.</p>
           ) : (
-            <ol id="live-people" className="border-t">
-              {rows.map(({ person, result }, i) => (
-                <PersonRow key={person.personId} criteria={criteria} rank={i + 1} person={person} result={result} />
-              ))}
-            </ol>
+            <>
+              {done && <Summary criteria={criteria} checks={checks} inRanking={inRanking} remaining={remaining} summary={summary} />}
+              <ol id="live-people" className="mt-6 border-t">
+                {rows.map((person, i) => (
+                  <PersonRow key={person.personId} criteria={criteria} rank={i + 1} person={person} result={checks[person.personId] ?? null} />
+                ))}
+              </ol>
+              {done && remaining > 0 && !search.moreRefused && (
+                <div className="mt-6 flex flex-col items-start gap-2">
+                  <button
+                    type="button"
+                    onClick={onMore}
+                    aria-disabled={running !== null}
+                    aria-describedby="live-more-note"
+                    className="rounded-md border px-4 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary aria-disabled:opacity-60"
+                  >
+                    {running === "more" ? "Checking more people…" : "Show more"}
+                  </button>
+                  <p id="live-more-note" className="text-sm text-muted-foreground">
+                    Each click checks the next {Math.min(REVIEWS.fixed.pageSize, remaining)} people found and uses one of this link&apos;s
+                    searches for today.
+                  </p>
+                </div>
+              )}
+            </>
           )}
         </Part>
       )}
@@ -202,10 +277,57 @@ function LiveResult({ search }: { search: Search }) {
   );
 }
 
-function stageWords({ running, criteria, people, done }: Search): string {
+// How many people were sent to the check and how many pass, and whether more matches are likely,
+// by the benchmark's own stopping rule over the ranking's order.
+function Summary({
+  criteria,
+  checks,
+  inRanking,
+  remaining,
+  summary,
+}: {
+  criteria: Criterion[];
+  checks: Record<number, LiveCheck>;
+  inRanking: ShownPerson[];
+  remaining: number;
+  summary: RefObject<HTMLParagraphElement | null>;
+}) {
+  const found = inRanking.length + remaining;
+  const noAnswer = inRanking.filter((person) => checks[person.personId]?.outcome !== "checked").length;
+  const passing = inRanking.filter((person) => checks[person.personId]?.passesMustHaves === true).length;
+  const stopAfter = REVIEWS.adaptive.pageSize * REVIEWS.adaptive.emptyPages;
+  const unlikely = reviewDone(
+    REVIEWS.adaptive,
+    criteria,
+    inRanking.flatMap((person) => checks[person.personId] ?? []),
+  );
+  return (
+    <p id="live-summary" ref={summary} tabIndex={-1} className="text-muted-foreground focus-visible:outline-2 focus-visible:outline-primary">
+      Sent {inRanking.length} of {found === 1 ? "the 1 person" : `the ${found} people`} found to the check.
+      {noAnswer > 0 && ` ${noAnswer} got no answer.`}{" "}
+      {criteria.some((criterion) => criterion.mustHave)
+        ? `${passing} ${passing === 1 ? "meets" : "meet"} every must-have.`
+        : "The search has no must-haves."}
+      {remaining === 0
+        ? " Everyone the search found has been checked."
+        : unlikely && ` None of the last ${stopAfter} people the check answered for meets every must-have, so more matches are unlikely.`}
+    </p>
+  );
+}
+
+function stageWords({ running, criteria, people, merged, done, lastPage }: Search): string {
+  if (running === "more") {
+    const checking = (people?.length ?? 0) - merged;
+    return checking === 0 ? "Finding the next people to check…" : `Checking ${checking === 1 ? "1 more person" : `${checking} more people`} against the criteria…`;
+  }
+  if (lastPage) {
+    const costUsd = lastPage.usage.reduce((sum, call) => sum + call.costUsd, 0);
+    const checked = lastPage.people === 1 ? "1 more person" : `${lastPage.people} more people`;
+    return `Checked ${checked} in ${formatLatency(lastPage.latencyMs)} for ${formatUsd(costUsd)} and added them to the list.`;
+  }
   if (done) {
     const costUsd = done.usage.reduce((sum, call) => sum + call.costUsd, 0);
-    return `Done in ${formatLatency(done.latencyMs)} for ${formatUsd(costUsd)}. Every check has ended, and the people below are now in the final ranking.`;
+    return `Done in ${formatLatency(done.latencyMs)} for ${formatUsd(costUsd)}. Every check has ended, and the list below is now in order: those who meet every must-have first.`;
   }
   if (!running) return criteria ? "The search stopped." : "The search did not run.";
   if (people) return `${people.length === 1 ? "1 person" : `${people.length} people`} to check. Checking each against the criteria…`;

@@ -72,21 +72,54 @@ not. Nothing else about the visitor, such as an IP address, is stored. Errors re
 a provider's words, and the host's log gets only the search's id and the kind of error, never the query or a
 provider's reply. The page says that searches are logged.
 
+The funnel ranks up to 1,000 people and a search checks the first 50, so **Show more** goes on down the same ranking.
+When a search ends done, it keeps its criteria and the funnel's whole order in `live.ranking` (migration
+`0020_show_more`), with how many of it the search checked and how many have been checked since. The order comes from
+the final ranking: those who pass come first, and all of them were checked, so everyone after the checked people keeps
+the funnel's order. Above the list the page says how many of the people found were sent to the check, how many got no
+answer and how many meet every must-have; the button is below the list, where the new people appear, and says that a
+click checks the next 50 and uses one of the link's searches for today.
+
+Each click is a `POST` to `/api/search` with the search's id and how many of its people the page shows. In one
+database step (`live.start_page`) the server refuses a key that does not work; a search that is not the key's own or
+did not end done, or a number below the search's own or above those checked so far, all in the same words; a ranking
+with nobody left; and a search with a page still running, even one whose visitor left while its calls finish, so two
+clicks at once or a request sent twice start one page. It then starts the page through `live.start_search`, with the
+search's query, so a page meets every limit a search meets and is logged as one in `live.search`, with the search it
+continues. The page starts after the people the browser shows, so a page that ended on the server but never reached
+the browser is checked again, at the cost of one more of the link's searches, and nobody else is checked twice. The
+page reads the next 50 people's visible records, checks them with the criteria kept, not read again, and streams them
+as a search does: they appear below the list, fill in as their checks end, then those who pass join the passing group
+and the rest follow, each in the ranking's order. Rows the visitor opened stay open.
+
+Only a page that ends done moves the ranking on (`live.finish_search`). A page where not one check got an answer, as
+when the service cannot be reached, fails and does not count; one where only some got none is done. After a failure the
+list is as it was and Show more checks the same people again. A page counts toward the link's searches for the day as
+a search does: the simplest honest rule, as a page costs about what a search's check costs. Once the last 40 people the
+check answered for all miss a must-have, the benchmark's stopping rule (`reviewDone` with `REVIEWS.adaptive`, in
+`src/lib/review-rule.ts`, which the page's script uses too), the page says more matches are unlikely but still offers
+Show more. At the end of the ranking the button goes and the page says everyone found has been checked. After a
+refusal that trying again cannot change (a link or a search that no longer works, or a request the site cannot read)
+the button goes too.
+
 Live search spends as its own ledger job, `live-search`, so visitors cannot spend the benchmark's budget. Its limits
 are set in one place, the database function `live.limits()` in migration `0012_live_search`: $1.50 in all, $1 per UTC
 day, three searches at once per key, and $0.30 as the most one search can hold in the ledger while it runs. A search
 costs about $0.03, but it reserves the most each call could cost before making it, about $0.30 for the criteria check
 of 50 people and the parse. A search starts only if the budgets, and Anthropic's $15 cap, have room for
-that and for every search still running, so nobody sees half a search and then a budget refusal. With the default of
-10 searches a day per key, one key spends about $0.30 a day, and the $1 day allows about 30 searches across keys.
+that and for every search still running, so nobody sees half a search and then a budget refusal. A page of Show more
+reserves the most its 50 checks could cost, about $0.28 by the most one check reserved in December 2026, and starts
+only under the same rule. With the default of 10 searches a day per key, one key spends about $0.30 a day, and the
+$1 day allows about 30 searches across keys.
 
 The website searches through `bench_pipeline`, like every pipeline, and does everything else through `bench_live`,
 which can read no table: it can only open a link (`live.open_link`), read a key's daily number
 (`live.link_daily_limit`), start, leave and finish a logged search (`live.start_search`, `live.leave_search`,
-`live.finish_search`), and reserve and settle spend through `live.reserve_spend` and `live.settle_spend`. Those fix
-the job to `live-search`, check the amount, hold it to `live.limits()` and settle only live search's own open
-reservations. Even with its password nobody could list keys, read the log, spend under another job or change a cost
-the ledger has settled.
+`live.finish_search`), keep a running search's ranking and start a page of it (`live.keep_ranking`, and
+`live.start_page`, which returns a ranking only to the key that ran its search), and reserve and settle spend through
+`live.reserve_spend` and `live.settle_spend`. Those fix the job to `live-search`, check the amount, hold it to
+`live.limits()` and settle only live search's own open reservations. Even with its password nobody could list keys,
+read the log, spend under another job or change a cost the ledger has settled.
 
 ## Deploying on Vercel
 

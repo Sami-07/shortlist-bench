@@ -141,8 +141,9 @@ any check.
    saved with the run as `criteriaCheck`). The review stops at the end of a page once the last people it judged,
    as many as a set number of pages holds, all failed a must-have, or at a set depth; a person whose check was refused,
    cut off or got no answer was not judged and counts neither way. There are two (`REVIEWS`): **fixed** is one page of
-   the top 50, which live search and the stored examples ask for by name; **adaptive**, the benchmark's default, goes on in pages of 10
-   until 40 people judged in a row fail, up to 1,000. On the dev briefs
+   the top 50, which live search and the stored examples ask for by name (live search's Show more then checks the
+   next 50 of the same order, a page per click: [site.md](site.md)); **adaptive**, the benchmark's default, goes on in
+   pages of 10 until 40 people judged in a row fail, up to 1,000. On the dev briefs
    adaptive found far more right people on broad searches, but reviewed nearly four times as many and, a page at a
    time, took several times as long ([tuning.md](tuning.md)). Each person is read from the
    visible record (`src/lib/visible-record.ts`): profile, notes oldest first with their dates, past-search lines, and

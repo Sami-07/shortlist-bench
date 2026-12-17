@@ -6,8 +6,23 @@ import { createAccessKey, DEFAULT_DAILY_SEARCHES, revokeAccessKey } from "./acce
 import type { Database } from "./db";
 import { embedChunks } from "./embed";
 import { generateFirm, writeFirm, type Firm } from "./firm";
-import { LIVE_SEARCH_JOB, linkDailySearches, openLink, openLiveSearch, REFUSALS, readQuery, runLiveSearch, type LiveEvent, type LiveSearchDeps } from "./live-search";
+import { funnel } from "./funnel";
+import { queryParser } from "./funnel-criteria";
+import {
+  LIVE_SEARCH_JOB,
+  linkDailySearches,
+  openLink,
+  openLiveSearch,
+  openLivePage,
+  REFUSALS,
+  readQuery,
+  runLivePage,
+  runLiveSearch,
+  type LiveEvent,
+  type LiveSearchDeps,
+} from "./live-search";
 import { jobSpentUsd } from "./spend";
+import { renderRecord } from "./visible-record";
 import { openTestDatabases } from "../test-helpers/test-database";
 import { fixture } from "../test-helpers/test-firm";
 import { fakeVoyage } from "../test-helpers/test-voyage";
@@ -85,6 +100,33 @@ async function search(deps: LiveSearchDeps, key: string, signal = new AbortContr
   await runLiveSearch(deps, opened.search, (event) => events.push(event), signal);
   return events;
 }
+
+// Opens and runs a page of more people of a search, for a browser that shows have of its people,
+// to its end, collecting what it streams.
+async function more(deps: LiveSearchDeps, key: string, searchId: number, have: number) {
+  const opened = await openLivePage(deps.live, key, searchId, have);
+  if (!opened.ok) throw new Error(opened.message);
+  const events: LiveEvent[] = [];
+  await runLivePage(deps, opened.page, (event) => events.push(event), new AbortController().signal);
+  return { page: opened.page, events };
+}
+
+function doneOf(events: LiveEvent[]) {
+  const done = events.at(-1);
+  if (done?.stage !== "done") throw new Error("The search did not finish");
+  return done;
+}
+
+const ranking = (owner: Kysely<Database>) => owner.selectFrom("live.ranking").select(["search_id", "person_ids", "checked"]).executeTakeFirstOrThrow();
+
+// The check requests among the Anthropic requests given, by what each holds: the search and its
+// criteria, and the person's record.
+const CheckRequestBody = z.object({ system: z.tuple([z.object({ text: z.string() }), z.object({ text: z.string() })]), messages: z.tuple([z.object({ content: z.string() })]) });
+const checkRequests = (bodies: string[]) =>
+  bodies.flatMap((body) => {
+    const request = CheckRequestBody.safeParse(JSON.parse(body));
+    return request.success ? [{ criteria: request.data.system[1].text, record: request.data.messages[0].content }] : [];
+  });
 
 describe("a live search's query", () => {
   it("is trimmed, and refused when empty, longer than 300 characters or holding control characters, with a sentence saying why", () => {
@@ -472,6 +514,260 @@ describe("running a live search", () => {
 
     expect(requests.length).toBe(checksAsked);
     expect((await searchLog(owner)).map((row) => row.outcome)).toEqual(["left"]);
+    await close();
+  });
+});
+
+describe("showing more people of a live search", () => {
+  it("keeps the funnel's whole order, then checks exactly the next 50 of it with the criteria read the first time, page after page to its end", async () => {
+    const bodies: string[] = [];
+    const answer = fakeAnthropic();
+    const anthropic = async (body: string) => {
+      bodies.push(body);
+      return answer(body);
+    };
+    const { owner, key, deps, close } = await setUp({ anthropic, firm: generateFirm({ seed: 1, size: 130, briefs: [] }) });
+
+    const done = doneOf(await search(deps, key));
+    const kept = await ranking(owner);
+    const firstChecks = checkRequests(bodies);
+    bodies.length = 0;
+    const second = await more(deps, key, done.searchId, 50);
+    const secondChecks = checkRequests(bodies);
+    const parsedAgain = bodies.length - secondChecks.length;
+    const afterSecond = await ranking(owner);
+    const third = await more(deps, key, done.searchId, 100);
+
+    // The funnel run again on its own finds the same order the search kept.
+    const job = { name: "test", budgetUsd: 1, log: () => {} };
+    const found = await funnel(
+      deps.pipeline,
+      { query: QUERY, people: null },
+      {
+        voyage: voyageClient({ fetch: deps.fetch, apiKey: "v", ledger: owner, job, tier: "1" }),
+        parse: queryParser({ fetch: deps.fetch, apiKey: "a", ledger: owner, job }),
+        clock: () => performance.now(),
+      },
+    );
+    expect(kept.person_ids).toEqual(found.people.map((person) => person.personId));
+    expect(kept.person_ids.length).toBeGreaterThan(100);
+    expect(kept).toMatchObject({ search_id: done.searchId, checked: 50 });
+    expect(done.detail.checked.map((person) => person.personId)).toEqual(kept.person_ids.slice(0, 50));
+    expect(done.remaining).toBe(kept.person_ids.length - 50);
+
+    expect(second.page.personIds).toEqual(kept.person_ids.slice(50, 100));
+    expect(second.events.map((event) => event.stage)).toEqual(["people", ...new Array<string>(50).fill("check"), "more"]);
+    const [people] = second.events;
+    if (people?.stage !== "people") throw new Error("The page sent no people first");
+    expect(people.people.map((person) => person.personId)).toEqual(kept.person_ids.slice(50, 100));
+    expect(secondChecks.map((request) => request.record).toSorted()).toEqual(people.people.map(renderRecord).toSorted());
+    expect(new Set(secondChecks.map((request) => request.criteria))).toEqual(new Set([firstChecks[0]?.criteria]));
+    expect(parsedAgain).toBe(0);
+    expect(second.events.at(-1)).toMatchObject({ stage: "more", remaining: kept.person_ids.length - 100 });
+    expect(afterSecond.checked).toBe(100);
+
+    expect(third.page.personIds).toEqual(kept.person_ids.slice(100));
+    expect(third.events.at(-1)).toMatchObject({ stage: "more", remaining: 0 });
+    expect((await ranking(owner)).checked).toBe(kept.person_ids.length);
+    expect(await openLivePage(deps.live, key, done.searchId, kept.person_ids.length)).toEqual({ ok: false, ...REFUSALS.all_checked });
+    await close();
+  });
+
+  it("logs a page as one of the link's searches, continuing the search, with what it cost in the ledger", async () => {
+    const { owner, key, deps, close } = await setUp({ firm: generateFirm({ seed: 1, size: 60, briefs: [] }) });
+    const done = doneOf(await search(deps, key));
+    const spentBefore = await jobSpentUsd(owner, LIVE_SEARCH_JOB);
+
+    const { events } = await more(deps, key, done.searchId, 50);
+
+    const end = events.at(-1);
+    if (end?.stage !== "more") throw new Error("The page did not finish");
+    const pages = await owner.selectFrom("live.search").select(["query", "outcome", "counted", "continues", "latency_ms", "cost_usd"]).where("continues", "is not", null).execute();
+    expect(pages).toEqual([{ query: QUERY, outcome: "done", counted: true, continues: done.searchId, latency_ms: end.latencyMs, cost_usd: expect.any(Number) }]);
+    expect(pages[0]?.cost_usd).toBeCloseTo((await jobSpentUsd(owner, LIVE_SEARCH_JOB)) - spentBefore, 12);
+    expect(pages[0]?.cost_usd).toBeCloseTo(end.usage.reduce((sum, call) => sum + call.costUsd, 0), 12);
+    await close();
+  });
+
+  it("says everyone was checked when the search's first 50 held everyone it found", async () => {
+    const { key, deps, close } = await setUp();
+
+    const done = doneOf(await search(deps, key));
+
+    expect(done.remaining).toBe(0);
+    expect(await openLivePage(deps.live, key, done.searchId, 4)).toEqual({ ok: false, ...REFUSALS.all_checked });
+    await close();
+  });
+
+  it("continues only the key's own finished search, refusing another key's, an unfinished one and an unknown one in the same words, before anything is spent", async () => {
+    const { owner, live, key, deps, requests, close } = await setUp({ firm: generateFirm({ seed: 1, size: 60, briefs: [] }) });
+    const otherKey = await createAccessKey(owner, "test-b", DEFAULT_DAILY_SEARCHES);
+    const done = doneOf(await search(deps, key));
+    const unfinished = await openLiveSearch(live, key, QUERY);
+    if (!unfinished.ok) throw new Error(unfinished.message);
+    const before = { requests: requests.length, searches: (await searchLog(owner)).length };
+
+    const gone = { ok: false, ...REFUSALS.search_gone };
+    expect(await openLivePage(live, otherKey, done.searchId, 50)).toEqual(gone);
+    expect(await openLivePage(live, key, unfinished.search.id, 0)).toEqual(gone);
+    expect(await openLivePage(live, key, 999_999, 50)).toEqual(gone);
+    expect(await openLivePage(live, undefined, done.searchId, 50)).toEqual({ ok: false, ...REFUSALS.no_link });
+    for (const searchId of ["1", 0, 1.5, -1, 2 ** 31, null]) expect(await openLivePage(live, key, searchId, 50)).toMatchObject({ ok: false, status: 400 });
+    await revokeAccessKey(owner, "test-a");
+    expect(await openLivePage(live, key, done.searchId, 50)).toEqual({ ok: false, status: 403, message: NOT_WORKING });
+
+    expect(requests.length).toBe(before.requests);
+    expect(await searchLog(owner)).toHaveLength(before.searches);
+    await close();
+  });
+
+  it("starts one page at a time, so two clicks at once, or a request sent twice, check and pay for nobody twice", async () => {
+    const { owner, live, key, deps, close } = await setUp({ firm: generateFirm({ seed: 1, size: 130, briefs: [] }) });
+    const done = doneOf(await search(deps, key));
+
+    const [first, second] = await Promise.all([openLivePage(live, key, done.searchId, 50), openLivePage(live, key, done.searchId, 50)]);
+    const opened = [first, second].filter((attempt) => attempt.ok);
+    expect(opened).toHaveLength(1);
+    expect([first, second].filter((attempt) => !attempt.ok)).toEqual([{ ok: false, ...REFUSALS.page_running }]);
+    const page = opened[0];
+    if (!page?.ok) throw new Error("No page started");
+    await runLivePage(deps, page.page, () => {}, new AbortController().signal);
+    const next = await openLivePage(live, key, done.searchId, 100);
+
+    if (!next.ok) throw new Error(next.message);
+    expect(next.page.personIds.some((personId) => page.page.personIds.includes(personId))).toBe(false);
+    expect((await searchLog(owner)).filter((row) => row.outcome === null)).toHaveLength(1);
+    await close();
+  });
+
+  it("refuses a page while one the visitor left still has calls in flight, then checks those same people again", async () => {
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // The visitor leaves once the page's first call is in flight.
+    let holding = false;
+    const visitor = new AbortController();
+    const answer = fakeAnthropic();
+    const anthropic = async (body: string) => {
+      if (holding) {
+        visitor.abort();
+        await released;
+      }
+      return answer(body);
+    };
+    const { owner, live, key, deps, close } = await setUp({ anthropic, firm: generateFirm({ seed: 1, size: 60, briefs: [] }) });
+    const done = doneOf(await search(deps, key));
+    holding = true;
+    const left = await openLivePage(live, key, done.searchId, 50);
+    if (!left.ok) throw new Error(left.message);
+
+    const running = runLivePage(deps, left.page, () => {}, visitor.signal);
+    await vi.waitFor(async () => expect((await searchLog(owner)).at(-1)?.left_at).toBeInstanceOf(Date));
+    expect(await openLivePage(live, key, done.searchId, 50)).toEqual({ ok: false, ...REFUSALS.page_running });
+    holding = false;
+    release();
+    await running;
+    const again = await openLivePage(live, key, done.searchId, 50);
+
+    if (!again.ok) throw new Error(again.message);
+    expect(again.page.personIds).toEqual(left.page.personIds);
+    await close();
+  });
+
+  it("leaves a page that failed on the site's side to be checked again, with the search's plain sentence, and does not count it", async () => {
+    let failing = false;
+    const anthropic = fakeAnthropic(() => (failing ? new Response("upstream says: secret detail", { status: 400 }) : null));
+    const { owner, key, deps, close } = await setUp({ anthropic, firm: generateFirm({ seed: 1, size: 60, briefs: [] }) });
+    const done = doneOf(await search(deps, key));
+    failing = true;
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const failed = await more(deps, key, done.searchId, 50);
+    vi.restoreAllMocks();
+    failing = false;
+    const again = await more(deps, key, done.searchId, 50);
+
+    expect(failed.events.at(-1)).toEqual({
+      stage: "failed",
+      message: "A service the search relies on failed, so the search stopped. It does not count toward this link's searches. Try again in a minute.",
+    });
+    expect(again.page.personIds).toEqual(failed.page.personIds);
+    expect(again.events.at(-1)).toMatchObject({ stage: "more", remaining: 0 });
+    expect((await searchLog(owner)).map((row) => row.outcome)).toEqual(["done", "failed", "done"]);
+    await close();
+  });
+
+  it("meets every limit a search meets: the link's searches for the day, which a page counts toward, and live search's budgets", async () => {
+    const { owner, live, key, deps, requests, close } = await setUp({ firm: generateFirm({ seed: 1, size: 130, briefs: [] }) });
+    await owner.updateTable("live.access_key").set({ daily_limit: 2 }).execute();
+    const done = doneOf(await search(deps, key));
+    await more(deps, key, done.searchId, 50);
+    const before = requests.length;
+
+    expect(await openLivePage(live, key, done.searchId, 100)).toEqual({ ok: false, ...REFUSALS.link_day });
+    expect(await openLiveSearch(live, key, QUERY)).toEqual({ ok: false, ...REFUSALS.link_day });
+    await owner.updateTable("live.access_key").set({ daily_limit: 10 }).execute();
+    const limits = await readLimits(owner);
+    await spend(owner, LIVE_SEARCH_JOB, limits.day_usd - limits.search_usd + 0.01);
+    expect(await openLivePage(live, key, done.searchId, 100)).toEqual({ ok: false, ...REFUSALS.live_day });
+
+    expect(requests.length).toBe(before);
+    expect((await ranking(owner)).checked).toBe(100);
+    await close();
+  });
+
+  it("offers again a page that ended on the server but never reached the browser, from no lower than the search's own people and no higher than those checked", async () => {
+    const { owner, live, key, deps, close } = await setUp({ firm: generateFirm({ seed: 1, size: 130, briefs: [] }) });
+    const done = doneOf(await search(deps, key));
+    const lost = await more(deps, key, done.searchId, 50);
+
+    const again = await openLivePage(live, key, done.searchId, 50);
+
+    if (!again.ok) throw new Error(again.message);
+    expect(again.page.personIds).toEqual(lost.page.personIds);
+    expect(again.page.remaining).toBe(done.remaining - 50);
+    await runLivePage(deps, again.page, () => {}, new AbortController().signal);
+    expect((await ranking(owner)).checked).toBe(100);
+    const gone = { ok: false, ...REFUSALS.search_gone };
+    expect(await openLivePage(live, key, done.searchId, 101)).toEqual(gone);
+    expect(await openLivePage(live, key, done.searchId, 49)).toEqual(gone);
+    for (const have of ["50", -1, 1.5, null, undefined]) expect(await openLivePage(live, key, done.searchId, have)).toMatchObject({ ok: false, status: 400 });
+    await close();
+  });
+
+  it("fails a page where no check got an answer, leaving its people and the link's searches as they were, but not one where only some did", async () => {
+    let unreachable: "all" | "one" | null = null;
+    const anthropic = fakeAnthropic((body) => {
+      // What Node's fetch throws when the service cannot be reached.
+      if (unreachable === "all" || (unreachable === "one" && body.includes("Person: "))) {
+        if (unreachable === "one") unreachable = null;
+        throw new TypeError("fetch failed");
+      }
+      return null;
+    });
+    const { owner, key, deps, close } = await setUp({ anthropic, firm: generateFirm({ seed: 1, size: 60, briefs: [] }) });
+    const done = doneOf(await search(deps, key));
+    unreachable = "all";
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const failed = await more(deps, key, done.searchId, 50);
+    vi.restoreAllMocks();
+    unreachable = "one";
+    const partly = await more(deps, key, done.searchId, 50);
+
+    expect(failed.events.at(-1)).toEqual({
+      stage: "failed",
+      message: "A service the search relies on failed, so the search stopped. It does not count toward this link's searches. Try again in a minute.",
+    });
+    expect(partly.page.personIds).toEqual(failed.page.personIds);
+    expect(partly.events.at(-1)).toMatchObject({ stage: "more", remaining: 0 });
+    expect(partly.events.filter((event) => event.stage === "check" && event.check.outcome === "failed")).toHaveLength(1);
+    const pages = await owner.selectFrom("live.search").select(["outcome", "counted"]).where("continues", "is not", null).orderBy("id").execute();
+    expect(pages).toEqual([
+      { outcome: "failed", counted: false },
+      { outcome: "done", counted: true },
+    ]);
     await close();
   });
 });

@@ -1,20 +1,23 @@
 import { sql, type Kysely } from "kysely";
+import { z } from "zod";
 import { hashKey } from "./access-keys";
-import { DEPTH } from "./bench";
-import { CHECK_SETTINGS, liveChecker, type CriteriaChecker } from "./criteria-check";
+import { CHECK_SETTINGS, liveChecker, type CriteriaChecker, type PersonCheck } from "./criteria-check";
 import { passesMustHaves, REVIEWS } from "./full-funnel";
 import type { LiveDatabase, LiveSearchOutcome, PipelineDatabase } from "./db";
 import type { ShownPerson } from "./examples";
-import { QueryParseError, queryParser, type Criterion, type QueryParser } from "./funnel-criteria";
+import { FUNNEL_SETTINGS } from "./funnel";
+import { Criterion, QueryParseError, queryParser, type QueryParser } from "./funnel-criteria";
 import { search } from "./pipelines";
 import type { CheckedPerson, SearchDetail } from "./search-detail";
 import { BudgetExceededError, type Job, type ProviderCall } from "./spend";
+import { readRecords, type VisibleRecord } from "./visible-record";
 import { voyageClient } from "./voyage";
 
 // Live search: a visitor with an access link types a search, which runs through the full funnel
-// on Haiku, as the stored examples did, and streams its stages to the page. The website reaches
-// the database through two logins: bench_pipeline to search the visible record, and bench_live,
-// which can only call live search's and the spend ledger's functions (migration 0012_live_search).
+// on Haiku, as the stored examples did, and streams its stages to the page. Show more then checks
+// the next 50 people of the search's ranking, a page at a time. The website reaches the database
+// through two logins: bench_pipeline to search the visible record, and bench_live, which can only
+// call live search's and the spend ledger's functions (migrations 0012_live_search and 0020_show_more).
 
 // Live search's own job in the spend ledger, so visitors cannot spend the benchmark's budget. Its
 // login reserves through live.reserve_spend, which holds it to the budgets in live.limits().
@@ -68,10 +71,13 @@ export async function linkDailySearches(live: Kysely<LiveDatabase>, key: string)
 }
 
 export type OpenedSearch = { id: number; query: string };
-export type Opened = { ok: true; search: OpenedSearch } | { ok: false; status: 400 | 401 | 403 | 429 | 500 | 503; message: string };
+type Refused = { ok: false; status: 400 | 401 | 403 | 404 | 409 | 429 | 503; message: string };
+export type Opened = { ok: true; search: OpenedSearch } | Refused;
 
-// Why a search was refused before it began, with the status and the sentence the visitor is sent.
-// All but no_link are live.start_search's refusals. Only live_total promises nothing for later.
+// Why a search or a page of more people was refused before it began, with the status and the
+// sentence the visitor is sent. no_link is the site's own. live.start_search gives the next six,
+// and live.start_page gives link_not_working, the last three, and live.start_search's for its page.
+// Only live_total promises nothing for later.
 export const REFUSALS = {
   no_link: { status: 401, message: "Live search needs an invite link. The examples below work for everyone." },
   link_not_working: { status: 403, message: "This link does not work. Ask the sender for a new one." },
@@ -88,6 +94,9 @@ export const REFUSALS = {
     message: "Live search has reached its spending limit for today. It can search again after midnight UTC. The examples below still work.",
   },
   live_total: { status: 503, message: "Live search has used all the money set aside for it, so it is closed. The examples below still work." },
+  search_gone: { status: 404, message: "This search cannot show more people. Search again to see more." },
+  all_checked: { status: 404, message: "Everyone this search found has been checked." },
+  page_running: { status: 409, message: "This search is already checking more people. Try again once that ends." },
 } as const;
 
 // Checks the query, then the key and its limits on the server, and logs the search, all before
@@ -105,6 +114,43 @@ export async function openLiveSearch(live: Kysely<LiveDatabase>, key: string | u
   return { ok: true, search: { id: started.search_id, query: query.query } };
 }
 
+// A page of more people: the next people of a finished search's ranking, checked with its query
+// and criteria as they were read the first time, and how many of the ranking are left after it.
+export type OpenedPage = { id: number; query: string; criteria: Criterion[]; personIds: number[]; remaining: number };
+export type OpenedMore = { ok: true; page: OpenedPage } | Refused;
+
+// Starts a page of more people of a search, after the same checks as a search and before anything
+// is spent. The browser sends which search to continue and how many of its people it shows; the
+// database decides whether it is the key's own, finished search and whether that number is one it
+// may ask from (live.start_page).
+export async function openLivePage(live: Kysely<LiveDatabase>, key: string | undefined, rawSearchId: unknown, rawHave: unknown): Promise<OpenedMore> {
+  if (key === undefined) return { ok: false, ...REFUSALS.no_link };
+  const searchId = z.int32().positive().safeParse(rawSearchId);
+  const have = z.int32().nonnegative().safeParse(rawHave);
+  if (!searchId.success || !have.success) {
+    return { ok: false, status: 400, message: "The search to continue was sent in a form the site could not read. Reload the page and search again." };
+  }
+  const { rows } = await sql<
+    | { page_id: number; page_query: string; page_criteria: unknown; page_people: number[]; remaining: number; refusal: null }
+    | { page_id: null; refusal: Exclude<keyof typeof REFUSALS, "no_link"> }
+  >`
+    select * from live.start_page(${hashKey(key)}, ${searchId.data}, ${have.data})
+  `.execute(live);
+  const started = rows[0];
+  if (!started) throw new Error("live.start_page returned no row");
+  if (started.page_id === null) return { ok: false, ...REFUSALS[started.refusal] };
+  return {
+    ok: true,
+    page: {
+      id: started.page_id,
+      query: started.page_query,
+      criteria: z.array(Criterion).parse(started.page_criteria),
+      personIds: started.page_people,
+      remaining: started.remaining,
+    },
+  };
+}
+
 // What a log line on live search's path says about an error: its kind and, from the database, its
 // code. Never its message, which can hold the visitor's query or a provider's reply, and the host
 // keeps its logs where the owner alone should read queries: in live.search.
@@ -116,14 +162,17 @@ export function errorKind(error: unknown): string {
 // One person's check as soon as it ends, before the search has its final ranking.
 export type LiveCheck = Pick<CheckedPerson, "personId" | "outcome" | "problem" | "results" | "passesMustHaves">;
 
-// What the page is sent, one line of JSON each, in this order: the criteria read from the query,
-// the people found and sent to the criteria check, each person's check as it ends, in any order,
-// then the result, or a sentence saying why the search stopped.
+// What the page is sent, one line of JSON each. A search sends, in this order, the criteria read
+// from the query, the people found and sent to the criteria check, each person's check as it ends,
+// in any order, then the result, with the search's id and how many people of its ranking are left
+// unchecked, or a sentence saying why the search stopped. A page of more people sends its people,
+// their checks, then its end, with how many are left after it, or the sentence.
 export type LiveEvent =
   | { stage: "criteria"; criteria: Criterion[] }
   | { stage: "people"; people: ShownPerson[] }
   | { stage: "check"; check: LiveCheck }
-  | { stage: "done"; detail: SearchDetail; latencyMs: number; usage: ProviderCall[] }
+  | { stage: "done"; detail: SearchDetail; latencyMs: number; usage: ProviderCall[]; searchId: number; remaining: number }
+  | { stage: "more"; latencyMs: number; usage: ProviderCall[]; remaining: number }
   | { stage: "failed"; message: string };
 
 export type LiveSearchDeps = {
@@ -134,12 +183,101 @@ export type LiveSearchDeps = {
   voyageKey: string;
 };
 
-// Runs an opened search, sends each stage to emit as it ends, and logs how it ended, its latency
-// and what it counts in the spend ledger. A failure reaches the visitor as a plain sentence,
-// never a provider's words; this throws only when the log cannot be written. Once visitorLeft
-// fires or the time limit passes, it starts no new paid call; calls in flight finish and are
-// paid for.
+const peopleEvent = (records: VisibleRecord[]): LiveEvent => ({
+  stage: "people",
+  people: records.map(({ personId, name, headline, parts }) => ({ personId, name, headline, parts })),
+});
+
+const checkEvent = (criteria: Criterion[], check: PersonCheck): LiveEvent => ({
+  stage: "check",
+  check: { ...check, passesMustHaves: passesMustHaves(criteria, check) },
+});
+
+// Runs an opened search and sends each stage to emit as it ends. It ends by keeping the search's
+// ranking, so Show more can go on down it: the funnel's whole order, from the final ranking. Those
+// who passed come first there, and all of them were checked, so everyone after the checked people
+// keeps the funnel's order.
 export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, emit: (event: LiveEvent) => void, visitorLeft: AbortSignal): Promise<void> {
+  await runLogged(deps, opened.id, emit, visitorLeft, async (job, checker) => {
+    const ledger = { live: deps.live };
+    const parse = queryParser({ fetch: deps.fetch, apiKey: deps.anthropicKey, ledger, job });
+    // The parser and the checker are wrapped only to send their stage as soon as it ends.
+    let criteria: Criterion[] = [];
+    const parseAndSend: QueryParser = async (query) => {
+      const parsed = await parse(query);
+      criteria = parsed.criteria;
+      emit({ stage: "criteria", criteria });
+      return parsed;
+    };
+    const checkAndSend: CriteriaChecker = {
+      settings: checker.settings,
+      async check(query, checkedCriteria, records, onCheck, pages) {
+        emit(peopleEvent(records));
+        return checker.check(query, checkedCriteria, records, onCheck, pages);
+      },
+    };
+
+    // The limit is the whole pool, so the result holds everyone the funnel found. It only cuts the
+    // final ranking short: the search reads and checks the same 50 people whatever it is.
+    const result = await search(
+      deps.pipeline,
+      { pipeline: "full_funnel_haiku", query: opened.query, limit: FUNNEL_SETTINGS.poolSize, review: REVIEWS.fixed },
+      {
+        voyage: voyageClient({ fetch: deps.fetch, apiKey: deps.voyageKey, ledger, job, tier: VOYAGE_TIER }),
+        parse: parseAndSend,
+        checkers: { full_funnel_haiku: checkAndSend },
+        onCheck: (check) => emit(checkEvent(criteria, check)),
+      },
+    );
+    if (!result.detail) throw new Error("The full funnel returned no criteria check");
+    const checked = result.detail.checked.map((person) => person.personId);
+    const wasChecked = new Set(checked);
+    const ranking = [...checked, ...result.people.map((person) => person.personId).filter((personId) => !wasChecked.has(personId))];
+    await sql`
+      select live.keep_ranking(${opened.id}, ${JSON.stringify(result.detail.criteria)}::jsonb, ${ranking}::integer[], ${checked.length})
+    `.execute(deps.live);
+    return {
+      latencyMs: result.latencyMs,
+      event: { stage: "done", detail: result.detail, latencyMs: result.latencyMs, usage: result.usage.calls, searchId: opened.id, remaining: ranking.length - checked.length },
+    };
+  });
+}
+
+// Runs an opened page of more people: reads their visible records, as the search read its own,
+// and checks them against the search's criteria, sending each stage to emit as it ends. Its
+// latency is the search's measure: reading the records and the check. A page where no check got
+// an answer, as when the service cannot be reached, fails: its people stay to be checked again,
+// and it does not count toward the link's searches.
+export async function runLivePage(deps: LiveSearchDeps, page: OpenedPage, emit: (event: LiveEvent) => void, visitorLeft: AbortSignal): Promise<void> {
+  await runLogged(deps, page.id, emit, visitorLeft, async (_job, checker) => {
+    const readStarted = performance.now();
+    const records = await readRecords(deps.pipeline, page.personIds);
+    const people = page.personIds.map((personId) => {
+      const record = records.get(personId);
+      if (!record) throw new Error(`Person ${personId} has no visible record`);
+      return record;
+    });
+    const readMs = performance.now() - readStarted;
+    emit(peopleEvent(people));
+    const run = await checker.check(page.query, page.criteria, people, (check) => emit(checkEvent(page.criteria, check)));
+    if (run.calls.length === 0) throw new Error("No check of the page got an answer");
+    const latencyMs = readMs + run.latencyMs;
+    return { latencyMs, event: { stage: "more", latencyMs, usage: run.calls, remaining: page.remaining } };
+  });
+}
+
+// Runs a search or a page, logs how it ended, its latency and what it counts in the spend ledger,
+// and only then sends its last event, so the page is never shown a result the log does not hold.
+// A failure reaches the visitor as a plain sentence, never a provider's words; this throws only
+// when the log cannot be written. Once visitorLeft fires or the time limit passes, run starts no
+// new paid call; calls in flight finish and are paid for.
+async function runLogged(
+  deps: LiveSearchDeps,
+  id: number,
+  emit: (event: LiveEvent) => void,
+  visitorLeft: AbortSignal,
+  run: (job: Job, checker: CriteriaChecker) => Promise<{ latencyMs: number; event: LiveEvent }>,
+): Promise<void> {
   const timeLimit = AbortSignal.timeout(SEARCH_TIME_LIMIT_MS);
   // Tells the database the moment the visitor leaves, so the search stops counting toward its
   // link's searches running at once while calls in flight finish. A failure is kept to report at
@@ -148,7 +286,7 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
   visitorLeft.addEventListener(
     "abort",
     () => {
-      leaving = sql`select live.leave_search(${opened.id})`.execute(deps.live).then(
+      leaving = sql`select live.leave_search(${id})`.execute(deps.live).then(
         () => null,
         (error: unknown) => error,
       );
@@ -156,7 +294,6 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
     { once: true },
   );
   let countedUsd = 0;
-  const ledger = { live: deps.live };
   const job: Job = {
     name: LIVE_SEARCH_JOB,
     log: console.log,
@@ -166,41 +303,21 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
       countedUsd += usd;
     },
   };
-  const parse = queryParser({ fetch: deps.fetch, apiKey: deps.anthropicKey, ledger, job });
-  const checker = liveChecker({ fetch: deps.fetch, apiKey: deps.anthropicKey, ledger, job, settings: CHECK_SETTINGS.haiku, concurrency: CHECK_CONCURRENCY });
-  // The parser and the checker are wrapped only to send their stage as soon as it ends.
-  let criteria: Criterion[] = [];
-  const parseAndSend: QueryParser = async (query) => {
-    const parsed = await parse(query);
-    criteria = parsed.criteria;
-    emit({ stage: "criteria", criteria });
-    return parsed;
-  };
-  const checkAndSend: CriteriaChecker = {
-    settings: checker.settings,
-    async check(query, checkedCriteria, records, onCheck, pages) {
-      emit({ stage: "people", people: records.map(({ personId, name, headline, parts }) => ({ personId, name, headline, parts })) });
-      return checker.check(query, checkedCriteria, records, onCheck, pages);
-    },
-  };
+
+  const checker = liveChecker({
+    fetch: deps.fetch,
+    apiKey: deps.anthropicKey,
+    ledger: { live: deps.live },
+    job,
+    settings: CHECK_SETTINGS.haiku,
+    concurrency: CHECK_CONCURRENCY,
+  });
 
   let outcome: LiveSearchOutcome;
-  let latencyMs: number | null = null;
+  let ended: { latencyMs: number; event: LiveEvent } | null = null;
   try {
-    const result = await search(
-      deps.pipeline,
-      { pipeline: "full_funnel_haiku", query: opened.query, limit: DEPTH, review: REVIEWS.fixed },
-      {
-        voyage: voyageClient({ fetch: deps.fetch, apiKey: deps.voyageKey, ledger, job, tier: VOYAGE_TIER }),
-        parse: parseAndSend,
-        checkers: { full_funnel_haiku: checkAndSend },
-        onCheck: (check) => emit({ stage: "check", check: { ...check, passesMustHaves: passesMustHaves(criteria, check) } }),
-      },
-    );
-    if (!result.detail) throw new Error("The full funnel returned no criteria check");
-    emit({ stage: "done", detail: result.detail, latencyMs: result.latencyMs, usage: result.usage.calls });
+    ended = await run(job, checker);
     outcome = "done";
-    latencyMs = result.latencyMs;
   } catch (error) {
     // Only a search that ended through the visitor, by leaving or by a query that could not be
     // read, counts toward their link's searches for the day (counted in live.search).
@@ -223,9 +340,10 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
       outcome = "failed";
       emit({ stage: "failed", message: `A service the search relies on failed, so the search stopped. ${notCounted} Try again in a minute.` });
     }
-    if (outcome !== "left") console.error(`Live search ${opened.id} ended ${outcome}: ${errorKind(error)}`);
+    if (outcome !== "left") console.error(`Live search ${id} ended ${outcome}: ${errorKind(error)}`);
   }
   const leaveError = await leaving;
-  if (leaveError !== null) console.error(`Live search ${opened.id} could not be marked as left: ${errorKind(leaveError)}`);
-  await sql`select live.finish_search(${opened.id}, ${outcome}, ${latencyMs}, ${countedUsd})`.execute(deps.live);
+  if (leaveError !== null) console.error(`Live search ${id} could not be marked as left: ${errorKind(leaveError)}`);
+  await sql`select live.finish_search(${id}, ${outcome}, ${ended?.latencyMs ?? null}, ${countedUsd})`.execute(deps.live);
+  if (ended) emit(ended.event);
 }

@@ -1,16 +1,28 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { liveDatabase, livePipelineDatabase } from "@/lib/db";
 import { readProviderEnv } from "@/lib/env";
-import { ACCESS_COOKIE, ACCESS_COOKIE_OPTIONS, errorKind, openLiveSearch, runLiveSearch, type Opened } from "@/lib/live-search";
+import {
+  ACCESS_COOKIE,
+  ACCESS_COOKIE_OPTIONS,
+  errorKind,
+  openLivePage,
+  openLiveSearch,
+  runLivePage,
+  runLiveSearch,
+  type Opened,
+  type OpenedMore,
+} from "@/lib/live-search";
 
 // Vercel's Hobby plan allows a function up to 300 seconds (checked 2026-12-17). A search takes 10
 // to 35 seconds and starts no paid call after 90 (SEARCH_TIME_LIMIT_MS); this leaves calls still
 // in flight then time to finish and the search time to be logged.
 export const maxDuration = 150;
 
-// Runs one live search for the visitor whose access link set the cookie, and streams its stages
-// back as lines of JSON (see LiveEvent), so the page can draw each as it ends. A plain streamed
-// response is the simplest way to send several parts of one answer from a Vercel function.
+// Runs one live search for the visitor whose access link set the cookie, sent as { query }, or a
+// page of more people of one of their searches, sent as { searchId, have } (Show more), and
+// streams its stages back as lines of JSON (see LiveEvent), so the page can draw each as it ends.
+// A plain streamed response is the simplest way to send several parts of one answer from a Vercel
+// function.
 export async function POST(request: NextRequest) {
   // A form on another site cannot send JSON without the browser asking this site first, which it
   // never allows, so this keeps other sites from searching with a visitor's cookie.
@@ -27,10 +39,15 @@ export async function POST(request: NextRequest) {
   } catch {
     return Response.json({ message: "The search was sent in a form the site could not read. Reload the page and try again." }, { status: 400 });
   }
-  const query = typeof body === "object" && body !== null && "query" in body ? body.query : undefined;
-  let opened: Opened;
+  const key = request.cookies.get(ACCESS_COOKIE)?.value;
+  let opened: Opened | OpenedMore;
   try {
-    opened = await openLiveSearch(liveDatabase(), request.cookies.get(ACCESS_COOKIE)?.value, query);
+    if (typeof body === "object" && body !== null && "searchId" in body) {
+      opened = await openLivePage(liveDatabase(), key, body.searchId, "have" in body ? body.have : undefined);
+    } else {
+      const query = typeof body === "object" && body !== null && "query" in body ? body.query : undefined;
+      opened = await openLiveSearch(liveDatabase(), key, query);
+    }
   } catch (error) {
     console.error(`A live search could not start: ${errorKind(error)}`);
     return Response.json({ message: "The search could not start. Try again in a minute." }, { status: 500, headers: { "Cache-Control": "no-store" } });
@@ -42,6 +59,7 @@ export async function POST(request: NextRequest) {
     return refusal;
   }
 
+  const id = "search" in opened ? opened.search.id : opened.page.id;
   const deps = { pipeline: livePipelineDatabase(), live: liveDatabase(), fetch, anthropicKey: anthropicKey.value, voyageKey: voyageKey.value };
   // The visitor has left when the request is aborted or the page stops reading the stream.
   const streamCancelled = new AbortController();
@@ -54,13 +72,13 @@ export async function POST(request: NextRequest) {
       };
       const served = (async () => {
         try {
-          await runLiveSearch(deps, opened.search, send, visitorLeft);
+          await ("search" in opened ? runLiveSearch(deps, opened.search, send, visitorLeft) : runLivePage(deps, opened.page, send, visitorLeft));
           if (!visitorLeft.aborted) controller.close();
         } catch (error) {
           // Only writing the log can fail here. The page sees the stream break and says so. The
           // stream fails with a new error, as the database's could quote the search.
-          console.error(`Live search ${opened.search.id} could not be logged: ${errorKind(error)}`);
-          controller.error(new Error(`Live search ${opened.search.id} could not be logged`));
+          console.error(`Live search ${id} could not be logged: ${errorKind(error)}`);
+          controller.error(new Error(`Live search ${id} could not be logged`));
         }
       })();
       // On Vercel the function ends the moment the visitor leaves (supportsCancellation in

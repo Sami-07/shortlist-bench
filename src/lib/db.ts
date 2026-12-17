@@ -162,7 +162,13 @@ interface LiveTables {
     latency_ms: number | null;
     waited_ms: number | null;
     cost_usd: number | null;
+    // For a page of more people (Show more): the search it continues, and how far down that
+    // search's ranking will have been checked once the page is done. Both null for a search.
+    continues: number | null;
+    checked_to: number | null;
   };
+  // A finished search's ranking, kept so Show more can check further down it (migration 0020).
+  "live.ranking": { search_id: number; criteria: ColumnType<unknown, string, never>; person_ids: number[]; first_checked: number; checked: number };
   // How often a key was refused for a limit on one UTC day; reason is a key of REFUSALS
   // (src/lib/live-search.ts).
   "live.refusal": { key_id: number; day: ColumnType<Date, never, never>; reason: string; count: number; last_at: Date };
@@ -1303,6 +1309,147 @@ export const migrations: Record<string, Migration> = {
       await sql`drop table visible.embedding_sign`.execute(db);
       // Undoes 0015's grant. On Neon anyone may run pgvector's functions, so neither changes anything there.
       await sql`revoke execute on function extensions.binary_quantize(extensions.halfvec) from bench_pipeline`.execute(db);
+    },
+  },
+  // Show more: a finished live search keeps its criteria and the funnel's whole order, and each
+  // click checks the next 50 people of it as a page. A page is logged in live.search like a search,
+  // with the search it continues, so it meets every limit a search meets and counts as one of the
+  // link's searches for the day. bench_live still reads no table: it gains two functions.
+  "0020_show_more": {
+    async up(db) {
+      // person_ids is the funnel's order, best first. first_checked is how many of the first of them
+      // the search itself checked, and checked how many have been checked so far.
+      await sql`
+        create table live.ranking (
+          search_id integer primary key references live.search,
+          criteria jsonb not null,
+          person_ids integer[] not null,
+          first_checked integer not null,
+          checked integer not null,
+          check (0 <= first_checked and first_checked <= checked and checked <= cardinality(person_ids))
+        )`.execute(db);
+      await sql`alter table live.search add column continues integer references live.search`.execute(db);
+      await sql`alter table live.search add column checked_to integer`.execute(db);
+      await sql`alter table live.search add constraint search_page check ((continues is null) = (checked_to is null))`.execute(db);
+
+      // Keeps the ranking of a search that is still running, as its last step before it is logged
+      // as done. Only a search, not a page, has one.
+      await sql`
+        create function live.keep_ranking(p_search_id integer, p_criteria jsonb, p_person_ids integer[], p_checked integer)
+        returns void
+        language plpgsql security definer set search_path = '' as $$
+        begin
+          insert into live.ranking (search_id, criteria, person_ids, first_checked, checked)
+            select s.id, p_criteria, p_person_ids, p_checked, p_checked
+            from live.search as s
+            where s.id = p_search_id and s.outcome is null and s.continues is null;
+          if not found then
+            raise exception 'Search % is not running', p_search_id;
+          end if;
+        end
+        $$`.execute(db);
+
+      // Starts a page of the people after the first p_have of a search that the key ran and that
+      // ended done, in one step before anything is spent. p_have is how many the browser already
+      // shows: at least those the search checked and at most those checked so far, so a page that
+      // was checked but never reached the browser is checked again, and nobody else twice. Locking
+      // the ranking's row makes two clicks on one search take turns, and a page still running, even
+      // one its visitor left while its calls finish, refuses the next. The page then starts as
+      // live.start_search starts a search, with the same query, under every one of its limits. The
+      // refusal is link_not_working; search_gone, the same for a search that is another key's,
+      // unfinished or unknown, or a p_have out of range; all_checked; page_running; or one of
+      // live.start_search's.
+      await sql`
+        create function live.start_page(p_key_hash bytea, p_search_id integer, p_have integer)
+        returns table (page_id integer, page_query text, page_criteria jsonb, page_people integer[], remaining integer, refusal text)
+        language plpgsql security definer set search_path = '' as $$
+        declare
+          v_found record;
+          v_started record;
+          v_checked_to integer;
+        begin
+          if not exists (select from live.access_key as k where k.key_hash = p_key_hash and k.active) then
+            refusal := 'link_not_working';
+            return next;
+            return;
+          end if;
+          select r.criteria, r.person_ids, r.first_checked, r.checked, s.query into v_found
+            from live.ranking as r
+            join live.search as s on s.id = r.search_id
+            join live.access_key as k on k.id = s.key_id
+            where r.search_id = p_search_id and k.key_hash = p_key_hash and s.outcome = 'done'
+            for update of r;
+          if not found then
+            refusal := 'search_gone';
+            return next;
+            return;
+          end if;
+          if p_have is null or p_have < v_found.first_checked or p_have > v_found.checked then
+            refusal := 'search_gone';
+            return next;
+            return;
+          end if;
+          if p_have >= cardinality(v_found.person_ids) then
+            refusal := 'all_checked';
+            return next;
+            return;
+          end if;
+          -- Five minutes, as in live.start_search: a page unfinished after that, longer than the site
+          -- lets one run, was killed before it could log its end, and must not block the search.
+          if exists (
+            select from live.search as p
+            where p.continues = p_search_id and p.outcome is null and p.started_at > now() - interval '5 minutes'
+          ) then
+            refusal := 'page_running';
+            return next;
+            return;
+          end if;
+          select * into v_started from live.start_search(p_key_hash, v_found.query);
+          if v_started.refusal is not null then
+            refusal := v_started.refusal;
+            return next;
+            return;
+          end if;
+          -- 50 is the fixed review's page size (REVIEWS.fixed in src/lib/review-rule.ts), the number
+          -- the search itself checked.
+          v_checked_to := least(p_have + 50, cardinality(v_found.person_ids));
+          update live.search as s set continues = p_search_id, checked_to = v_checked_to where s.id = v_started.search_id;
+          page_id := v_started.search_id;
+          page_query := v_found.query;
+          page_criteria := v_found.criteria;
+          page_people := v_found.person_ids[p_have + 1 : v_checked_to];
+          remaining := cardinality(v_found.person_ids) - v_checked_to;
+          return next;
+        end
+        $$`.execute(db);
+
+      // As in 0012, and a page that ends done moves its search's ranking on past the people it
+      // checked, in the same step. One that ends any other way leaves them to be checked again.
+      // greatest() keeps checked from moving back when a page checked people again that a browser
+      // never received, below those checked since.
+      await sql`
+        create or replace function live.finish_search(p_search_id integer, p_outcome text, p_latency_ms double precision, p_cost_usd double precision)
+        returns void
+        language plpgsql security definer set search_path = '' as $$
+        declare
+          v_ended live.search;
+        begin
+          update live.search
+            set outcome = p_outcome, finished_at = now(), latency_ms = p_latency_ms, cost_usd = p_cost_usd,
+              waited_ms = extract(epoch from coalesce(left_at, now()) - started_at) * 1000
+            where id = p_search_id and outcome is null
+            returning * into v_ended;
+          if not found then
+            raise exception 'Search % is not running', p_search_id;
+          end if;
+          if p_outcome = 'done' and v_ended.continues is not null then
+            update live.ranking as r set checked = greatest(r.checked, v_ended.checked_to) where r.search_id = v_ended.continues;
+          end if;
+        end
+        $$`.execute(db);
+
+      await sql`grant execute on function live.keep_ranking(integer, jsonb, integer[], integer) to bench_live`.execute(db);
+      await sql`grant execute on function live.start_page(bytea, integer, integer) to bench_live`.execute(db);
     },
   },
 };

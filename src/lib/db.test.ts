@@ -34,6 +34,8 @@ describe("database permissions", () => {
         "select live.settle_spend(1, 0)",
         "select * from live.access_key",
         "select * from live.start_search('\\x00', 'query')",
+        "select * from live.start_page('\\x00', 1, 50)",
+        "select live.keep_ranking(1, '[]', '{}', 0)",
         "select * from kysely_migration",
         "select * from hidden.seat",
         "select * from visible.person",
@@ -72,13 +74,14 @@ describe("database permissions", () => {
   it("does not let live search read or write any table: not hidden facts, the visible record, stored runs, the spend ledger or the keys", async () => {
     const { live, close } = await openTestDatabases();
 
-    for (const table of ["hidden.seat", "visible.person", "visible.chunk", "bench.run", "bench.example", "public.spend", "live.access_key", "live.search"]) {
+    for (const table of ["hidden.seat", "visible.person", "visible.chunk", "bench.run", "bench.example", "public.spend", "live.access_key", "live.search", "live.ranking"]) {
       await expect(sql`select * from ${sql.table(table)}`.execute(live), table).rejects.toMatchObject({ code: "42501" });
     }
     for (const statement of [
       sql`insert into live.access_key (label, key_hash) values ('mine', '\\x00')`,
       sql`update live.access_key set active = true`,
       sql`update live.search set cost_usd = 0`,
+      sql`update live.ranking set checked = 0`,
       sql`update spend set cost_usd = 0`,
     ]) {
       await expect(statement.execute(live)).rejects.toMatchObject({ code: "42501" });

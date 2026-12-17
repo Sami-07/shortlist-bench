@@ -93,19 +93,20 @@ try {
     let query = owner
       .selectFrom("live.search as search")
       .innerJoin("live.access_key as key", "key.id", "search.key_id")
-      .select(["key.label", "search.query", "search.started_at", "search.outcome", "search.latency_ms", "search.waited_ms", "search.cost_usd"])
+      .select(["key.label", "search.query", "search.started_at", "search.outcome", "search.latency_ms", "search.waited_ms", "search.cost_usd", "search.continues"])
       .orderBy("search.id", "desc")
       .limit(limit);
     if (values.label !== undefined) query = query.where("key.label", "=", values.label);
     const searches = await query.execute();
     if (searches.length === 0) console.log("No searches logged.");
     // The query is printed as JSON, so whatever a visitor typed prints as one plain line. Latency
-    // is the benchmark's measure, shown on the page; waited is the visitor's time until the end.
+    // is the benchmark's measure, shown on the page; waited is the visitor's time until the end. A
+    // page of more people of a search (Show more) is marked as one.
     for (const search of searches) {
       console.log(
         `${search.started_at.toISOString()}  ${search.label}  ${search.outcome ?? "running, or did not finish"}  ` +
           `latency ${search.latency_ms === null ? "-" : formatLatency(search.latency_ms)}  waited ${search.waited_ms === null ? "-" : formatLatency(search.waited_ms)}  ` +
-          `${search.cost_usd === null ? "-" : formatUsd(search.cost_usd)}  ${JSON.stringify(search.query)}`,
+          `${search.cost_usd === null ? "-" : formatUsd(search.cost_usd)}  ${search.continues === null ? "" : "show more of "}${JSON.stringify(search.query)}`,
       );
     }
   }
