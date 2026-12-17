@@ -8,7 +8,25 @@ are fictional.
 **Live site: [bench.abdulsami.dev](https://bench.abdulsami.dev)**: the published results, how each method works,
 who each one missed and why, and example searches. Live search needs an access link.
 
-<!-- Scores: add the final run's results here. -->
+## Scores
+
+Averages over 30 test briefs that nothing was tuned on, from one run on 17 December 2026:
+
+| Pipeline | Recall in top 100 | Precision in top 10 | R-precision | Median latency | Cost per search |
+| --- | --- | --- | --- | --- | --- |
+| Keyword (BM25) | 39% | 38% | 25% | 1.3 s | $0 |
+| Vector | 51% | 36% | 29% | 0.7 s | under $0.00001 |
+| Hybrid | 54% | 41% | 29% | 1.0 s | under $0.00001 |
+| Hybrid + rerank | 54% | 60% | 42% | 2.7 s | $0.003 |
+| Funnel retrieval | 83% | 71% | 65% | 2.0 s | $0.0003 |
+| Full funnel (Haiku) | 88% | 93% | 85% | 64 s | $0.076 |
+| Full funnel (DeepSeek) | 91% | 96% | 89% | 156 s | $0.063 |
+
+Of the four comparisons [fixed before the run](docs/test-plan.md), two are settled: breaking the brief into criteria
+beats Hybrid on recall, and reading on until people stop fitting beats reading only the first 50 on R-precision. Two
+are not: whether checking people one by one raises recall, and whether DeepSeek ranks better than Haiku. The funnel was
+tuned on ten practice briefs and the other methods hardly at all, and the firm is made up, so these scores show how the
+methods compare here, not what they would score on a real firm's data.
 
 ## How data flows
 

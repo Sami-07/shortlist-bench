@@ -19,7 +19,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="en" className={`${geist.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col">
         <header className="mx-auto w-full max-w-5xl px-5 sm:px-8">
-          <nav aria-label="Pages" className="flex items-center gap-6 border-b py-4 text-sm">
+          <nav aria-label="Pages" className="flex items-center gap-4 border-b py-4 text-sm sm:gap-6">
             <span className="font-semibold">Shortlist Bench</span>
             <Link href="/" className="text-muted-foreground hover:text-foreground">
               Results
