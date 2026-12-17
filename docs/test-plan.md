@@ -47,6 +47,13 @@ above or below zero is **settled**. No p values are reported.
 
 Scores are published as they come, including when they are lower than on the dev briefs. Nothing is tuned afterwards.
 
+## Changed before the test
+
+On 17 December 2026, still before any test brief was run, the funnel's two lanes and its pool went from 500 people
+deep to 1,000, and adaptive review's limit from 500 people to 1,000. The change came from a replay on the dev briefs
+only (docs/tuning.md, "Lanes and pool 1,000 deep"); no test brief was run, printed or scored for it. Nothing else in
+this plan changed.
+
 ## What the run stores for this
 
 - Every result: its scores, its top 100, and its R-precision.

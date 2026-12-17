@@ -43,14 +43,17 @@ Recall of the answer key in the merged pool, before any check (R@k: share found 
 | As the code runs it (filter after the merge) and with the note rule below | 69.0 | 82.0 | 96.5 | 97.4 | 100 / 56 / 56 / 100 / 96 / 100 |
 
 The rows above replay the lanes with the past-search filter applied to each lane before the merge; the code merges
-first, keeps the top 500 and then filters, so its pool is smaller on D6 (363 people) and D10 (121). Recall in the
+first, kept the top 500 then (1,000 now, see "Lanes and pool 1,000 deep" below) and then filters, so its pool was
+smaller on D6 (363 people) and D10 (121). Recall in the
 top 100 is the same on every brief either way; the review tables below use the code's order.
 
 Each kept setting, and why:
 
-- **Lanes and pool 500 deep.** Deeper lanes put more people both lanes found into the merge. Past 500 nothing was
-  gained. The depth costs no extra scan: each lane reads the same rows and returns more of them.
-- **Notes lane is Vector** (`vector_people`, 500 deep). Keyword's half of Hybrid added people who share the brief's
+- **Lanes and pool 500 deep**, raised to 1,000 later (see "Lanes and pool 1,000 deep" below). Deeper lanes put more
+  people both lanes found into the merge. Past 500 the table's recall in the top 100 gained nothing, but adaptive
+  review reads past 100, and with lanes 1,000 deep it reached 8 more right people and found 3 more. The depth costs
+  no extra scan: each lane reads the same rows and returns more of them.
+- **Notes lane is Vector** (`vector_people`). Keyword's half of Hybrid added people who share the brief's
   words but not its meaning. Giving Keyword any weight in the lane did worse than none, at every depth tried.
 - **Seats from notes.** A note such as "New job: VP Engineering at Wren Freight" is read as a current seat at that
   company when the brief has a must-have company detail the company's record can meet. It finds people whose newest
@@ -93,7 +96,8 @@ Tried and dropped:
 
 The check reads the pool in the funnel's order. Fixed review checks the top 50 at once. Adaptive review checks pages
 of 10, one page after another and the people of a page at the same time, and stops once the people of a set number
-of pages in a row, all judged, fail a must-have, or at 500. People who pass come first in the final ranking.
+of pages in a row, all judged, fail a must-have, or at 500 (1,000 since the change below). People who pass come
+first in the final ranking. The tables here were measured with the limit at 500.
 
 | Review | R@100 | P@10 | P@30 | People reviewed, mean / most | Briefs that reached people unread (most on one) |
 | --- | --- | --- | --- | --- | --- |
@@ -156,9 +160,12 @@ time per search, and its cost at run 13's measured $0.000466 a Haiku check:
 | Adaptive 10 x 5, a page at a time | 213 | 136 s | about $0.099 |
 
 A page waits for its slowest check, so a page at a time costs about one slow check per 10 people. Before its first
-call an adaptive search also reads the records of everyone it can reach, up to 500, and reserves in the spend ledger
-the most all their checks could cost (for 500 people, at least $1.70 on Haiku and $23.50 on Sonnet, more for
-longer records), so it never stops half way through a review it has paid for.
+call an adaptive search also reads the records of everyone it can reach, up to 1,000. It reserves each page in the
+spend ledger, at the most its checks could cost, before paying for any of them, and settles it at the real cost
+before reserving the next (a page of 10 reserves at least $0.034 on Haiku, more for longer records). A budget or cap
+that runs out part way stops the search before the page it cannot cover. Until the limit went to 1,000 a search
+reserved its whole review up front (for 500 people, at least $1.70 on Haiku); for 1,000 that would hold at least
+$3.35 for a search expected to cost about $0.10.
 
 ### The choice
 
@@ -171,8 +178,8 @@ Haiku against $0.024, and its check takes about 2 minutes against 13 s.
 though it costs nearly four times as much. `pnpm bench` reviews adaptively unless given `--review fixed`, and a
 resumed run keeps the review it started with. **Live search stays on fixed 50**, so a visitor waits seconds rather
 than minutes (live search stops at 90 s) and its daily limit covers more searches; it and the stored examples ask
-for the fixed review by name. Adaptive does not run on Sonnet: a search reserves its whole review before its first
-call, and 500 Sonnet checks pass the account's $15 Anthropic cap, so a run refuses it before it starts.
+for the fixed review by name. Adaptive does not run on Sonnet: 1,000 Sonnet checks could cost at least $47, past the
+account's $15 Anthropic cap, so a run refuses it before it starts.
 
 Projected for the 30 test briefs, checks only, from run 13's Haiku checks (Sonnet is priced at Haiku's token counts,
 so it is an estimate, and likely high: Sonnet's longest measured reply was 692 tokens):
@@ -181,6 +188,34 @@ so it is an estimate, and likely high: Sonnet's longest measured reply was 692 t
 | --- | --- | --- | --- | --- |
 | Fixed 50 | 1,500 | about $0.70 | about $14 | about $7 |
 | Adaptive 10 x 4 | about 5,700 (189 a brief, as on the dev briefs) | about $2.60 | about $52: refused | |
+
+## Lanes and pool 1,000 deep
+
+Asked what happens to a right person ranked below the 500 people a search could reach, the funnel was replayed on the
+dev briefs with each brief's stored criteria (run 15's parse) and its query embedding. **A perfect check stood in for
+the model**: everyone in the answer key passes and no one else does, so these figures show what the search and the
+stopping rule can reach, not what Haiku would find. The review is the code's adaptive rule: pages of 10, stopping
+once 40 people in a row fail, or at the limit.
+
+| Lanes and pool, review limit | Right people in reach, of 427 | Found | People read a brief, mean | Share found, mean | Worst brief |
+| --- | --- | --- | --- | --- | --- |
+| 500 (before) | 418 | 414 | 169 | 96.2% | 76.9% |
+| **1,000 (now)** | 426 | 417 | 177 | 97.1% | 84.6% |
+| 2,000 | 426 | 417 | 176 | 97.1% | 84.6% |
+| 5,000 or 20,000 | 427 | 417 | 178 | 97.1% | 84.6% |
+
+Of the nine right people outside the 500 pool, five rank inside the top 400 once each lane looks deeper before the
+merge: the cut that lost them was on each lane, not only on the pool. At 1,000 the review reaches all but one right
+person and finds three more, for 8 more people read a brief; deeper lanes find nobody more, as the stopping rule ends
+every review long before its limit. No brief's review reached 1,000 in the replay. When a review does stop at its limit
+with people still passing, the search saves that, and the Misses page says more people may match.
+
+The deeper lanes cost the funnel no noticeable time: over the ten briefs, the funnel alone (both lanes and the merge,
+with parsing and the embedding left out) took a median of 677 ms at 500 against 600 ms at 1,000 in one session of 30
+searches each, and 741 ms against 826 ms in another of 50, the database's own swings being larger than either gap.
+Live search reads a fixed 50, so its check is unchanged.
+
+The figures in the tables above were measured with lanes, pool and limit at 500.
 
 ## One threshold for every search
 
@@ -200,7 +235,7 @@ No one value works for every family. Similarity is on a different scale for each
 0.49 on D3 and 0.68 on D5, so a value that removes much on one brief removes right people on another. A rerank score
 of 0.4 removes 9% of the pool and loses nobody, but saves little: adaptive review checks 183 people instead of 189,
 since the people it removes sit where the review rarely reaches, and it needs the whole pool reranked, a paid call of
-500 records. Higher values lose right people in family 3 first. Neither threshold is used.
+500 records (1,000 now). Higher values lose right people in family 3 first. Neither threshold is used.
 
 ## The live check
 
