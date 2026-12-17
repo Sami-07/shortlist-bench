@@ -2,6 +2,7 @@ import { sql, type Kysely } from "kysely";
 import { z } from "zod";
 import { factAgreement } from "./criteria-truth";
 import type { SiteDatabase } from "./db";
+import { CHECK_DEPTH } from "./full-funnel";
 import { readJudgeChecks, type StoredJudge } from "./judge-score";
 import { pipelineLabel } from "./pipelines";
 import { mean, median } from "./results";
@@ -14,14 +15,16 @@ import { CriteriaTruth, SearchDetail } from "./search-detail";
 
 export type CheckAgreement = { label: string; agree: number; scored: number; falsePass: number; falseFail: number };
 
-type Scores = { recallAt100: number; precisionAt10: number; precisionAt30: number; reviewed: number };
+type Scores = { recallAt100: number; precisionAt10: number; precisionAt30: number; rPrecision: number; reviewed: number };
 
-// Both from the published run. Fixed is the Haiku full funnel's own row, checked live. Adaptive is
-// adaptive review replayed over the same verdicts and the batch sweep's checks of people past them.
+// Both reviews of the Haiku full funnel in the published run, replayed over the same verdicts in
+// the same order: fixed is its first people, adaptive reads on until matches run out. The run's own
+// row is adaptive review. Adaptive latency is null unless it was measured on live calls. sweep is
+// the checks past the fixed review, with their total over all briefs, when the run saved it.
 export type ReviewComparison = {
-  fixed: Scores & { medianLatencyMs: number | null; costUsd: number };
-  adaptive: Scores;
-  sweep: { depth: number; costUsd: number };
+  fixed: Scores;
+  adaptive: Scores & { medianLatencyMs: number | null };
+  sweep: { depth: number; api: "batch" | "live"; costUsd: number } | null;
 };
 
 export type MethodRun = {
@@ -38,14 +41,18 @@ export type MethodData = { run: MethodRun | null; judges: StoredJudge[]; failed:
 const RunSettings = z.object({
   briefs: z.array(z.object({ id: z.string(), set: z.enum(["dev", "test"]) })),
   batchPipelines: z.array(z.string()).default([]),
-  // Saved by a run whose Haiku full funnel was also checked past its fixed review, by batch.
-  reviewSweep: z.object({ depth: z.number(), api: z.literal("batch"), costUsd: z.number() }).optional(),
+  reviewSweep: z.object({ depth: z.number(), api: z.enum(["batch", "live"]), costUsd: z.number() }).optional(),
 });
 
 // The part of a result's recall_by_depth the page reads.
-const AdaptiveReplay = z.object({
-  adaptive: z.object({ reviewed: z.number(), recallAt100: z.number(), precisionAt10: z.number(), precisionAt30: z.number() }).nullable().default(null),
+const ReviewScores = z.object({
+  reviewed: z.number(),
+  recallAt100: z.number(),
+  precisionAt10: z.number(),
+  precisionAt30: z.number(),
+  rPrecision: z.number(),
 });
+const Replays = z.object({ fixed: ReviewScores.nullable().default(null), adaptive: ReviewScores.nullable().default(null) });
 
 const HAIKU = "full_funnel_haiku";
 
@@ -76,11 +83,16 @@ export async function readMethodRun(site: Kysely<SiteDatabase>): Promise<MethodR
     .where("run_id", "=", published.id)
     .where("brief_id", "in", scored)
     .where("criteria_truth", "is not", null)
+    .orderBy("pipeline")
     .execute();
   const totals = new Map<string, CheckAgreement>();
   for (const row of judged) {
     const total = totals.get(row.pipeline) ?? { label: pipelineLabel(row.pipeline), agree: 0, scored: 0, falsePass: 0, falseFail: 0 };
-    for (const field of factAgreement(SearchDetail.parse(row.detail), CriteriaTruth.parse(row.criteria_truth))) {
+    // Over the first people of each brief, which every full funnel checked in the same order, so
+    // Haiku's adaptive review is compared with Sonnet's on the same people.
+    const detail = SearchDetail.parse(row.detail);
+    const firstChecked = { ...detail, checked: detail.checked.slice(0, CHECK_DEPTH) };
+    for (const field of factAgreement(firstChecked, CriteriaTruth.parse(row.criteria_truth))) {
       total.agree += field.agree;
       total.scored += field.scored;
       total.falsePass += field.falsePass;
@@ -95,56 +107,44 @@ export async function readMethodRun(site: Kysely<SiteDatabase>): Promise<MethodR
     briefs: scored.length,
     batchPipelines: settings.batchPipelines.map(pipelineLabel),
     agreement: [...totals.values()].filter((total) => total.scored > 0),
-    reviews: settings.reviewSweep && scored.length > 0 ? await readReviews(site, published.id, settings.reviewSweep, settings.batchPipelines, scored) : null,
+    reviews: scored.length > 0 ? await readReviews(site, published.id, settings, scored) : null,
   };
 }
 
-// A run that saved a sweep must have the adaptive replay on every scored brief: one that lacks it
+// Null for a run that saved no replays. A run that saved them for some scored briefs and not others
 // is an error, not a run without the comparison. recall_by_depth is read through to_jsonb, as the
 // Results page reads it, so on a database from before its column it reads as null.
 async function readReviews(
   site: Kysely<SiteDatabase>,
   runId: number,
-  sweep: { depth: number; costUsd: number },
-  batchPipelines: string[],
+  settings: z.infer<typeof RunSettings>,
   briefIds: string[],
-): Promise<ReviewComparison> {
+): Promise<ReviewComparison | null> {
   const rows = await site
     .selectFrom("bench.result as result")
-    .select([
-      "recall_at_100",
-      "precision_at_10",
-      "precision_at_30",
-      "latency_ms",
-      "cost_usd",
-      sql<number | null>`jsonb_array_length(result.detail -> 'checked')`.as("reviewed"),
-      sql<unknown>`to_jsonb(result) -> 'recall_by_depth'`.as("recall_by_depth"),
-    ])
+    .select(["latency_ms", sql<unknown>`to_jsonb(result) -> 'recall_by_depth'`.as("recall_by_depth")])
     .where("run_id", "=", runId)
     .where("pipeline", "=", HAIKU)
     .where("brief_id", "in", briefIds)
     .execute();
-  const adaptive = rows
-    .map((row) => (row.recall_by_depth === null ? null : AdaptiveReplay.parse(row.recall_by_depth).adaptive))
-    .filter((replay) => replay !== null);
-  if (rows.length !== briefIds.length || adaptive.length !== briefIds.length) {
-    throw new Error(`Run ${runId} saved a review sweep but lacks the adaptive replay on some of its ${briefIds.length} scored briefs`);
+  const replays = rows.map((row) => Replays.parse(row.recall_by_depth ?? {}));
+  const fixed = replays.map((replay) => replay.fixed).filter((scores) => scores !== null);
+  const adaptive = replays.map((replay) => replay.adaptive).filter((scores) => scores !== null);
+  if (fixed.length === 0 && adaptive.length === 0) return null;
+  if (fixed.length !== briefIds.length || adaptive.length !== briefIds.length) {
+    throw new Error(`Run ${runId} saved the fixed and adaptive replays on only some of its ${briefIds.length} scored briefs`);
   }
+  const average = (scores: Scores[]): Scores => ({
+    recallAt100: mean(scores.map((score) => score.recallAt100)),
+    precisionAt10: mean(scores.map((score) => score.precisionAt10)),
+    precisionAt30: mean(scores.map((score) => score.precisionAt30)),
+    rPrecision: mean(scores.map((score) => score.rPrecision)),
+    reviewed: mean(scores.map((score) => score.reviewed)),
+  });
+  const measured = !settings.batchPipelines.includes(HAIKU) && settings.reviewSweep?.api !== "batch";
   return {
-    fixed: {
-      recallAt100: mean(rows.map((row) => row.recall_at_100)),
-      precisionAt10: mean(rows.map((row) => row.precision_at_10)),
-      precisionAt30: mean(rows.map((row) => row.precision_at_30)),
-      reviewed: mean(rows.map((row) => row.reviewed ?? 0)),
-      medianLatencyMs: batchPipelines.includes(HAIKU) ? null : median(rows.map((row) => row.latency_ms)),
-      costUsd: mean(rows.map((row) => row.cost_usd)),
-    },
-    adaptive: {
-      recallAt100: mean(adaptive.map((replay) => replay.recallAt100)),
-      precisionAt10: mean(adaptive.map((replay) => replay.precisionAt10)),
-      precisionAt30: mean(adaptive.map((replay) => replay.precisionAt30)),
-      reviewed: mean(adaptive.map((replay) => replay.reviewed)),
-    },
-    sweep: { depth: sweep.depth, costUsd: sweep.costUsd },
+    fixed: average(fixed),
+    adaptive: { ...average(adaptive), medianLatencyMs: measured ? median(rows.map((row) => row.latency_ms)) : null },
+    sweep: settings.reviewSweep ?? null,
   };
 }

@@ -37,9 +37,9 @@ describe("the Method page's stored results", () => {
         ...run,
         agreement: [{ label: "Full funnel (Haiku)", agree: 90, scored: 100, falsePass: 6, falseFail: 4 }],
         reviews: {
-          fixed: { recallAt100: 0.8, precisionAt10: 0.9, precisionAt30: 0.7, reviewed: 50, medianLatencyMs: 12_000, costUsd: 0.03 },
-          adaptive: { recallAt100: 0.85, precisionAt10: 0.9, precisionAt30: 0.7, reviewed: 164 },
-          sweep: { depth: 500, costUsd: 1.2 },
+          fixed: { recallAt100: 0.8, precisionAt10: 0.9, precisionAt30: 0.7, rPrecision: 0.62, reviewed: 50 },
+          adaptive: { recallAt100: 0.85, precisionAt10: 0.9, precisionAt30: 0.7, rPrecision: 0.78, reviewed: 164, medianLatencyMs: null },
+          sweep: { depth: 500, api: "batch", costUsd: 1.2 },
         },
       },
       judges: [judge("haiku", "claude-haiku-5-5"), judge("sonnet", "claude-sonnet-5-5")],
@@ -47,11 +47,12 @@ describe("the Method page's stored results", () => {
     });
     expect(sections.map((section) => section.id)).toEqual(["check-agreement", "review", "judge-check"]);
     const html = renderToStaticMarkup(<>{sections.map((section) => <div key={section.id}>{section.body}</div>)}</>);
-    expect(html).toContain("leaves out checks that were refused, cut off or failed");
+    expect(html).toContain("Refused, cut-off or failed checks");
     expect(html).toContain("164");
-    expect(html).toContain("$1.2 at batch price");
-    expect(html).toContain("People the sweep never read count as not passing");
-    expect(html).toContain("Not measured");
+    expect(html.replace(/<[^>]*>/g, "|")).toContain("R-precision||62%||78%");
+    expect(html).toContain("$1.2 over all 30 briefs, at batch price");
+    expect(html).toContain("People never checked count as not passing");
+    expect(html.match(/Not measured/g)).toHaveLength(2);
     expect(html).toContain("Claude Haiku 5.5");
     expect(html.replace(/<[^>]*>/g, "|")).toContain("90%|79% to 96%");
     expect(html).toContain("2 of 80");
@@ -61,6 +62,26 @@ describe("the Method page's stored results", () => {
     expect(html).toContain("No winner is declared");
     expect(html).toContain("Measured only on records that hold the answer");
     expect(html.match(/<li>/g)).toHaveLength(JUDGE_CHECK_CAVEATS.length);
+  });
+
+  it("shows adaptive review's latency only when measured, and a batch price only when the run says so", () => {
+    const [review] = resultSections({
+      run: {
+        ...run,
+        reviews: {
+          fixed: { recallAt100: 0.8, precisionAt10: 0.9, precisionAt30: 0.7, rPrecision: 0.62, reviewed: 50 },
+          adaptive: { recallAt100: 0.85, precisionAt10: 0.9, precisionAt30: 0.7, rPrecision: 0.78, reviewed: 164, medianLatencyMs: 61_000 },
+          sweep: { depth: 500, api: "live", costUsd: 2.3 },
+        },
+      },
+      judges: [],
+      failed: false,
+    });
+    const html = renderToStaticMarkup(<>{review?.body}</>);
+    expect(html).toContain("61.0 s");
+    expect(html.match(/Not measured/g)).toHaveLength(1);
+    expect(html).toContain("$2.3 over all 30 briefs.");
+    expect(html).not.toContain("batch price");
   });
 });
 

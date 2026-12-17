@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { CHECK_SETTINGS } from "@/lib/criteria-check";
 import { formatLatency, formatUsd } from "@/lib/format";
+import { CHECK_DEPTH } from "@/lib/full-funnel";
 import type { Rate, StoredJudge } from "@/lib/judge-score";
 import type { CheckAgreement, MethodData, MethodRun, ReviewComparison } from "@/lib/method";
 import { NOTES_MODEL } from "@/lib/notes-hive";
@@ -33,11 +34,10 @@ function Agreement({ run, agreement }: { run: MethodRun; agreement: CheckAgreeme
   return (
     <>
       <p className="max-w-2xl leading-7 text-muted-foreground">
-        In run {run.runId}, the published run, over the {briefWords(run)}: each verdict on one criterion for one person
-        the check read, compared with the hidden facts. It covers only the people checked, and leaves out checks that were
-        refused, cut off or failed, and criteria whose truth cannot be told. It is agreement with the hidden facts, not
-        judging skill alone: a slip in reading the brief, or a company detail missing from the record, also counts against
-        it.
+        Run {run.runId}, the published run, {briefWords(run)}: each verdict on one criterion for the first {CHECK_DEPTH}{" "}
+        people of each brief, the same people for both models. Refused, cut-off or failed checks and criteria whose truth
+        cannot be told are left out. A misread brief or a company detail missing from the record also counts against
+        the check, so this is not judging skill alone.
       </p>
       <Table label="Agreement of the criteria check with the hidden facts" head={["Pipeline", "Agrees", "Verdicts", "False passes", "False fails"]}>
         {agreement.map((row) => (
@@ -60,17 +60,19 @@ function Reviews({ run, reviews }: { run: MethodRun; reviews: ReviewComparison }
     ["Recall in top 100", formatPercent(fixed.recallAt100), formatPercent(adaptive.recallAt100)],
     ["Precision in top 10", formatPercent(fixed.precisionAt10), formatPercent(adaptive.precisionAt10)],
     ["Precision in top 30", formatPercent(fixed.precisionAt30), formatPercent(adaptive.precisionAt30)],
+    ["R-precision", formatPercent(fixed.rPrecision), formatPercent(adaptive.rPrecision)],
     ["People reviewed per search", count(Math.round(fixed.reviewed)), count(Math.round(adaptive.reviewed))],
-    ["Median latency", formatLatency(fixed.medianLatencyMs), formatLatency(null)],
+    ["Median latency", formatLatency(null), formatLatency(adaptive.medianLatencyMs)],
   ];
   return (
     <>
       <p className="max-w-2xl leading-7 text-muted-foreground">
-        Both come from run {run.runId}, the published run, on the {briefWords(run)}. Fixed review is the Full funnel
-        (Haiku) as it ran, at {formatUsd(fixed.costUsd)} a search. A sweep through the batch API then checked people down
-        to {sweep.depth} on the same briefs with the same criteria, for {formatUsd(sweep.costUsd)} at batch price, and
-        adaptive review is replayed over all those verdicts, so its latency is not measured. People the sweep never read
-        count as not passing.
+        Run {run.runId}, the published run, {briefWords(run)}, scored twice over the same verdicts: fixed review is the
+        first {CHECK_DEPTH} people, adaptive reads on until matches run out. The Results page&apos;s Full funnel (Haiku)
+        is adaptive; Full funnel (Sonnet) checked the same first {CHECK_DEPTH}, so compare it with the fixed column.
+        People never checked count as not passing.
+        {sweep &&
+          ` The checks past the first ${CHECK_DEPTH}, down to ${sweep.depth}, cost ${formatUsd(sweep.costUsd)} over all ${run.briefs} briefs${sweep.api === "batch" ? ", at batch price" : ""}.`}
       </p>
       <Table label="Fixed against adaptive review" head={["Measure", "Fixed review", "Adaptive review"]}>
         {rows.map(([name, fixedValue, adaptiveValue]) => (
@@ -114,8 +116,8 @@ function Judges({ judges }: { judges: StoredJudge[] }) {
   return (
     <>
       <p className="max-w-2xl leading-7 text-muted-foreground">
-        Apart from any search, each model judged the same people against criteria whose truth the hidden facts give,
-        with the criteria check&apos;s own prompt. Each share has its 95% interval.
+        Apart from any search, each model judged the same people, with the criteria check&apos;s prompt, on criteria
+        whose truth is known. Each share has its 95% interval.
       </p>
       <Table label="Judge check" wide head={["Model", "Accuracy", "Near-misses let through", "False passes", "False fails", "No verdict", "Run"]}>
         {judges.map(({ judge, model, thinking, score, latencyMs }) => (
@@ -137,9 +139,9 @@ function Judges({ judges }: { judges: StoredJudge[] }) {
       </Table>
       <div className="mt-6 max-w-2xl space-y-2 text-sm leading-6 text-muted-foreground">
         <p>
-          A near-miss misses exactly one criterion of a search; one let through was passed on every criterion, so a search
-          would wrongly take them. A pair with no verdict, from a reply that was refused, cut off or unreadable, counts as
-          wrong. False passes are counted over the pairs whose truth is false, false fails over those whose truth is true.
+          A near-miss misses exactly one criterion; one let through was passed on all, so a search would wrongly take
+          them. A pair with no verdict (a refused, cut-off or unreadable reply) counts as wrong. False passes are counted
+          over pairs whose truth is false, false fails over those whose truth is true.
         </p>
         {comparisons.length > 0 && <p>Compared call by call with an exact sign test: {comparisons.join("; ")}. No winner is declared.</p>}
         {meanings.map((meaning) => (
