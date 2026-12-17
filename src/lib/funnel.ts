@@ -185,21 +185,31 @@ async function structuredLane(
 // Seats a note gives: a note that names a company the person's work history does not have, such as
 // "New job: VP Engineering at Wren Freight", is read as a seat at that company, with the note's text
 // as its title. Notes give the newest job a stale profile lacks, so the seat counts as the current
-// one. Only companies whose record meets, or lacks, every must-have company criterion are looked
-// for, so a search with no such criterion has no note seats: a name says nothing else about the job.
+// one. The only other notes that name such a company tell of one of the firm's past searches, run
+// for that company as its client: a company a past-search line of the person names, in a search
+// they were not placed in, is never their seat. (A job they left, or a past employer, is in their
+// work history.) Only companies whose record meets, or lacks, every must-have company criterion are
+// looked for, so a search with no such criterion has no note seats: a name says nothing else about the job.
 function noteSeats(seat: Criterion[]): RawBuilder<unknown> {
   const companyMustHaves = seat.filter((criterion) => criterion.mustHave && COMPANY_COLUMNS[criterion.field]);
   const none = sql`select null::integer, null::text, null::integer, null::integer, null::integer where false`;
   if (companyMustHaves.length === 0) return none;
   const meets = companyMustHaves.map((criterion) => sql<boolean>`(${COMPANY_COLUMNS[criterion.field]} is null or ${rowMatches(criterion)})`);
-  // The text index finds the notes that may name the company; position() keeps those that name it exactly.
+  // The text index finds the notes that may name the company; the pattern keeps those that name it
+  // as whole words. A company name is a word of its own and a suffix, letters only (companyNames), so
+  // it is its own pattern, and no company's name lies inside another's.
   return sql`
     select note.person_id, note.body, company.id, ${FIRM_YEAR}::int, null::int
     from visible.company as company
     join visible.chunk_search as found on found.words @@ phraseto_tsquery('english', company.name)
-    join visible.chunk as note on note.id = found.chunk_id and note.kind = 'note' and position(company.name in note.body) > 0
+    join visible.chunk as note on note.id = found.chunk_id and note.kind = 'note' and note.body ~ ('\\m' || company.name || '\\M')
     where ${sql.join(meets, sql` and `)}
-      and not exists (select from visible.work_history as held where held.person_id = note.person_id and held.company_id = company.id)`;
+      and not exists (select from visible.work_history as held where held.person_id = note.person_id and held.company_id = company.id)
+      and not exists (
+        select from visible.chunk as line
+        where line.person_id = note.person_id and line.kind = 'past_search'
+          and position(company.name in line.body) > 0 and position('not placed' in line.body) > 0
+      )`;
 }
 
 function boost(criterion: Criterion, settings: FunnelSettings): RawBuilder<number> {

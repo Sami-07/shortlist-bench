@@ -322,8 +322,10 @@ right people in the top 10 and 30 as the reranker's order did, for one paid call
    then fails with the first branch's error (the parse branch's if both fail).
    - **Structured lane:** work-history rows joined to their company's record, in plain SQL from the pipeline login.
      When the criteria hold a must-have company detail (industry, stage, ownership and so on), a note that names a
-     company the person's work history lacks ("New job: VP Engineering at Wren Freight") counts as one more row: the
-     current seat at that company, with the note's text as its title. Only companies whose record meets, or lacks,
+     company the person's work history lacks ("New job: VP Engineering at Wren Freight"), as whole words, counts as one
+     more row: the current seat at that company, with the note's text as its title. A company that one of their
+     past-search lines names, in a search they were not placed in, is that search's client, not their job, and gives
+     no seat. Only companies whose record meets, or lacks,
      every such detail are looked for. This finds people whose newest job only a note gives.
      *Hard filters*, applied to the same row: must-have **years**, as overlap (a row from 2021 to 2024 meets
      "2019-2022"; "current" is the row with no end year), and must-have **industry**. Both are reliable in the record:
