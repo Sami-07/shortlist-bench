@@ -101,20 +101,20 @@ right people in the top 10 and 30 as the reranker's order did, for one paid call
      the record lacks adds half of that, since it may match, and a detail that does not match adds nothing. Years or
      industry given only as a preference become boosts too. A person scores their best row. People who tie share
      the middle rank of their tie, so a large tie, which says little, weighs little in the merge. The lane keeps
-     its top 500.
+     its top 1,000.
    - **Notes lane:** Vector over every chunk (profiles, notes, past-search lines) for the whole sentence, with no
-     filter, so it finds people whose facts are only in notes or whose work history is stale. It keeps its top 500.
+     filter, so it finds people whose facts are only in notes or whose work history is stale. It keeps its top 1,000.
      Keyword is left out: on the dev briefs it added people who share the sentence's words but not its meaning.
 3. **Merge.** Reciprocal rank fusion: the notes lane adds 1 / (60 + rank) for each person it found and the
    structured lane twice that, since it matched the seat on the CRM's own fields. Someone both lanes found ranks
-   above someone only one found at the same place. The best 500 form the **pool**. When a past search is a
+   above someone only one found at the same place. The best 1,000 form the **pool**. When a past search is a
    must-have, only people with a past-search line stay in it: the firm's past searches are its own complete record. The
    parser writes a search for people the firm never had in a past search ("never contacted by us") as `other`, not as
    a past search, so it keeps everyone.
    The result also says which people each lane found, which the Misses page uses to tell a person a hard filter
    excluded.
 
-Every setting that can be tuned (the depths of each lane, the pool of 500, the merge constant and the structured
+Every setting that can be tuned (the depths of each lane, the pool of 1,000, the merge constant and the structured
 lane's weight, the boost weights) is `FUNNEL_SETTINGS` in `src/lib/funnel.ts`. The parsing model and effort are fixed in
 `src/lib/funnel-criteria.ts`. A run that includes the funnel saves both as `funnel` in its settings. Settings are tuned on the dev briefs only. A sentence
 about two different jobs ("moved from fintech into healthtech") is read as one seat plus `other`, which only the notes
@@ -130,7 +130,7 @@ three steps, then two more; the two differ only in the model that checks.
    as many as a set number of pages holds, all failed a must-have, or at a set depth; a person whose check was refused,
    cut off or got no answer was not judged and counts neither way. There are two (`REVIEWS`): **fixed** is one page of
    the top 50, which live search and the stored examples ask for by name; **adaptive**, the benchmark's default, goes on in pages of 10
-   until 40 people judged in a row fail, up to 500. On the dev briefs
+   until 40 people judged in a row fail, up to 1,000. On the dev briefs
    adaptive found far more right people on broad searches, but reviewed nearly four times as many and, a page at a
    time, took several times as long ([tuning.md](tuning.md)). Each person is read from the
    visible record (`src/lib/visible-record.ts`): profile, notes oldest first with their dates, past-search lines, and
@@ -142,12 +142,12 @@ three steps, then two more; the two differ only in the model that checks.
    quote is not there becomes a fail marked unproven, and a fail keeps its quote only if it is there. A refusal, a
    reply cut off at its token limit, or a request that got no answer is reported for that person and passes nothing;
    the search goes on. An error answer (a 4xx, or a 429 or 5xx still there after retries), which every person would
-   hit, or a bug stops the search. The records of everyone the review can reach are read first, and before the first
-   call the spend ledger reserves the whole review, the most every one of those checks could cost, so a search whose
-   budget cannot cover it refuses to start its check rather than stop half way and lose the checks it paid for. For
-   an adaptive review that is 500 people's most, at least $1.70 on Haiku and more for longer records, which `--check-budget` must leave room for; on
-   Sonnet it would be past the account's cap, so a run refuses adaptive review on Sonnet before it starts: choose
-   `--review fixed`, or leave the Sonnet funnel out with `--pipeline`. Checks run 20 at a time, live search's 25: the account refuses with a 429 beyond 25 requests in
+   hit, or a bug stops the search. The records of everyone the review can reach are read first. Before each page the spend
+   ledger reserves the most its checks could cost, and settles it at the real cost before the next page, so nothing is
+   paid for without a reservation. A page the budget cannot cover stops the search, which is then not saved, though the
+   pages before it are paid for: leave `--check-budget` room. On Sonnet one adaptive review could pass the account's
+   cap, so a run refuses it before it starts: choose `--review fixed`, or leave the Sonnet funnel out with
+   `--pipeline`. Checks run 20 at a time, live search's 25: the account refuses with a 429 beyond 25 requests in
    flight, which its rate-limit headers do not show, and the check waits each one out. Each person's check is handed to the caller as soon as it is
    read, so a live search can show it.
 5. **Order.** The checked people who pass every must-have criterion come first, then everyone else, each in the

@@ -51,8 +51,8 @@ API at half price:
 1. `pnpm bench --set test --pipeline keyword,vector,hybrid,hybrid_rerank,funnel,full_funnel_haiku --budget D
    --parse-budget P --check-budget C` runs every search live and measures its latency. The full funnel also saves its
    whole order (`detail.reachable`), so the second step knows who it would have read next.
-2. `pnpm bench:complete <run id> --budget D [--depth 300|500] [--plan]` then, from that order:
-   - checks on Haiku, by batch, the people adaptive review did not read, down to 300 (or 500) a brief, so the first 50
+2. `pnpm bench:complete <run id> --budget D [--depth 300|500|1000] [--plan]` then, from that order:
+   - checks on Haiku, by batch, the people adaptive review did not read, down to 300 (or 500 or 1,000) a brief, so the first 50
      are always read;
    - checks on Sonnet, by batch, the first 50 people of each brief, with the same records, criteria and prompt as
      Haiku's, and saves them as `full_funnel_sonnet` rows ranked as a fixed review ranks them, with the batch cost of
