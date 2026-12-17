@@ -81,8 +81,6 @@ interface VisibleTables {
   "visible.chunk_embedding": { body_hash: Buffer; embedding: string };
   // Kept in step with visible.chunk by triggers (migration 0008); words is the text vector.
   "visible.chunk_search": { chunk_id: number; person_id: number; body_hash: Buffer; words: string };
-  // Kept in step with visible.chunk_embedding by triggers (migration 0015); signs is a bit string.
-  "visible.embedding_sign": { body_hash: Buffer; signs: string };
 }
 
 interface BenchTables {
@@ -1273,6 +1271,38 @@ export const migrations: Record<string, Migration> = {
           order by score desc, scored.person_id
           limit max_people
         $$`.execute(db);
+    },
+  },
+  // Vector scores every embedding in full again, as in 0008. 0015 compared the query with each
+  // embedding's signs first because Supabase could not keep the embeddings in memory; Neon can, and
+  // exact scoring is about as fast there (docs/providers.md). A person still scores their best chunk
+  // alone. Scoring in a materialized step first keeps the embeddings out of the grouping, as in 0008.
+  "0019_exact_vector": {
+    async up(db) {
+      await sql`set local lock_timeout = '5s'`.execute(db);
+      await sql`
+        create or replace function visible.vector_people(query_embedding extensions.halfvec(512), people integer[], max_people integer)
+        returns table (person_id integer, score double precision)
+        language sql stable as $$
+          with similarity as materialized (
+            select embedding.body_hash,
+              1 - (embedding.embedding operator(extensions.<=>) query_embedding) as similarity
+            from visible.chunk_embedding as embedding
+          )
+          select chunk.person_id, max(similarity.similarity)::float8 as score
+          from visible.chunk_search as chunk
+          join similarity on similarity.body_hash = chunk.body_hash
+          where people is null or chunk.person_id = any(people)
+          group by chunk.person_id
+          order by score desc, chunk.person_id
+          limit max_people
+        $$`.execute(db);
+      await sql`drop trigger embedding_sign_on_insert on visible.chunk_embedding`.execute(db);
+      await sql`drop trigger embedding_sign_on_update on visible.chunk_embedding`.execute(db);
+      await sql`drop function visible.fill_embedding_sign()`.execute(db);
+      await sql`drop table visible.embedding_sign`.execute(db);
+      // Undoes 0015's grant. On Neon anyone may run pgvector's functions, so neither changes anything there.
+      await sql`revoke execute on function extensions.binary_quantize(extensions.halfvec) from bench_pipeline`.execute(db);
     },
   },
 };

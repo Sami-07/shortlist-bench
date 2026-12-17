@@ -39,9 +39,9 @@ chunk's text vector is stored once, in `visible.chunk_search`, so a search score
 Every chunk is embedded once with Voyage's `voyage-4` at 512 dimensions and stored as a 16-bit
 `halfvec`, keyed by the SHA-256 of its text, so a chunk stored again under a new id, as the notes job does, keeps its
 embedding (the size and the key are explained in [providers.md](providers.md)). A search embeds the
-recruiter's sentence as a query and scores each person by their best chunk's cosine similarity. It first reads a
-512-bit string kept beside each embedding, the sign of each of its numbers, and scores in full only the 6,000 chunks
-whose signs differ least from the query's; on the dev briefs that keeps every person of exact scoring's top 100.
+recruiter's sentence as a query and scores each person by their best chunk's cosine similarity. Every chunk is
+scored in full, with no index and no first pass, so the ranking is exact. Until 17 December 2026 a first pass over
+the sign of each embedding's numbers picked the 6,000 nearest chunks to score in full ([test-plan.md](test-plan.md)).
 Unlike Keyword, it adds nothing for a person's other close chunks (see [providers.md](providers.md) for why
 and the measurements). `pnpm embed` is resumable: it embeds only texts
 with no embedding yet, a batch at a time, so a stopped run carries on and a second run pays nothing.

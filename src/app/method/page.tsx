@@ -243,8 +243,7 @@ export default function MethodPage() {
             person scores their best chunk plus 10% for each other chunk that shares a word.
           </Term>
           <Term term="Vector">
-            Cosine similarity between the sentence and each person&apos;s best chunk, after a first pass over every
-            embedding&apos;s signs keeps the 6,000 nearest chunks.
+            Cosine similarity between the sentence and each person&apos;s best chunk, with every chunk scored in full.
           </Term>
           <Term term="Hybrid">
             Keyword&apos;s and Vector&apos;s top {HYBRID_LANE_DEPTH} fused by reciprocal rank fusion: a person scores 1 /

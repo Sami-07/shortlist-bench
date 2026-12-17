@@ -97,31 +97,4 @@ describe("embedding chunks", () => {
     expect(await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null })).toMatchObject({ embedded: 0, removed: 1 });
     expect(await stored()).toBe(4);
   });
-
-  it("keeps the signs of every stored embedding, and of no embedding that is gone", async () => {
-    await owner.insertInto("visible.chunk").values({ person_id: 1, kind: "note", note_seq: 1, body: "Amara Okafor · VP Sales · note · 2026\nOpen to Lisbon." }).execute();
-    const voyage = voyageClient({ fetch: fakeVoyage().fetch, apiKey: "k", ledger: owner, job, tier: "1" });
-    const signs = async () =>
-      (
-        await sql<{ embedding: string; signs: string | null }>`
-          select embedding.embedding::text as embedding, sign.signs::text as signs
-          from visible.chunk_embedding as embedding
-          full join visible.embedding_sign as sign on sign.body_hash = embedding.body_hash
-        `.execute(owner)
-      ).rows;
-    const signsOf = (embedding: string) => z.array(z.number()).parse(JSON.parse(embedding)).map((value) => (value > 0 ? "1" : "0")).join("");
-
-    await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
-    expect(await signs()).toHaveLength(5);
-    for (const row of await signs()) expect(row.signs).toBe(signsOf(row.embedding));
-
-    const changed = `[${Array.from({ length: 512 }, (_, i) => (i % 3 === 0 ? 0.1 : -0.1)).join(",")}]`;
-    await owner.updateTable("visible.chunk_embedding").set({ embedding: changed }).where("body_hash", "=", (await owner.selectFrom("visible.chunk_embedding").select("body_hash").executeTakeFirstOrThrow()).body_hash).execute();
-    for (const row of await signs()) expect(row.signs).toBe(signsOf(row.embedding));
-
-    await owner.deleteFrom("visible.chunk").where("kind", "=", "note").execute();
-    await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
-    expect(await signs()).toHaveLength(4);
-    for (const row of await signs()) expect(row.signs).toBe(signsOf(row.embedding));
-  });
 });

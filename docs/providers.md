@@ -345,18 +345,19 @@ query, 1.1 seconds for a rerank and 1.8 seconds for the funnel's Haiku parse.
 HNSW index on them, at an estimated 110 to 130 MB, would take the database from 320 MB to about 430 to 450 MB of the
 free 500, and it would make the results approximate. It is not worth it at this size.
 
-**Vector reads the signs of each embedding first (migration `0015_lighter_search`, measured 2026-12-17).** Once the
+**Past: Vector read the signs of each embedding first (migration `0015_lighter_search`, measured 2026-12-17 on
+Supabase and a local copy; removed by `0019_exact_vector`, below).** Once the
 firm was full, Vector took 5 to 8 seconds when the database had been idle and 1.3 seconds at best. It read all 94 MB
 of `chunk_embedding` on every search, and Postgres reads a table larger than a quarter of `shared_buffers` (224 MB on
-the free plan, so 56 MB) through a small ring of buffers, so none of it stayed in memory. `visible.embedding_sign` now
-keeps the sign of each of an embedding's 512 numbers (`binary_quantize`, the rule Voyage uses for its own binary
-embeddings), filled by triggers on `chunk_embedding`. Vector reads it whole, takes the 6,000 chunks with the fewest
-signs unlike the query's (`bit_count` of the two signs XORed, ties broken by `body_hash`), and scores only those with
+Supabase's free plan, so 56 MB) through a small ring of buffers, so none of it stayed in memory. `visible.embedding_sign`
+kept the sign of each of an embedding's 512 numbers (`binary_quantize`, the rule Voyage uses for its own binary
+embeddings), filled by triggers on `chunk_embedding`. Vector read it whole, took the 6,000 chunks with the fewest
+signs unlike the query's (`bit_count` of the two signs XORed, ties broken by `body_hash`), and scored only those with
 their full embedding, each read through the primary key in a subquery. With a join there, a reviewer saw the planner pick
 a hash join over a full read of `chunk_embedding` at `random_page_cost` 4 on a test database; the subquery reads by key
 on the local copy at 1.1 and at 4, with and without statistics. The people filter is an `exists`: as an `in`, a filter
 of 15,000 people made a hash too large for `work_mem`, and the plan compared every sign with every filtered chunk (it
-had not ended after 10 minutes), where `exists` looks each one up by key (0.3 seconds). The real database has `random_page_cost` 1.1 for the owner and the pipeline login.
+had not ended after 10 minutes), where `exists` looked each one up by key (0.3 seconds). The Supabase database had `random_page_cost` 1.1 for the owner and the pipeline login.
 
 How near this is to scoring every chunk, by the share of exact best-chunk scoring's top 10 / 100 / 200 / 500 people it
 keeps, on a local copy of the visible tables (PGlite, Postgres 19, pgvector 0.8.7). Dev: the 10 dev briefs. Other: 110
@@ -393,13 +394,14 @@ tried: Voyage's documentation describes cutting Matryoshka embeddings for `voyag
 
 **A person's best chunk alone, in Vector (same migration).** Vector used to add 10% for each other chunk at 0.65 or
 more, as Keyword adds 10% for each other chunk that shares a word. Counting those chunks needs every chunk scored,
-which the first step above avoids, and on queries close to many chunks the bonus moves most of the ranking: with and
+which the first step above avoided, and on queries close to many chunks the bonus moves most of the ranking: with and
 without it, the top 100 share 0.16 to 0.67 of their people on 20 single chunks used as queries, and 0.07 to 0.49 on 20
 sums of two. The bonus did not help on the full firm (the sweep above: 0.54 /
 0.380 / 0.521 without it against 0.53 / 0.373 / 0.521 in Vector), so Vector dropped it. Keyword keeps it: a chunk
 matches a word or not, and a person whose chunks match more of the sentence's words is the better match, while a
 cosine similarity already grades how close the best chunk is. Keyword also finds every matching chunk through its text
-index anyway, so counting them costs nothing.
+index anyway, so counting them costs nothing. Vector scores every chunk again since `0019_exact_vector`, and still
+leaves the bonus out, as it did not help.
 
 **Notes that name a company (same migration).** Finding the notes that name a company through `chunk_search`'s text
 index with the name as a phrase matched profiles too, and joining to `visible.chunk` to keep notes read every note's
@@ -408,7 +410,8 @@ text: 78 to 110 MB from an idle database on the local copy, for companies of one
 before the whole-word pattern checks the name as before: the same notes for each of the copy's 3,000 companies, 23 to
 52 MB read once and none after, and 2.6 to 3.3 times faster from an idle database. The funnel's note seats use it.
 
-Storage added by the migration, on the local copy (the real database held 324 MB before it):
+Storage added by the migration, on the local copy (the real database held 324 MB before it); `0019_exact_vector`
+dropped `embedding_sign` and its key again:
 
 | Relation | Size |
 | --- | --- |
@@ -416,6 +419,29 @@ Storage added by the migration, on the local copy (the real database held 324 MB
 | its primary key | 5.6 MB |
 | `chunk_note_words` | 10 MB |
 | **In all** | **27 MB** |
+
+**Vector scores every embedding in full (migration `0019_exact_vector`, measured 2026-12-17 on Neon).** The first
+step over signs was there because Supabase's free plan could not keep the embeddings in memory. Neon keeps them: a
+search that scores all 84,268 embeddings found every page of `chunk_embedding` in memory (12,039 buffers, none read
+from disk). Exact scoring is simpler to explain and no longer much slower, so `0019_exact_vector` scores every
+embedding in a materialized step, joins the scores to chunks by hash, and ranks each person by their best chunk, as
+before. It drops `embedding_sign`, its triggers and its trigger function, and takes back the pipeline's right to run
+`binary_quantize`. On Neon, pgvector's functions belong to `cloud_admin` and anyone may run them, so neither 0015's
+grant nor that revoke changed anything there.
+
+Vector's top 200, warm, wall time from the development machine through `pg`, 6 stored embeddings used as queries
+after 2 warm-up searches; the filters are 3,000 and 15,000 people picked at random:
+
+| Vector | No filter | 3,000 people | 15,000 people |
+| --- | --- | --- | --- |
+| Signs first (0015) | 0.21 to 0.22 s | 0.22 to 0.23 s | 0.27 to 0.28 s |
+| **Every embedding (0019)** | **0.25 to 0.26 s (0.35 once)** | **0.22 to 0.23 s** | **0.26 to 0.29 s** |
+| Every embedding, joined without the materialized step | 0.40 to 0.42 s | 0.21 to 0.22 s | 0.35 to 0.36 s |
+
+An earlier trial of exact scoring from the same machine took 0.42 to 0.59 seconds against 0.37 to 0.47 with the
+signs first. Without the materialized step, Postgres grouped each chunk with its whole embedding, and with the filter
+of 15,000 people sorted 65 MB on disk to do it. On the 6 queries, exact scoring and the signs first share every one
+of their top 100 people, and 947 to 997 of their top 1,000.
 
 ## Neon
 

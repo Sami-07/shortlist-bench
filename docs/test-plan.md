@@ -62,6 +62,11 @@ fairer ([pipelines.md](pipelines.md#keyword-the-legacy-baseline)). Hybrid and Hy
 so they changed with it; Hybrid is in comparison 2. The funnels do not use Keyword. Keyword's five trial runs above
 used the old ranking.
 
+On 17 December 2026, also before any pipeline in the comparisons had run on a test brief, Vector went from a
+compressed first pass, which scored in full only the 6,000 chunks nearest by the signs of their embeddings, to exact
+scoring of every chunk ([pipelines.md](pipelines.md#vector)). Vector, Hybrid, Hybrid + rerank and the funnels use it,
+so they changed with it.
+
 Nothing else in this plan changed.
 
 ## What the run stores for this
