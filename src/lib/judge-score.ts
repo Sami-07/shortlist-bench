@@ -142,10 +142,12 @@ export function compareJudges(first: JudgedPair[], second: JudgedPair[]): Compar
 
 // What any page showing the judge check must print beside it, stored with every judge.
 export const JUDGE_CHECK_MEANING =
-  "Measured only on records that hold the answer, with people chosen because they meet or miss one criterion, so it is likely higher than in a real search. It is not the Results page's criteria-check accuracy.";
+  "Measured only on records that hold the answer, with people chosen because they meet or miss one criterion, so it is likely higher than in a real search. It is not the Results page's criteria-check accuracy. Nobody who meets a whole search is drawn, so the check does not measure how often a right person is wrongly rejected.";
 export const JUDGE_CHECK_CAVEATS = [
   "DeepSeek V4.1 Flash also wrote the notes the judges read, so it may find its own wording easier to read. Truth comes from the hidden facts, not the notes, so the scoring is not circular.",
   "The criteria check's prompt was written from Haiku's own mistakes on the dev briefs, which may favour Haiku.",
+  "Accuracy counts each criterion by itself, including on people who fail the search anyway. When none of a person's jobs meets every job criterion, the answer depends on which job the model judges them by.",
+  "The count of near-misses let through, people who miss exactly one criterion but were passed on all three, was added after Sonnet's and DeepSeek's results had been seen.",
 ];
 
 // What the judge check stores for each judge. thinking is its thinking or effort setting in words.

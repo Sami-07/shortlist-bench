@@ -543,10 +543,14 @@ Hive, live, thinking at high effort. It is an extra row beside the pipelines, no
 replace Haiku in live search. Its results never change the criteria check's prompt or settings.
 
 What it means: it is measured only on records that hold the answer, with people chosen because they meet or miss one
-criterion, so it is likely higher than in a real search, and it is not the Results page's criteria-check accuracy. Two
-more things qualify it. **DeepSeek V4.1 Flash also wrote the notes the judges read**, so it may find its own wording
-easier to read; truth comes from the hidden facts, not the notes, so the scoring is not circular. And the criteria
-check's prompt was written from Haiku's own mistakes on the dev briefs, which may favour Haiku. Each stored judge
+criterion, so it is likely higher than in a real search, and it is not the Results page's criteria-check accuracy.
+Nobody who meets a whole search is drawn, so the check does not measure how often a right person is wrongly rejected.
+Four more things qualify it. **DeepSeek V4.1 Flash also wrote the notes the judges read**, so it may find its own
+wording easier to read; truth comes from the hidden facts, not the notes, so the scoring is not circular. The criteria
+check's prompt was written from Haiku's own mistakes on the dev briefs, which may favour Haiku. Accuracy counts each
+criterion by itself, including on people who fail the search anyway, and when none of a person's jobs meets every job
+criterion, the answer depends on which job the model judges them by. And the count of near-misses let through was
+added after Sonnet's and DeepSeek's results had been seen. Each stored judge
 carries these sentences and its thinking or effort setting (`meaning`, `caveats`, `thinking`), so any page that shows
 the result can print them.
 
