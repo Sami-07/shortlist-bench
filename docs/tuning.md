@@ -217,6 +217,37 @@ Live search reads a fixed 50, so its check is unchanged.
 
 The figures in the tables above were measured with lanes, pool and limit at 500.
 
+## BM25 and exact Vector
+
+On 17 December 2026 Keyword's ranking went from `ts_rank` to BM25, and then Vector from a compressed first pass to
+scoring every chunk. The baselines on the dev briefs before and after (means over the ten briefs, not published):
+
+| Pipeline | R@100, `ts_rank` (run 15) | R@100, BM25 (run 17) | R@100, BM25 and exact Vector (run 18) | P@10, run 15 / 17 / 18 | P@30, run 15 / 17 / 18 |
+| --- | --- | --- | --- | --- | --- |
+| Keyword | 30.1 | 40.5 | 40.5 | 28 / 49 / 49 | 22.0 / 35.7 / 35.7 |
+| Vector | 52.0 | 52.0 | 52.0 | 54 / 54 / 54 | 38.0 / 38.0 / 38.0 |
+| Hybrid | 46.8 | 52.1 | 52.1 | 47 / 56 / 56 | 34.7 / 42.3 / 42.3 |
+| Hybrid + rerank | 46.8 | 52.1 | 52.1 | 62 / 62 / 62 | 44.0 / 45.7 / 45.7 |
+
+BM25 raised Keyword's recall on 4 briefs, left it on 2 and lowered it on 4. Exact Vector changed no score: every
+brief's top 100 people stayed the same, and 840 to 999 of their top 1,000.
+
+With a stronger Keyword, the funnel's own retrieval was tried with it again. Lanes and pool are 1,000 deep, and the
+structured lane weighs 2 and Vector 1, as now. The last two columns replay adaptive review with a check that is always
+right, so they compare the rows and are not scores the funnel reached:
+
+| Funnel's retrieval | R@100 | P@30 | Answer key found by review, of 427 | People reviewed, mean |
+| --- | --- | --- | --- | --- |
+| **Structured and Vector (kept)** | 83.1 | 68.7 | 418 | 181 |
+| BM25 as a third list, weight 0.25 | 83.8 | 68.0 | 416 | 175 |
+| BM25 as a third list, weight 0.5 | 84.8 | 69.3 | 408 | 159 |
+| BM25 as a third list, weight 1 | 82.8 | 66.3 | 415 | 200 |
+| Hybrid in place of Vector | 83.9 | 70.0 | 417 | 190 |
+| BM25 in place of Vector | 76.3 | 69.0 | not replayed | not replayed |
+
+Before review BM25 adds at most 1.7 points, helping D5 and D6 and hurting D3. After review no row finds more people
+than the funnel as it is, so BM25 stays out of it.
+
 ## One threshold for every search
 
 Two pre-filters were tried on the pool, from saved data: drop everyone whose best chunk's similarity to the query is

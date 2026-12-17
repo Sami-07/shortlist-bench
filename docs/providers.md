@@ -385,8 +385,8 @@ Measured on the same copy, Vector at depth 100 on the dev briefs:
 
 | Vector | Read after a restart | Read once warm | Time, warm (local) |
 | --- | --- | --- | --- |
-| Before: every embedding | 100 MB | 91 MB (the ring) | 0.63 to 0.70 s |
-| After: 6,000 scored in full | 60 MB (11 MB of signs, 6 MB of `chunk_search_hash`, 44 MB through the key) | 0 | 0.18 to 0.19 s |
+| Every embedding | 100 MB | 91 MB (the ring) | 0.63 to 0.70 s |
+| Signs first, 6,000 scored in full | 60 MB (11 MB of signs, 6 MB of `chunk_search_hash`, 44 MB through the key) | 0 | 0.18 to 0.19 s |
 
 Dev scores by family are unchanged from exact best-chunk scoring (precision in the top 10 / top 30 / recall in the top
 100: Vector 0.54 / 0.380 / 0.521, Hybrid 0.47 / 0.350 / 0.466 on the copy). Vectors cut to 256 dimensions were not
@@ -438,8 +438,7 @@ after 2 warm-up searches; the filters are 3,000 and 15,000 people picked at rand
 | **Every embedding (0019)** | **0.25 to 0.26 s (0.35 once)** | **0.22 to 0.23 s** | **0.26 to 0.29 s** |
 | Every embedding, joined without the materialized step | 0.40 to 0.42 s | 0.21 to 0.22 s | 0.35 to 0.36 s |
 
-An earlier trial of exact scoring from the same machine took 0.42 to 0.59 seconds against 0.37 to 0.47 with the
-signs first. Without the materialized step, Postgres grouped each chunk with its whole embedding, and with the filter
+Without the materialized step, Postgres grouped each chunk with its whole embedding, and with the filter
 of 15,000 people sorted 65 MB on disk to do it. On the 6 queries, exact scoring and the signs first share every one
 of their top 100 people, and 947 to 997 of their top 1,000.
 

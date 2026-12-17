@@ -41,7 +41,7 @@ Every chunk is embedded once with Voyage's `voyage-4` at 512 dimensions and stor
 embedding (the size and the key are explained in [providers.md](providers.md)). A search embeds the
 recruiter's sentence as a query and scores each person by their best chunk's cosine similarity. Every chunk is
 scored in full, with no index and no first pass, so the ranking is exact. Until 17 December 2026 a first pass over
-the sign of each embedding's numbers picked the 6,000 nearest chunks to score in full ([test-plan.md](test-plan.md)).
+the sign of each embedding's numbers picked the 6,000 nearest chunks to score in full ([providers.md](providers.md)).
 Unlike Keyword, it adds nothing for a person's other close chunks (see [providers.md](providers.md) for why
 and the measurements). `pnpm embed` is resumable: it embeds only texts
 with no embedding yet, a batch at a time, so a stopped run carries on and a second run pays nothing.
