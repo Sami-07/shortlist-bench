@@ -391,7 +391,7 @@ describe("the benchmark harness", () => {
 
     const d1 = BRIEFS.filter((brief) => brief.id === "D1");
     await expect(runBenchmark(connections, { ...plan, briefs: d1, pipelines: ["full_funnel_sonnet"] })).rejects.toThrow(
-      /^A review of up to 1000 people on .+ reserves at least \$.+ a search, more than Anthropic's cap of \$15\.00/,
+      /^A review of up to 1000 people on .+ could reserve \$.+ or more in one search, more than Anthropic's cap of \$15\.00/,
     );
     expect(await owner.selectFrom("bench.run").select("id").execute()).toEqual([]);
 

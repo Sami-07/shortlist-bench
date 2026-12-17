@@ -178,8 +178,8 @@ const usesFunnel = (pipelines: PipelineName[]) => pipelines.some((name) => name 
 
 // The criteria check's settings for the run's full funnels: the review, and each one's model from
 // its checker. It refuses a full funnel with no checker, or with no hidden facts to score its check against.
-// It refuses a review whose every search would be refused: before its first call a review reserves the
-// most every check it can reach could cost, and checks of empty records are the least that can be.
+// It refuses a review whose one search could pass Anthropic's cap: a review reserves each page at its
+// most before paying for it, and a check of an empty record reserves the least a check can.
 function criteriaCheckSettings(pipelines: PipelineName[], { checkers, hidden }: Connections, review: Review): Pick<RunSettings, "criteriaCheck"> {
   const fullFunnels = pipelines.filter(isFullFunnel);
   if (fullFunnels.length === 0) return {};
@@ -192,7 +192,7 @@ function criteriaCheckSettings(pipelines: PipelineName[], { checkers, hidden }: 
     const cap = PROVIDER_CAP_USD.anthropic;
     if (cap !== undefined && review.depth * leastCheck > cap) {
       throw new Error(
-        `A review of up to ${review.depth} people on ${pipelineLabel(name)} reserves at least ${usd(review.depth * leastCheck)} a search, more than Anthropic's cap of ${usd(cap)}: choose the fixed review, or leave that pipeline out`,
+        `A review of up to ${review.depth} people on ${pipelineLabel(name)} could reserve ${usd(review.depth * leastCheck)} or more in one search, more than Anthropic's cap of ${usd(cap)}: choose the fixed review, or leave that pipeline out`,
       );
     }
     models[name] = checker.settings;

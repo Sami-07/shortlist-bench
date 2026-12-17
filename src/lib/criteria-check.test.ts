@@ -280,11 +280,14 @@ describe("the live checker", () => {
     expect(spend).toEqual([{ cost_usd: expect.closeTo((sent * (900 * 0.1 + 1400 * 0.01 + 300 * 0.5)) / 1e6, 12) }]);
   });
 
-  it("checks page after page under one reservation, stops after the page its caller calls done, and adds up the pages' time", async () => {
+  it("reserves each page before its first call and settles it before the next, stops after the page its caller calls done, and adds up the pages' time", async () => {
     let now = 0;
     const sent: string[] = [];
+    const openWhenSent: number[] = [];
     const fetch: typeof globalThis.fetch = async (_input, init) => {
       sent.push(String(init?.body).match(/Person \d+/)?.[0] ?? "");
+      const open = await ledger.selectFrom("spend").select("id").where("job", "=", "check-test").where("settled_at", "is", null).execute();
+      openWhenSent.push(open.length);
       now += 1000;
       return ok();
     };
@@ -303,27 +306,48 @@ describe("the live checker", () => {
     expect(seen).toEqual([2, 4]);
     expect(run.checks.map((check) => check.personId)).toEqual([1, 2, 3, 4]);
     expect(sent.toSorted()).toEqual(["Person 1", "Person 2", "Person 3", "Person 4"]);
+    // Every call was made under its page's reservation, the only one open.
+    expect(openWhenSent).toEqual([1, 1, 1, 1]);
     // The clock moves 1 s a call, so a page of two takes 2 s.
     expect(run.latencyMs).toBe(4000);
-    const spend = await ledger.selectFrom("spend").select("cost_usd").where("job", "=", "check-test").execute();
-    expect(spend).toEqual([{ cost_usd: expect.closeTo(run.calls.reduce((sum, call) => sum + call.costUsd, 0), 12) }]);
+    const most = (personId: number) => maxCheckCostUsd(CHECK_SETTINGS.haiku, checkRequest(CHECK_SETTINGS.haiku, "VPs at logistics companies", criteria, record(personId)), "standard");
+    const paid = (personIds: number[]) => run.calls.filter((call) => personIds.includes(call.personId ?? 0)).reduce((sum, call) => sum + call.costUsd, 0);
+    const spend = await ledger.selectFrom("spend").select(["reserved_usd", "cost_usd"]).where("job", "=", "check-test").orderBy("id").execute();
+    expect(spend).toEqual([
+      { reserved_usd: expect.closeTo(most(1) + most(2), 12), cost_usd: expect.closeTo(paid([1, 2]), 12) },
+      { reserved_usd: expect.closeTo(most(3) + most(4), 12), cost_usd: expect.closeTo(paid([3, 4]), 12) },
+    ]);
   });
 
-  it("refuses to start when the budget cannot cover every check, rather than stopping part way", async () => {
+  it("reviews on while each page fits the budget, though every check it could reach at its most would not", async () => {
     const most = maxCheckCostUsd(CHECK_SETTINGS.haiku, checkRequest(CHECK_SETTINGS.haiku, "VPs at logistics companies", criteria, record(1)), "standard");
     const job = { name: "check-test", budgetUsd: most * 1.5, log: () => {} };
+    const checker = liveChecker({ fetch: async () => ok(), apiKey: "k", ledger, job, settings: CHECK_SETTINGS.haiku });
+
+    const run = await checker.check("VPs at logistics companies", criteria, [1, 2, 3].map(record), undefined, { size: 1, done: () => false });
+
+    expect(run.checks.map((check) => check.outcome)).toEqual(["checked", "checked", "checked"]);
+  });
+
+  it("stops before a page the budget cannot cover, paying for none of it and keeping the pages paid before", async () => {
+    const most = maxCheckCostUsd(CHECK_SETTINGS.haiku, checkRequest(CHECK_SETTINGS.haiku, "VPs at logistics companies", criteria, record(1)), "standard");
+    const callUsd = (900 * 0.1 + 1400 * 0.01 + 300 * 0.5) / 1e6;
     let sent = 0;
     const fetch: typeof globalThis.fetch = async () => {
       sent++;
       return ok();
     };
-    const checker = liveChecker({ fetch, apiKey: "k", ledger, job, settings: CHECK_SETTINGS.haiku });
+    const checker = (budgetUsd: number) => liveChecker({ fetch, apiKey: "k", ledger, job: { name: "check-test", budgetUsd, log: () => {} }, settings: CHECK_SETTINGS.haiku });
 
-    await expect(checker.check("VPs at logistics companies", criteria, [1, 2].map(record))).rejects.toThrow(BudgetExceededError);
-    // Nor will it start the first page of a review whose later pages the budget could not cover.
-    await expect(checker.check("VPs at logistics companies", criteria, [1, 2].map(record), undefined, { size: 1, done: () => false })).rejects.toThrow(
+    // One page of two does not fit at all.
+    await expect(checker(most * 1.5).check("VPs at logistics companies", criteria, [1, 2].map(record))).rejects.toThrow(BudgetExceededError);
+    expect(sent).toBe(0);
+    // In pages of one, the first fits; the second does not once the first is paid.
+    await expect(checker(most + callUsd / 2).check("VPs at logistics companies", criteria, [1, 2].map(record), undefined, { size: 1, done: () => false })).rejects.toThrow(
       BudgetExceededError,
     );
-    expect(sent).toBe(0);
+    expect(sent).toBe(1);
+    const spend = await ledger.selectFrom("spend").select("cost_usd").where("job", "=", "check-test").execute();
+    expect(spend).toEqual([{ cost_usd: expect.closeTo(callUsd, 12) }]);
   });
 });

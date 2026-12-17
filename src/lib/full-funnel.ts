@@ -77,8 +77,8 @@ export async function fullFunnel(
   // 1 to 3. Parse the query, search the two lanes and merge them into one pool.
   const found = await funnel(db, request, deps, settings);
 
-  // 4. Read the visible record of everyone the review can reach, so the check can reserve its whole
-  // cost before the first call, then have the model judge them page by page until the review is done.
+  // 4. Read the visible record of everyone the review can reach, then have the model judge them page
+  // by page until the review is done.
   const reachable = found.people.slice(0, review.depth);
   const readStarted = deps.clock();
   const records = await readRecords(db, reachable.map((person) => person.personId));

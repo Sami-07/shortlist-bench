@@ -228,17 +228,18 @@ export type LiveCheckerDeps = {
 
 // Checks people with live calls, the people of a page several at a time.
 //
-// The whole stage, every person given and not only the first page, is reserved in the spend ledger
-// before the first call, at every call's most, so a budget that cannot cover all of them stops the
-// search before it pays for any, and it is settled at the real cost once the calls end. A call that got no readable answer counts at its
-// most, since whether it was billed cannot be told.
+// Each page is reserved in the spend ledger before its first call, at every call's most, and settled
+// at the real cost once its calls end, before the next page is reserved. A page the budget cannot
+// cover stops the stage before any of that page's calls, and is thrown: reserving a whole adaptive
+// review up front would hold up to 1,000 people's most for a search that reads about 190. A call
+// that got no readable answer counts at its most, since whether it was billed cannot be told.
 //
 // A request that got no answer is reported in that person's check and the stage goes on. Anything
 // else, such as an error answer from the API, which would come again for everyone, or a bug, stops
 // new calls, lets those in flight finish, and is thrown.
 //
 // When the job's signal fires, such as when a live search's visitor leaves, no new call starts;
-// calls in flight finish, the stage is settled, and the signal's reason is thrown.
+// calls in flight finish, their page is settled, and the signal's reason is thrown.
 //
 // A page's latency is its slowest worker's, each less the 429 waits of its own calls, since a
 // worker's calls run one after another; the pages' latencies add up. Every time is read from one clock.
@@ -251,12 +252,10 @@ export function liveChecker(deps: LiveCheckerDeps): CriteriaChecker {
       if (records.length === 0) return { checks: [], calls: [], latencyMs: 0 };
       const requests = records.map((record) => checkRequest(settings, query, criteria, record));
       const maxCosts = requests.map((request) => maxCheckCostUsd(settings, request, "standard"));
-      const ledgerSpec = { provider: "anthropic" as const, model: settings.model, maxCostUsd: maxCosts.reduce((sum, cost) => sum + cost, 0) };
-      const reservationId = await reserveSpend(deps.ledger, deps.job, ledgerSpec);
 
       const checks = new Map<number, PersonCheck>();
       const calls: ProviderCall[] = [];
-      let costUsd = 0;
+      let pageCostUsd = 0;
       let stoppedBy: unknown = null;
       let next = 0;
       let pageEnd = 0;
@@ -274,7 +273,7 @@ export function liveChecker(deps: LiveCheckerDeps): CriteriaChecker {
           try {
             const { message, latencyMs } = await sendCheck(deps, clock, request);
             const callCostUsd = anthropicCostUsd(settings.model, message.usage, "standard");
-            costUsd += callCostUsd;
+            pageCostUsd += callCostUsd;
             const call = {
               ...usageCall(settings.model, message.usage, callCostUsd, latencyMs),
               excludedMs: clock() - callStarted - latencyMs,
@@ -284,7 +283,7 @@ export function liveChecker(deps: LiveCheckerDeps): CriteriaChecker {
             excludedMs += call.excludedMs;
             check = readCheckReply(message, criteria, record);
           } catch (error) {
-            costUsd += maxCostUsd;
+            pageCostUsd += maxCostUsd;
             if (!(error instanceof LostRequestError)) {
               stoppedBy ??= error;
               break;
@@ -309,12 +308,17 @@ export function liveChecker(deps: LiveCheckerDeps): CriteriaChecker {
         });
       let latencyMs = 0;
       while (pageEnd < records.length) {
+        const pageStart = pageEnd;
         pageEnd = Math.min(pageEnd + pages.size, records.length);
+        const pageMostUsd = maxCosts.slice(pageStart, pageEnd).reduce((sum, cost) => sum + cost, 0);
+        const ledgerSpec = { provider: "anthropic" as const, model: settings.model, maxCostUsd: pageMostUsd };
+        const reservationId = await reserveSpend(deps.ledger, deps.job, ledgerSpec);
+        pageCostUsd = 0;
         const workerLatencies = await Promise.all(Array.from({ length: Math.min(deps.concurrency ?? CONCURRENCY, pageEnd - next) }, worker));
+        await settleSpend(deps.ledger, deps.job, ledgerSpec, reservationId, pageCostUsd);
         latencyMs += Math.max(...workerLatencies);
         if (stoppedBy !== null || deps.job.signal?.aborted || pages.done(reached())) break;
       }
-      await settleSpend(deps.ledger, deps.job, ledgerSpec, reservationId, costUsd);
       if (stoppedBy !== null) throw stoppedBy;
       deps.job.signal?.throwIfAborted();
       return { checks: reached(), calls, latencyMs };
