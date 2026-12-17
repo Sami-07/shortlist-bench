@@ -173,9 +173,9 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
   };
   const checkAndSend: CriteriaChecker = {
     settings: checker.settings,
-    async check(query, checkedCriteria, records, onCheck) {
+    async check(query, checkedCriteria, records, onCheck, pages) {
       emit({ stage: "people", people: await withHeadlines(deps.pipeline, records) });
-      return checker.check(query, checkedCriteria, records, onCheck);
+      return checker.check(query, checkedCriteria, records, onCheck, pages);
     },
   };
 

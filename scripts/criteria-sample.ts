@@ -126,8 +126,8 @@ try {
     // Only the check's calls are measured here, not the parser's or Voyage's.
     const checker: CriteriaChecker = {
       settings: settings.data,
-      async check(query, criteria, records) {
-        const run = await live.check(query, criteria, records);
+      async check(query, criteria, records, onCheck, pages) {
+        const run = await live.check(query, criteria, records, onCheck, pages);
         calls.push(...run.calls);
         return run;
       },

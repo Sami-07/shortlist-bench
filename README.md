@@ -359,9 +359,10 @@ lane and the criteria check see.
 three steps, then two more; the two differ only in the model that checks.
 
 4. **Check.** The pool is checked in pages, in the funnel's order, the people of a page at the same time (`Review`,
-   saved with the run as `criteriaCheck`). The review stops after a set number of pages in a row in which nobody
-   passes every must-have, or at a set depth. There are two (`REVIEWS`): **fixed**, the default, is one page of
-   the top 50; **adaptive** goes on in pages of 10 until 30 people in a row fail, up to 500. On the dev briefs
+   saved with the run as `criteriaCheck`). The review stops at the end of a page once the last people it judged,
+   as many as a set number of pages holds, all failed a must-have, or at a set depth; a person whose check was refused,
+   cut off or got no answer was not judged and counts neither way. There are two (`REVIEWS`): **fixed**, the default, is one page of
+   the top 50; **adaptive** goes on in pages of 10 until 30 people judged in a row fail, up to 500. On the dev briefs
    adaptive found far more right people on broad searches, but reviewed about three times as many and, a page at a
    time, took several times as long ([docs/tuning.md](docs/tuning.md)). Each person is read from the
    visible record (`src/lib/visible-record.ts`): profile, notes oldest first with their dates, past-search lines, and
@@ -373,9 +374,11 @@ three steps, then two more; the two differ only in the model that checks.
    quote is not there becomes a fail marked unproven, and a fail keeps its quote only if it is there. A refusal, a
    reply cut off at its token limit, or a request that got no answer is reported for that person and passes nothing;
    the search goes on. An error answer (a 4xx, or a 429 or 5xx still there after retries), which every person would
-   hit, or a bug stops the search. Before each page's first call the spend ledger reserves the whole page, the most
-   every check could cost, so a search whose budget cannot cover it refuses to start that page rather than stop half
-   way and lose the checks it paid for. Checks run 20 at a time: the account refuses with a 429 beyond about 24 requests in
+   hit, or a bug stops the search. The records of everyone the review can reach are read first, and before the first
+   call the spend ledger reserves the whole review, the most every one of those checks could cost, so a search whose
+   budget cannot cover it refuses to start its check rather than stop half way and lose the checks it paid for. For
+   an adaptive review that is 500 people's most, about $3 on Haiku, which `--check-budget` must leave room for; on
+   Sonnet it would be about $50, past the account's cap, so adaptive review runs on Haiku only. Checks run 20 at a time: the account refuses with a 429 beyond about 24 requests in
    flight, which its rate-limit headers do not show. Each person's check is handed to the caller as soon as it is
    read, so a live search can show it.
 5. **Order.** The checked people who pass every must-have criterion come first, then everyone else, each in the

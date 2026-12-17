@@ -18,7 +18,7 @@ export const Review = z.object({ pageSize: z.number(), emptyPages: z.number(), d
 export type Review = z.infer<typeof Review>;
 
 // The two reviews tuned on the dev briefs (docs/tuning.md). Fixed, the default, checks the top 50
-// at once. Adaptive goes on in pages of 10 until 30 people in a row fail, up to 500: it finds more
+// at once. Adaptive goes on in pages of 10 until 30 people judged in a row fail, up to 500: it finds more
 // right people on broad searches, but reviews about three times as many, one page after another.
 export const REVIEWS = {
   fixed: { pageSize: 50, emptyPages: 1, depth: 50 },
@@ -36,6 +36,17 @@ export function passesMustHaves(criteria: Criterion[], check: PersonCheck): bool
   return check.outcome === "checked" && check.results.every((result, i) => result.pass || !criteria[i]?.mustHave);
 }
 
+// Whether a review is done: the last pageSize × emptyPages people the check judged all failed a
+// must-have (see Review).
+export function reviewDone(review: Review, criteria: Criterion[], checks: PersonCheck[]): boolean {
+  let failedInARow = 0;
+  for (const check of checks) {
+    if (passesMustHaves(criteria, check)) failedInARow = 0;
+    else if (check.outcome === "checked") failedInARow++;
+  }
+  return failedInARow >= review.pageSize * review.emptyPages;
+}
+
 // The full funnel: the funnel's retrieval, then a model checks the top people against the
 // criteria, and those who pass every must-have criterion come first.
 export async function fullFunnel(
@@ -48,38 +59,27 @@ export async function fullFunnel(
   // 1 to 3. Parse the query, search the two lanes and merge them into one pool.
   const found = await funnel(db, request, deps, settings);
 
-  // 4. Check the pool page by page: read the page's visible records, then have the model judge each one.
-  const checks: PersonCheck[] = [];
-  const calls: ProviderCall[] = [];
-  let readMs = 0;
-  let checkMs = 0;
-  let failedInARow = 0;
-  const end = Math.min(review.depth, found.people.length);
-  while (checks.length < end && failedInARow < review.pageSize * review.emptyPages) {
-    const page = found.people.slice(checks.length, Math.min(checks.length + review.pageSize, end));
-    const readStarted = deps.clock();
-    const records = await readRecords(db, page.map((person) => person.personId));
-    readMs += deps.clock() - readStarted;
-    const run = await deps.checker.check(
-      request.query,
-      found.criteria,
-      page.map((person) => {
-        const record = records.get(person.personId);
-        if (!record) throw new Error(`Person ${person.personId} has no visible record`);
-        return record;
-      }),
-      deps.onCheck,
-    );
-    checkMs += run.latencyMs;
-    calls.push(...run.calls);
-    page.forEach((person, i) => {
-      const check = run.checks[i];
-      if (check?.personId !== person.personId) throw new Error(`The check returned no result for person ${person.personId}`);
-      checks.push(check);
-      if (passesMustHaves(found.criteria, check)) failedInARow = 0;
-      else if (check.outcome === "checked") failedInARow++;
-    });
-  }
+  // 4. Read the visible record of everyone the review can reach, so the check can reserve its whole
+  // cost before the first call, then have the model judge them page by page until the review is done.
+  const reachable = found.people.slice(0, review.depth);
+  const readStarted = deps.clock();
+  const records = await readRecords(db, reachable.map((person) => person.personId));
+  const readMs = deps.clock() - readStarted;
+  const run = await deps.checker.check(
+    request.query,
+    found.criteria,
+    reachable.map((person) => {
+      const record = records.get(person.personId);
+      if (!record) throw new Error(`Person ${person.personId} has no visible record`);
+      return record;
+    }),
+    deps.onCheck,
+    { size: review.pageSize, done: (checks) => reviewDone(review, found.criteria, checks) },
+  );
+  const checks = run.checks.map((check, i) => {
+    if (check.personId !== reachable[i]?.personId) throw new Error(`The check's result ${i + 1} is not for the person given ${i + 1}th`);
+    return check;
+  });
 
   // 5. Order: those who pass every must-have criterion first, then the rest, each as the funnel ranked them.
   const passes = new Set(checks.filter((check) => passesMustHaves(found.criteria, check)).map((check) => check.personId));
@@ -96,8 +96,8 @@ export async function fullFunnel(
   }));
   return {
     people: ranked.slice(0, request.limit),
-    detail: { criteria: found.criteria, lanes: found.lanes, checked, timing: { retrievalMs: found.latencyMs, readMs, checkMs } },
-    latencyMs: found.latencyMs + readMs + checkMs,
-    calls: [...found.calls, ...calls],
+    detail: { criteria: found.criteria, lanes: found.lanes, checked, timing: { retrievalMs: found.latencyMs, readMs, checkMs: run.latencyMs } },
+    latencyMs: found.latencyMs + readMs + run.latencyMs,
+    calls: [...found.calls, ...run.calls],
   };
 }

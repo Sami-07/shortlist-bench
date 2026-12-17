@@ -6,8 +6,8 @@ import { embedChunks } from "./embed";
 import type { PersonFacts } from "./facts";
 import { writeFirm, type Firm } from "./firm";
 import type { VisiblePerson } from "./firm-visible";
-import { CHECK_SETTINGS, type CriteriaChecker, type PersonCheck } from "./criteria-check";
-import { fullFunnel } from "./full-funnel";
+import { CHECK_SETTINGS, type CheckPages, type CriteriaChecker, type PersonCheck } from "./criteria-check";
+import { fullFunnel, reviewDone } from "./full-funnel";
 import { FUNNEL_SETTINGS, funnel, mergeLanes } from "./funnel";
 import { queryParser, QueryParseError, type Criterion, type QueryParser } from "./funnel-criteria";
 import { search } from "./pipelines";
@@ -307,16 +307,17 @@ describe("the funnel", () => {
   });
 
   // Stands in for Claude at the checker's own interface: it passes the people given on every
-  // criterion, refuses one person, gets no answer for others, and records what it was asked to read.
-  const checkingAs = (passing: number[], refusing: number | null = null, unanswered: number[] = []) => {
+  // criterion, refuses one person, and records what it was asked to read.
+  const checkingAs = (passing: number[], refusing: number | null = null) => {
     const read: VisibleRecord[][] = [];
+    const pages: (CheckPages | undefined)[] = [];
     const checker: CriteriaChecker = {
       settings: CHECK_SETTINGS.haiku,
-      async check(_query, criteria, records, onCheck) {
+      async check(_query, criteria, records, onCheck, page) {
         read.push(records);
+        pages.push(page);
         const checks = records.map((record): PersonCheck => {
           if (record.personId === refusing) return { personId: record.personId, outcome: "refused", problem: "refused", results: [] };
-          if (unanswered.includes(record.personId)) return { personId: record.personId, outcome: "failed", problem: "no answer: fetch failed", results: [] };
           const pass = passing.includes(record.personId);
           return { personId: record.personId, outcome: "checked", problem: null, results: criteria.map(() => ({ pass, quote: null, source: null, partId: null, unproven: false })) };
         });
@@ -325,7 +326,7 @@ describe("the funnel", () => {
         return { checks, calls: records.map(() => call), latencyMs: 2000 };
       },
     };
-    return { checker, read };
+    return { checker, read, pages };
   };
 
   it("puts the checked people who pass every must-have first, then the rest, each in the funnel's order", async () => {
@@ -380,43 +381,31 @@ describe("the funnel", () => {
     expect(arrived.length).toBeGreaterThan(0);
   });
 
-  it("reviews in pages, in the funnel's order, until a set number of pages in a row has nobody passing", async () => {
+  it("hands the checker, in one call, everyone the review can reach and the review's page size", async () => {
     const plain = await funnel(pipeline, { query: PAST_SEAT_QUERY, people: null }, { voyage, parse: parsingAs(pastSeat), clock: () => performance.now() });
-    const order = ids(plain.people);
-    const [a, b, c, d, e, f] = order;
-    if (a === undefined || b === undefined || c === undefined || d === undefined || e === undefined || f === undefined) throw new Error("The funnel found fewer than six people");
-    const { checker, read } = checkingAs([a, d]);
-    const deps = { voyage, parse: parsingAs(pastSeat), checker, clock: () => performance.now() };
-    const request = { query: PAST_SEAT_QUERY, limit: 10, people: null };
-
-    const result = await fullFunnel(pipeline, request, deps, undefined, { pageSize: 2, emptyPages: 1, depth: 500 });
-
-    expect(read.map((page) => page.map((record) => record.personId))).toEqual([[a, b], [c, d], [e, f]]);
-    expect(ids(result.people)).toEqual([a, d, b, c, ...order.slice(4)]);
-    expect(result.detail.checked.map((person) => person.personId)).toEqual([a, b, c, d, e, f]);
-    expect(result.detail.timing?.checkMs).toBe(3 * 2000);
-  });
-
-  it("counts only the people the check judged toward stopping, so a page that got no answers does not end the review", async () => {
-    const plain = await funnel(pipeline, { query: PAST_SEAT_QUERY, people: null }, { voyage, parse: parsingAs(pastSeat), clock: () => performance.now() });
-    const [a, b, c, d, e, f] = ids(plain.people);
-    if (a === undefined || b === undefined || c === undefined || d === undefined || e === undefined || f === undefined) throw new Error("The funnel found fewer than six people");
-    const { checker, read } = checkingAs([a], null, [c, d]);
-    const deps = { voyage, parse: parsingAs(pastSeat), checker, clock: () => performance.now() };
-
-    await fullFunnel(pipeline, { query: PAST_SEAT_QUERY, limit: 10, people: null }, deps, undefined, { pageSize: 2, emptyPages: 1, depth: 500 });
-
-    // b fails, c and d get no answer, then e fails: the second person judged to fail since a passed.
-    expect(read.map((page) => page.map((record) => record.personId))).toEqual([[a, b], [c, d], [e, f]]);
-  });
-
-  it("stops reviewing at the review's depth", async () => {
-    const { checker, read } = checkingAs(Array.from({ length: 10 }, (_, i) => i + 1));
+    const { checker, read, pages } = checkingAs([]);
     const deps = { voyage, parse: parsingAs(pastSeat), checker, clock: () => performance.now() };
 
     await fullFunnel(pipeline, { query: PAST_SEAT_QUERY, limit: 10, people: null }, deps, undefined, { pageSize: 2, emptyPages: 1, depth: 3 });
 
-    expect(read.map((page) => page.length)).toEqual([2, 1]);
+    expect(read.map((records) => records.map((record) => record.personId))).toEqual([ids(plain.people).slice(0, 3)]);
+    expect(pages.map((page) => page?.size)).toEqual([2]);
+  });
+
+  it("ends a review once the last pageSize × emptyPages people the check judged all failed", () => {
+    const review = { pageSize: 2, emptyPages: 2, depth: 500 };
+    const judged = (personId: number, pass: boolean): PersonCheck => ({
+      personId,
+      outcome: "checked",
+      problem: null,
+      results: pastSeat.map(() => ({ pass, quote: null, source: null, partId: null, unproven: false })),
+    });
+    const unanswered = (personId: number): PersonCheck => ({ personId, outcome: "failed", problem: "no answer: fetch failed", results: [] });
+
+    expect(reviewDone(review, pastSeat, [judged(1, true), judged(2, false), judged(3, false), judged(4, false)])).toBe(false);
+    expect(reviewDone(review, pastSeat, [judged(1, true), judged(2, false), judged(3, false), judged(4, false), judged(5, false)])).toBe(true);
+    // People whose check got no answer were never judged, so they cannot end the review.
+    expect(reviewDone(review, pastSeat, [judged(1, false), unanswered(2), unanswered(3), unanswered(4), judged(5, false)])).toBe(false);
   });
 
   it("needs a criteria checker for a full funnel", async () => {

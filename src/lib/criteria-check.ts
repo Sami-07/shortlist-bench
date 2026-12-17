@@ -198,11 +198,21 @@ export function readCheckReply(message: Omit<MessageReply, "usage">, criteria: C
 }
 
 export type CheckRun = { checks: PersonCheck[]; calls: ProviderCall[]; latencyMs: number };
+// How to read the people: in pages of size, one page after another, stopping after the page once
+// done(every check so far, in order) is true. Left out, everyone is one page.
+export type CheckPages = { size: number; done: (checks: PersonCheck[]) => boolean };
 export type CriteriaChecker = {
   settings: CheckSettings;
-  // Checks each person, returning a check for every one in the order given, and hands each check to
-  // onCheck as soon as it is done, so a live search can show people as their checks finish.
-  check: (query: string, criteria: Criterion[], records: VisibleRecord[], onCheck?: (check: PersonCheck) => void) => Promise<CheckRun>;
+  // Checks the people in the order given, page by page, returning a check for every one it reached
+  // in that order, and hands each check to onCheck as soon as it is done, so a live search can show
+  // people as their checks finish.
+  check: (
+    query: string,
+    criteria: Criterion[],
+    records: VisibleRecord[],
+    onCheck?: (check: PersonCheck) => void,
+    pages?: CheckPages,
+  ) => Promise<CheckRun>;
 };
 export type LiveCheckerDeps = {
   fetch: typeof globalThis.fetch;
@@ -214,11 +224,11 @@ export type LiveCheckerDeps = {
   sleep?: (ms: number) => Promise<void>;
 };
 
-// Checks people with live calls, several at a time.
+// Checks people with live calls, the people of a page several at a time.
 //
-// The whole stage is reserved in the spend ledger before the first call, at every call's most, so
-// a budget that cannot cover all of them stops the search before it pays for any, and it is
-// settled at the real cost once the calls end. A call that got no readable answer counts at its
+// The whole stage, every person given and not only the first page, is reserved in the spend ledger
+// before the first call, at every call's most, so a budget that cannot cover all of them stops the
+// search before it pays for any, and it is settled at the real cost once the calls end. A call that got no readable answer counts at its
 // most, since whether it was billed cannot be told.
 //
 // A request that got no answer is reported in that person's check and the stage goes on. Anything
@@ -228,14 +238,14 @@ export type LiveCheckerDeps = {
 // When the job's signal fires, such as when a live search's visitor leaves, no new call starts;
 // calls in flight finish, the stage is settled, and the signal's reason is thrown.
 //
-// Latency is the slowest worker's, each less the 429 waits of its own calls, since a worker's
-// calls run one after another. Every time is read from one clock.
+// A page's latency is its slowest worker's, each less the 429 waits of its own calls, since a
+// worker's calls run one after another; the pages' latencies add up. Every time is read from one clock.
 export function liveChecker(deps: LiveCheckerDeps): CriteriaChecker {
   const { settings } = deps;
   const clock = deps.clock ?? (() => performance.now());
   return {
     settings,
-    async check(query, criteria, records, onCheck) {
+    async check(query, criteria, records, onCheck, pages = { size: records.length, done: () => false }) {
       if (records.length === 0) return { checks: [], calls: [], latencyMs: 0 };
       const requests = records.map((record) => checkRequest(settings, query, criteria, record));
       const maxCosts = requests.map((request) => maxCheckCostUsd(settings, request, "standard"));
@@ -247,10 +257,11 @@ export function liveChecker(deps: LiveCheckerDeps): CriteriaChecker {
       let costUsd = 0;
       let stoppedBy: unknown = null;
       let next = 0;
+      let pageEnd = 0;
       const worker = async () => {
         const started = clock();
         let excludedMs = 0;
-        while (stoppedBy === null && next < records.length && !deps.job.signal?.aborted) {
+        while (stoppedBy === null && next < pageEnd && !deps.job.signal?.aborted) {
           const i = next++;
           const record = records[i];
           const request = requests[i];
@@ -284,19 +295,23 @@ export function liveChecker(deps: LiveCheckerDeps): CriteriaChecker {
         }
         return clock() - started - excludedMs;
       };
-      const workerLatencies = await Promise.all(Array.from({ length: Math.min(CONCURRENCY, records.length) }, worker));
-      await settleSpend(deps.ledger, deps.job, ledgerSpec, reservationId, costUsd);
-      if (stoppedBy !== null) throw stoppedBy;
-      deps.job.signal?.throwIfAborted();
-      return {
-        checks: records.map((record) => {
+      const reached = () =>
+        records.slice(0, pageEnd).map((record) => {
           const check = checks.get(record.personId);
           if (!check) throw new Error(`Person ${record.personId} was not checked`);
           return check;
-        }),
-        calls,
-        latencyMs: Math.max(...workerLatencies),
-      };
+        });
+      let latencyMs = 0;
+      while (pageEnd < records.length) {
+        pageEnd = Math.min(pageEnd + pages.size, records.length);
+        const workerLatencies = await Promise.all(Array.from({ length: Math.min(CONCURRENCY, pageEnd - next) }, worker));
+        latencyMs += Math.max(...workerLatencies);
+        if (stoppedBy !== null || deps.job.signal?.aborted || pages.done(reached())) break;
+      }
+      await settleSpend(deps.ledger, deps.job, ledgerSpec, reservationId, costUsd);
+      if (stoppedBy !== null) throw stoppedBy;
+      deps.job.signal?.throwIfAborted();
+      return { checks: reached(), calls, latencyMs };
     },
   };
 }
