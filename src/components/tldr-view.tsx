@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { EvidenceQuote } from "@/components/evidence-quote";
 import type { StoredExample } from "@/lib/examples";
-import { formatLatency } from "@/lib/format";
 import { formatPercent, type Comparison, type ResultsView as View } from "@/lib/results";
 
 // The example the page walks through: its answer sits only in a recruiter's note.
@@ -65,7 +64,7 @@ export function TldrView({ view, examples }: { view: View; examples: StoredExamp
             <Point status={null}>
               An AI check of each person, with an exact quote as proof, took the first 10 results from{" "}
               {formatPercent(funnel.precisionAt10)} right to {formatPercent(checked.precisionAt10)} right
-              {checked.medianLatencyMs !== null && `, at ${formatLatency(checked.medianLatencyMs)} a search`}. A strong
+              {checked.medianLatencyMs !== null && `, at about ${Math.round(checked.medianLatencyMs / 1000)} seconds a search`}. A strong
               sign, not proof: it was not a planned test.
               {check === "unsettled" && " Whether it also finds more of the right people is not settled."}
               {check === "settled" && " It also finds more of the right people, and that gain is settled."}
@@ -83,14 +82,15 @@ export function TldrView({ view, examples }: { view: View; examples: StoredExamp
           )}
         </ul>
         {(criteria || depth) && (
-          <p className="mt-4 text-sm">Settled: the gap is too large to be chance over the {searches}.</p>
+          <p className="mt-4 text-sm">Settled: over the {searches}, the gap is very unlikely to be chance.</p>
         )}
       </Section>
 
       <Section title="The honest limit">
         <p>
-          The firm is invented, so which method wins matters more than the exact scores. The next step is replaying a
-          real firm&apos;s past searches.
+          The firm is invented, so which method wins matters more than the exact scores. One person built both the firm
+          and the funnel, and tuned the funnel more than the other methods. The next step is replaying a real
+          firm&apos;s past searches.
         </p>
       </Section>
     </>

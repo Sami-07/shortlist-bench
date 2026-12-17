@@ -116,7 +116,7 @@ describe("the TL;DR page", () => {
     expect(shown).toContain("Share of the right people found in the first 100 results, over the 30 test searches.");
     expect(shown).toContain("Hybrid plain keyword plus meaning search 47%");
     expect(shown).toContain("Funnel retrieval splits the sentence into criteria first 71%");
-    expect(shown).toContain("took the first 10 results from 62% right to 97% right, at 61.0 s a search.");
+    expect(shown).toContain("took the first 10 results from 62% right to 97% right, at about 61 seconds a search.");
   });
 
   it("marks only a settled gain as settled, and says plainly that the check's gain in people found is not", () => {
