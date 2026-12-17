@@ -1,0 +1,74 @@
+{
+  "brief": {
+    "id": "D7",
+    "sentence": "current VPs of engineering at logistics companies",
+    "rule": {
+      "seat": {
+        "when": "current",
+        "function": "Engineering",
+        "levels": [
+          "VP"
+        ],
+        "company": {
+          "industry": "logistics"
+        }
+      }
+    }
+  },
+  "answerKeySize": 42,
+  "person": {
+    "id": 2891,
+    "name": "Salma Gallagher",
+    "headline": "Sr. Director, Engineering at Swallowgarth Sphere",
+    "location": "New York"
+  },
+  "seats": [
+    {
+      "function": "Engineering",
+      "level": "Director",
+      "company": "Hollyleigh Line",
+      "industry": "healthtech",
+      "startYear": 2010,
+      "endYear": 2017
+    },
+    {
+      "function": "Engineering",
+      "level": "Senior Director",
+      "company": "Swallowgarth Sphere",
+      "industry": "HR tech",
+      "startYear": 2017,
+      "endYear": 2024
+    },
+    {
+      "function": "Engineering",
+      "level": "VP",
+      "company": "Dovethorpe Technologies",
+      "industry": "logistics",
+      "startYear": 2024,
+      "endYear": null
+    }
+  ],
+  "workHistory": [
+    {
+      "title": "Director of Engineering",
+      "company": "Hollyleigh Line",
+      "startYear": 2010,
+      "endYear": 2017
+    },
+    {
+      "title": "Sr. Director, Engineering",
+      "company": "Swallowgarth Sphere",
+      "startYear": 2017,
+      "endYear": null
+    }
+  ],
+  "note": {
+    "writtenOn": "2025-09-08",
+    "kind": "call",
+    "facts": [
+      "seat:3"
+    ],
+    "chunk": "Salma Gallagher · Sr. Director, Engineering · call summary · 2025-09-08\nNew job: VP Engineering at Dovethorpe Technologies, in since 2024. Talks re growing engineers into technical leads: her method, a short list. Pair them w/ someone doing the work, give them the lead on something small, then widen it. She turned the whole thing into bullets. Confident; genuinely practical about it. Sings in a choir, which she mentioned in passing."
+  },
+  "madeAt": "2026-12-17T01:33:29.679Z"
+}

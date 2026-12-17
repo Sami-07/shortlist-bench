@@ -24,7 +24,8 @@
     "bench:misses": "tsx scripts/misses.ts",
     "keys": "tsx scripts/keys.ts",
     "judge": "tsx scripts/judge-check.ts",
-    "judge:overlap": "tsx scripts/judge-overlap.ts"
+    "judge:overlap": "tsx scripts/judge-overlap.ts",
+    "method:example": "tsx scripts/worked-example.ts"
   },
   "dependencies": {
     "cn": "^0.5.2",
