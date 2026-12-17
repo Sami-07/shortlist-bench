@@ -1,0 +1,260 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Kysely } from "kysely";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { z } from "zod";
+import { readRun, runBenchmark } from "./bench";
+import { completeRun, planCompletion, reviewRanking, reviewScores } from "./bench-complete";
+import { BRIEFS } from "./briefs";
+import { CHECK_SETTINGS, type CriteriaChecker, type PersonCheck } from "./criteria-check";
+import type { Database, PipelineDatabase, SiteDatabase } from "./db";
+import { embedChunks } from "./embed";
+import { writeFirm } from "./firm";
+import type { QueryParser } from "./funnel-criteria";
+import { anthropicCostUsd } from "./prices";
+import { readRunExtras } from "./results";
+import { SearchDetail } from "./search-detail";
+import { BudgetExceededError, ProviderCall } from "./spend";
+import { openTestDatabases } from "./test-database";
+import { fixture } from "./test-firm";
+import { fakeVoyage } from "./test-voyage";
+import { voyageClient } from "./voyage";
+
+const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+describe("a review replayed over saved verdicts", () => {
+  // Worked by hand. The funnel ordered people 1 to 120; the check passed 5 and 115; the answer key
+  // is 2 and 115, so R is 2.
+  const order = range(1, 120);
+  const passes = new Set([5, 115]);
+  const key = [2, 115];
+
+  it("puts first only the people it read and passed, then everyone else in the funnel's order", () => {
+    // Read 3 deep it passed nobody: 5 is past it, so the ranking is the funnel's order.
+    expect(reviewRanking(order, passes, 3)).toEqual(order);
+    // Read 100 deep it passed 5 only; 115, never read, stays 115th.
+    expect(reviewRanking(order, passes, 100).slice(0, 6)).toEqual([5, 1, 2, 3, 4, 6]);
+    expect(reviewRanking(order, passes, 100).indexOf(115)).toBe(114);
+    // Read 120 deep it passed both.
+    expect(reviewRanking(order, passes, 120).slice(0, 4)).toEqual([5, 115, 1, 2]);
+  });
+
+  it("scores each review as the run scores a search", () => {
+    // 2 is in every top 10; 115 only once the review reads her. The top 2 holds 115 only at 120 deep.
+    expect(reviewScores(reviewRanking(order, passes, 100), key, 100)).toEqual({ reviewed: 100, recallAt100: 0.5, precisionAt10: 0.1, precisionAt30: 1 / 30, rPrecision: 0 });
+    expect(reviewScores(reviewRanking(order, passes, 120), key, 120)).toEqual({ reviewed: 120, recallAt100: 1, precisionAt10: 0.2, precisionAt30: 2 / 30, rPrecision: 0.5 });
+  });
+});
+
+type Verdict = "pass" | "fail" | "refused" | "cut_off" | "expired" | "missing";
+const BatchBody = z.object({
+  requests: z.array(z.object({ custom_id: z.string(), params: z.object({ model: z.string(), messages: z.array(z.object({ content: z.string() })) }) })),
+});
+type BatchRequest = z.infer<typeof BatchBody>["requests"][number];
+const BATCHES = "https://api.anthropic.com/v1/messages/batches";
+const usage = { input_tokens: 800, output_tokens: 200, cache_creation_input_tokens: 0, cache_read_input_tokens: 1200 };
+
+// Stands in for the Message Batches API: each batch has ended by its first look, and answers each
+// person as verdict says. A pass quotes the first line of the person's profile, as a real one must.
+// While broken, every look at a batch fails, as when the job is stopped part way.
+function fakeBatches(verdict: (model: string, personId: number) => Verdict) {
+  const batches: { id: string; requests: BatchRequest[] }[] = [];
+  let broken = false;
+  const message = (request: BatchRequest, pass: boolean, stopReason: string) => {
+    const profile = /\[profile\][^\n]*\n([^\n]+)/.exec(request.params.messages[0]?.content ?? "")?.[1] ?? "";
+    const checks = [{ criterion: 1, source: pass ? "profile" : "", quote: pass ? profile : "", pass }];
+    return { content: [{ type: "text", text: JSON.stringify({ checks }) }], stop_reason: stopReason, usage };
+  };
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    const counts = { processing: 0, succeeded: 0, errored: 0, canceled: 0, expired: 0 };
+    if (init?.method === "POST") {
+      const id = `msgbatch_${batches.length + 1}`;
+      batches.push({ id, requests: BatchBody.parse(JSON.parse(String(init.body))).requests });
+      return Response.json({ id, processing_status: "in_progress", request_counts: counts, results_url: null });
+    }
+    if (broken) return new Response("overloaded", { status: 500 });
+    const [, id, results] = /\/(msgbatch_\d+)(\/results)?$/.exec(url) ?? [];
+    const batch = batches.find((known) => known.id === id);
+    if (!batch) return new Response("not found", { status: 404 });
+    if (!results) return Response.json({ id, processing_status: "ended", request_counts: counts, results_url: `${BATCHES}/${id}/results` });
+    const lines = batch.requests.flatMap((request) => {
+      const answer = verdict(request.params.model, Number(request.custom_id.split("-").at(-1)));
+      if (answer === "missing") return [];
+      if (answer === "expired") return [{ custom_id: request.custom_id, result: { type: "expired" } }];
+      // A refused or cut-off reply carries a passing verdict, which must still pass nothing.
+      const stopReason = answer === "refused" ? "refusal" : answer === "cut_off" ? "max_tokens" : "end_turn";
+      return [{ custom_id: request.custom_id, result: { type: "succeeded", message: message(request, answer !== "fail", stopReason) } }];
+    });
+    return new Response(lines.map((line) => JSON.stringify(line)).join("\n"));
+  };
+  return {
+    fetch,
+    batches,
+    setBroken: (to: boolean) => {
+      broken = to;
+    },
+  };
+}
+
+describe("completing a run by the batch API", () => {
+  let owner: Kysely<Database>;
+  let pipeline: Kysely<PipelineDatabase>;
+  let site: Kysely<SiteDatabase>;
+  let close: () => Promise<void>;
+  let folder: string;
+  beforeEach(async () => {
+    ({ owner, pipeline, site, close } = await openTestDatabases());
+    await writeFirm(owner, fixture, BRIEFS);
+    folder = await mkdtemp(join(tmpdir(), "complete-"));
+  });
+  afterEach(async () => {
+    await close();
+    await rm(folder, { recursive: true });
+  });
+
+  const job = (budgetUsd: number) => ({ name: "bench-complete", budgetUsd, log: () => {}, quiet: true });
+  const options = (budgetUsd = 5) => ({ depth: 300, commit: "abc123", folder, job: job(budgetUsd) });
+  const spend = () => owner.selectFrom("spend").select(["model", "settled_at"]).where("job", "=", "bench-complete").orderBy("model").execute();
+  const liveCall = { provider: "anthropic" as const, model: "claude-haiku-5-5", inputTokens: 3000, outputTokens: 400, cacheReadTokens: 2000, cacheWriteTokens: 0, costUsd: 0.0004, latencyMs: 2000, excludedMs: 0 };
+
+  // The live step: T1 through the Haiku full funnel, whose adaptive review here stops at the first
+  // person it fails, and it fails everyone. Returns the run and the funnel's order.
+  const liveRun = async () => {
+    const voyage = voyageClient({ fetch: fakeVoyage().fetch, apiKey: "k", ledger: owner, job: { name: "bench", budgetUsd: 1, log: () => {} }, tier: "1" });
+    await embedChunks({ db: owner, voyage, log: () => {} }, { personIds: null });
+    const parse: QueryParser = async () => ({
+      criteria: [{ kind: "structured", field: "industry", value: ["fintech"], mustHave: true }],
+      call: { provider: "anthropic", model: "claude-haiku-5-5", inputTokens: 2000, outputTokens: 100, costUsd: 0.00025, latencyMs: 800, excludedMs: 2 },
+    });
+    const checker: CriteriaChecker = {
+      settings: CHECK_SETTINGS.haiku,
+      check: async (_query, criteria, records, _onCheck, pages) => {
+        const checks: PersonCheck[] = [];
+        for (const record of records) {
+          checks.push({ personId: record.personId, outcome: "checked", problem: null, results: criteria.map(() => ({ pass: false, quote: null, source: null, partId: null, unproven: false })) });
+          if (pages && checks.length % pages.size === 0 && pages.done(checks)) break;
+        }
+        return { checks, calls: checks.map(() => liveCall), latencyMs: 1 };
+      },
+    };
+    const runId = await runBenchmark(
+      { owner, pipeline, voyage, parse, checkers: { full_funnel_haiku: checker }, hidden: fixture },
+      { briefs: BRIEFS.filter((brief) => brief.id === "T1"), pipelines: ["full_funnel_haiku"], commit: "abc123", people: null, review: { pageSize: 1, emptyPages: 1, depth: 500 } },
+    );
+    const row = await owner.selectFrom("bench.result").select(["detail", "usage"]).where("run_id", "=", runId).executeTakeFirstOrThrow();
+    const detail = SearchDetail.parse(row.detail);
+    return { runId, order: detail.reachable ?? [], read: detail.checked.length, usage: ProviderCall.array().parse(row.usage) };
+  };
+
+  it("checks on Haiku only the people adaptive review did not read, filling the first 50, and Sonnet on the first 50", async () => {
+    const { runId, order, read, usage: liveUsage } = await liveRun();
+    // The fixture's pool for T1, in the funnel's order. Adaptive review read Lars Jensen (2) alone,
+    // failed him and stopped before Mei Tanaka (3), T1's whole answer key.
+    expect([order, read]).toEqual([[2, 3, 1, 4], 1]);
+    // Haiku passes Mei Tanaka. Sonnet passes her too, is refused on Lars Jensen, is cut off on
+    // Amara Okafor (1) and gets no answer for Rosa Silva (4).
+    const sonnetVerdicts: Record<number, Verdict> = { 3: "pass", 2: "refused", 1: "cut_off", 4: "missing" };
+    const api = fakeBatches((model, personId) => (model === CHECK_SETTINGS.haiku.model ? (personId === 3 ? "pass" : "fail") : (sonnetVerdicts[personId] ?? "fail")));
+
+    await completeRun({ owner, pipeline }, runId, { ...options(), fetch: api.fetch, apiKey: "k", hidden: fixture, sleep: async () => {} });
+
+    const asked = (model: string) => api.batches.flatMap((batch) => batch.requests.filter((request) => request.params.model === model).map((request) => request.custom_id));
+    expect(asked(CHECK_SETTINGS.haiku.model)).toEqual(["T1-3", "T1-1", "T1-4"]);
+    expect(asked(CHECK_SETTINGS.sonnet.model)).toEqual(["T1-2", "T1-3", "T1-1", "T1-4"]);
+
+    // Fixed review read the first 50, the pool's 4, with the batch's verdicts past adaptive review's,
+    // so Mei Tanaka comes first. Adaptive review's scores are the live row's, with her second.
+    const extras = await readRunExtras(site, runId);
+    expect(extras.recallByDepth).toEqual([
+      {
+        briefId: "T1",
+        pipeline: "full_funnel_haiku",
+        recallByDepth: {
+          points: [10, 20, 30, 50, 100, 150, 200, 250, 300].map((reviewed) => ({ reviewed, recall: 1 })),
+          fixed: { reviewed: 4, recallAt100: 1, precisionAt10: 0.1, precisionAt30: 1 / 30, rPrecision: 1 },
+          adaptive: { reviewed: 1, recallAt100: 1, precisionAt10: 0.1, precisionAt30: 1 / 30, rPrecision: 0 },
+        },
+      },
+    ]);
+    // The live row's own ranking stays adaptive review's.
+    const haiku = await owner.selectFrom("bench.result").select("ranked_person_ids").where("run_id", "=", runId).where("pipeline", "=", "full_funnel_haiku").executeTakeFirstOrThrow();
+    expect(haiku.ranked_person_ids).toEqual([2, 3, 1, 4]);
+
+    // Sonnet's row: a fixed review of the first 50, its refused, cut-off and unanswered checks kept as
+    // such and passing nobody; the parse and embedding it reuses plus its checks at batch price; no latency.
+    const sonnet = await owner.selectFrom("bench.result").selectAll().where("run_id", "=", runId).where("pipeline", "=", "full_funnel_sonnet").executeTakeFirstOrThrow();
+    expect(sonnet.ranked_person_ids).toEqual([3, 2, 1, 4]);
+    expect(SearchDetail.parse(sonnet.detail).checked.map((person) => [person.personId, person.outcome, person.passesMustHaves, person.rank])).toEqual([
+      [2, "refused", false, 2],
+      [3, "checked", true, 1],
+      [1, "cut_off", false, 3],
+      [4, "failed", false, 4],
+    ]);
+    const sonnetCall = anthropicCostUsd("claude-sonnet-5-5", usage, "batch");
+    const retrieval = liveUsage.slice(0, 2).reduce((sum, call) => sum + call.costUsd, 0);
+    expect(sonnet).toMatchObject({ latency_ms: 0, r_precision: 1, recall_at_100: 1 });
+    expect(sonnet.cost_usd).toBeCloseTo(retrieval + 3 * sonnetCall, 12);
+
+    const run = await readRun(owner, runId);
+    expect(run?.settings).toMatchObject({
+      pipelines: ["full_funnel_haiku", "full_funnel_sonnet"],
+      modelComparison: ["full_funnel_haiku", "full_funnel_sonnet"],
+      batchPipelines: ["full_funnel_sonnet"],
+      reviewSweep: { depth: 300, api: "batch", costUsd: expect.closeTo(3 * anthropicCostUsd("claude-haiku-5-5", usage, "batch"), 12) },
+      // Over the first 50 of each brief, the same people for both: Mei Tanaka truly works at a
+      // fintech, Lars Jensen too, Amara Okafor (1) and Rosa Silva (4) not.
+      modelAgreement: {
+        full_funnel_haiku: { agree: 3, scored: 4, falsePass: 0, falseFail: 1 },
+        full_funnel_sonnet: { agree: 1, scored: 1, falsePass: 0, falseFail: 0 },
+      },
+    });
+    expect(await spend()).toEqual([
+      { model: "claude-haiku-5-5", settled_at: expect.any(Date) },
+      { model: "claude-sonnet-5-5", settled_at: expect.any(Date) },
+    ]);
+    // The raw replies stay on disk.
+    expect(await readFile(join(folder, "sonnet-T1.jsonl"), "utf8")).toContain('"custom_id":"T1-3"');
+    await expect(planCompletion({ owner, pipeline }, runId, options())).rejects.toThrow(`Run ${runId} is complete already`);
+  });
+
+  it("picks up the batches it sent when run again after a stop, paying for none twice", async () => {
+    const { runId } = await liveRun();
+    const api = fakeBatches(() => "fail");
+    api.setBroken(true);
+    const run = (fetch: typeof globalThis.fetch) => completeRun({ owner, pipeline }, runId, { ...options(), fetch, apiKey: "k", hidden: fixture, sleep: async () => {} });
+
+    await expect(run(api.fetch)).rejects.toThrow("2 batches did not finish");
+    expect(api.batches).toHaveLength(2);
+    expect(await spend()).toEqual([
+      { model: "claude-haiku-5-5", settled_at: null },
+      { model: "claude-sonnet-5-5", settled_at: null },
+    ]);
+    expect((await planCompletion({ owner, pipeline }, runId, options())).batches.map((batch) => batch.sent)).toEqual([true, true]);
+
+    api.setBroken(false);
+    await run(api.fetch);
+
+    expect(api.batches).toHaveLength(2);
+    expect((await spend()).map((row) => row.settled_at)).toEqual([expect.any(Date), expect.any(Date)]);
+    expect((await readRun(owner, runId))?.settings.reviewSweep?.depth).toBe(300);
+  });
+
+  it("refuses, before sending anything, when the budget or Anthropic's cap cannot cover what it needs", async () => {
+    const { runId } = await liveRun();
+    const api = fakeBatches(() => "fail");
+    const plan = await planCompletion({ owner, pipeline }, runId, options(0.001));
+    expect(plan.problem).toMatch(/^The batches not sent yet need \$\d+\.\d{6}, but \$0\.001000 is left under job bench-complete's budget/);
+
+    await expect(completeRun({ owner, pipeline }, runId, { ...options(0.001), fetch: api.fetch, apiKey: "k", hidden: fixture })).rejects.toThrow(BudgetExceededError);
+
+    // Enough budget, but the account's cap is almost spent by other jobs.
+    await owner.insertInto("spend").values({ provider: "anthropic", job: "other", model: "claude-haiku-5-5", reserved_usd: 14.999, cost_usd: 14.999 }).execute();
+    await expect(completeRun({ owner, pipeline }, runId, { ...options(), fetch: api.fetch, apiKey: "k", hidden: fixture })).rejects.toThrow(BudgetExceededError);
+
+    expect(api.batches).toEqual([]);
+    expect(await spend()).toEqual([]);
+    expect((await readRun(owner, runId))?.settings.reviewSweep).toBeUndefined();
+  });
+});

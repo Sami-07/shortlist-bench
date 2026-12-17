@@ -129,7 +129,11 @@ try {
       runId = await runBenchmark(connections, { briefs, pipelines, commit, people, review }, console.log);
     }
     const missesSaved = await saveMissesAfterRun({ owner, pipeline }, runId, firm, console.log);
-    console.log(`Saved run ${runId}. The bench job has spent ${usd(await jobSpentUsd(owner, job.name))} in all. Publish it with: pnpm bench:publish ${runId}`);
+    // A run with the Haiku full funnel has a second step, by batch, before its pages have everything.
+    const next = searched.includes("full_funnel_haiku")
+      ? `Complete it by batch, after seeing the cost with: pnpm bench:complete ${runId} --plan --budget D`
+      : `Publish it with: pnpm bench:publish ${runId}`;
+    console.log(`Saved run ${runId}. The bench job has spent ${usd(await jobSpentUsd(owner, job.name))} in all. ${next}`);
     if (!missesSaved) process.exitCode = 1;
   }
 } finally {
