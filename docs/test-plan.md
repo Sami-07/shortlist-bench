@@ -1,0 +1,57 @@
+# How the test run is read
+
+Fixed on **17 December 2026**, before any test brief has been run. Nothing in this plan changes after the scores are
+seen.
+
+## What is measured
+
+The main metric is **recall in the top 100**: of the people who truly match a brief, the share in a pipeline's first
+100 results. The task is to find everyone who fits, so this is the number the benchmark is judged on.
+
+Beside it, for every pipeline:
+
+- **Precision in the top 10 and top 30:** of the first 10 or 30 results, the share who truly match.
+- **R-precision:** precision in the top R, where R is how many people the brief's answer key holds. A brief with only
+  12 right people caps precision in the top 30 at 40%; it does not cap R-precision. Only each search's top 100 is
+  stored, so a brief whose answer key holds more than 100 people has no R-precision, and the page says so.
+- **Latency** per search, shown only when it was measured on live calls.
+- **Cost** per search, at list prices.
+
+## The four comparisons
+
+Each one is paired over the same 30 test briefs: for every brief, the first pipeline's score minus the second's.
+
+| | Comparison | Metric | What it asks |
+|---|---|---|---|
+| 1 | Full funnel (Haiku, adaptive review) against Funnel retrieval | Recall in the top 100 | What checking people one by one with an LLM adds |
+| 2 | Funnel retrieval against Hybrid | Recall in the top 100 | What breaking the brief into criteria adds. The funnel was tuned on the dev briefs, Hybrid hardly at all, and the page says so beside it |
+| 3 | Adaptive review against the fixed review of the first 50, same order and same verdicts | R-precision | What reading past 50 people adds. On recall this would repeat comparison 1: a review inside the top 100 cannot change who is in it |
+| 4 | Sonnet against Haiku, both checking the same first 50 people | R-precision | Whether the dearer model ranks better |
+
+No other pair is tested.
+
+For each comparison the page shows the mean of the 30 per-brief differences and an interval around it, from a paired
+t over the briefs. Each interval is 98.75% wide rather than 95%, so that all four hold together at 95% (0.05 shared
+four ways). A difference whose interval includes zero is reported as **not settled**; one whose interval lies wholly
+above or below zero is **settled**. No p values are reported.
+
+## What the numbers cannot say
+
+- **Families.** The scores by family rest on five briefs each. They describe what happened and get no interval.
+- **Independence.** The 30 briefs come in six families, each written to one pattern, so briefs of a family are not
+  fully independent of each other. The intervals treat them as independent, and the page says so.
+- **Tuning.** The funnel was tuned on ten dev briefs; the other pipelines were barely tuned. The page says so beside
+  the results.
+
+## After the run
+
+Scores are published as they come, including when they are lower than on the dev briefs. Nothing is tuned afterwards.
+
+## What the run stores for this
+
+- Every result: its scores, its top 100, and its R-precision.
+- On the Haiku full funnel: recall by review depth, plus the scores of both reviews, `fixed` (the first 50 people of
+  the same order, with the same verdicts) and `adaptive`. Each holds how many people it reviewed, recall in the top
+  100, precision in the top 10 and 30, and R-precision. The row's own scores are those of the adaptive review.
+- Sonnet checks the same first 50 people as Haiku's fixed review, so comparison 4 uses Haiku's fixed numbers, never its
+  adaptive ones.
