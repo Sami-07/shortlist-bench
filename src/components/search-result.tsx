@@ -101,7 +101,7 @@ export function PersonRow({
     <li className="border-b wrap-break-word">
       <details open={open} className="group">
         <summary className="flex cursor-pointer list-none gap-3 py-4 [&::-webkit-details-marker]:hidden">
-          <span className="w-6 shrink-0 text-sm text-muted-foreground tabular-nums">{rank}</span>
+          <span className="w-9 shrink-0 text-sm text-muted-foreground tabular-nums">{rank}</span>
           <span className="min-w-0 flex-1">
             <span className="font-semibold">{person.name}</span>{" "}
             <span className="text-sm text-muted-foreground">{person.headline}</span>
@@ -134,7 +134,7 @@ export function PersonRow({
             ›
           </span>
         </summary>
-        <div className="pb-6 sm:pl-9">
+        <div className="pb-6 sm:pl-12">
           {result === null ? (
             <p className="text-sm text-muted-foreground">The criteria check has not answered about this person yet.</p>
           ) : result.outcome === "checked" ? (
