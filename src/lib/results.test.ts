@@ -1,12 +1,11 @@
 import { sql } from "kysely";
 import { describe, expect, it } from "vitest";
-import { recallByDepth, type PublishedRun } from "./bench";
-import { REVIEWS } from "./full-funnel";
-import { formatPercent, readRunExtras, shapeResults, type RunExtras } from "./results";
+import type { PublishedRun } from "./bench";
+import { formatPercent, readRunExtras, rPrecision, shapeResults, type ReviewScores, type RunExtras } from "./results";
 import { openTestDatabases } from "./test-database";
 
 type Brief = PublishedRun["settings"]["briefs"][number];
-type Score = { recall: number; p10: number; p30?: number; latencyMs: number; costUsd: number };
+type Score = { recall: number; p10: number; p30?: number; latencyMs: number; costUsd: number; keySize?: number };
 
 const brief = (id: string, set: "dev" | "test", family: number): Brief => ({ id, set, family, sentence: `Sentence ${id}` });
 
@@ -21,8 +20,8 @@ function runOf(briefs: Brief[], scores: Record<string, Record<string, Score>>): 
       Object.entries(byPipeline).map(([pipeline, score]) => ({
         briefId,
         pipeline,
-        answerKeySize: 12,
-        foundInTop100: Math.round(score.recall * 12),
+        answerKeySize: score.keySize ?? 12,
+        foundInTop100: Math.round(score.recall * (score.keySize ?? 12)),
         recallAt100: score.recall,
         precisionAt10: score.p10,
         precisionAt30: score.p30 ?? 0,
@@ -35,7 +34,7 @@ function runOf(briefs: Brief[], scores: Record<string, Record<string, Score>>): 
   };
 }
 
-const noExtras: RunExtras = { findings: null, recallByDepth: [], modelComparison: null, batchPipelines: [] };
+const noExtras: RunExtras = { findings: null, recallByDepth: [], rPrecision: [], batchPipelines: [] };
 
 const twoTestBriefs = runOf([brief("T1", "test", 1), brief("T2", "test", 2), brief("D1", "dev", 1)], {
   T1: {
@@ -64,9 +63,11 @@ describe("shapeResults", () => {
         recallAt100: 0.375,
         precisionAt10: 0.15000000000000002,
         precisionAt30: 0,
+        rPrecision: null,
         medianLatencyMs: 150,
         p95LatencyMs: 200,
         costUsd: 0,
+        review: null,
       },
       {
         pipeline: "vector",
@@ -74,9 +75,11 @@ describe("shapeResults", () => {
         recallAt100: 0.875,
         precisionAt10: 0.5,
         precisionAt30: 0,
+        rPrecision: null,
         medianLatencyMs: 400,
         p95LatencyMs: 500,
         costUsd: 0.000003,
+        review: null,
       },
     ]);
   });
@@ -122,24 +125,8 @@ describe("shapeResults", () => {
 
   it("leaves out the views whose data the run does not hold", () => {
     const view = shapeResults(twoTestBriefs, noExtras);
-    expect(view.comparison).toBeNull();
     expect(view.reviewDepth).toBeNull();
     expect(view.findings).toBeNull();
-  });
-
-  it("compares the pair the run's settings name, and only when the run has both", () => {
-    const score = (costUsd: number): Score => ({ recall: 0.8, p10: 0.5, latencyMs: 4_000, costUsd });
-    const run = runOf([brief("T1", "test", 1)], {
-      T1: { keyword: score(0), funnel_a: score(0.01), funnel_b: score(0.05) },
-    });
-    const compared = (modelComparison: [string, string]) =>
-      shapeResults(run, { ...noExtras, modelComparison }).comparison?.map((summary) => [summary.pipeline, summary.costUsd]);
-    expect(compared(["funnel_b", "funnel_a"])).toEqual([
-      ["funnel_b", 0.05],
-      ["funnel_a", 0.01],
-    ]);
-    expect(compared(["funnel_a", "funnel_c"])).toBeUndefined();
-    expect(compared(["funnel_a", "funnel_a"])).toBeUndefined();
   });
 
   it("has no latency for a pipeline whose model calls went through the batch API", () => {
@@ -154,8 +141,16 @@ describe("shapeResults", () => {
   });
 });
 
+const reviewScores = (reviewed: number, recallAt100: number, rPrecision: number | null): ReviewScores => ({
+  reviewed,
+  recallAt100,
+  precisionAt10: 0.5,
+  precisionAt30: 0.4,
+  rPrecision,
+});
+
 describe("recall by review depth", () => {
-  const depthRow = (briefId: string, recalls: [number, number], adaptiveReviewed: number | null) => ({
+  const depthRow = (briefId: string, recalls: [number, number], fixed: ReviewScores | null, adaptive: ReviewScores | null) => ({
     briefId,
     pipeline: "keyword",
     recallByDepth: {
@@ -163,27 +158,48 @@ describe("recall by review depth", () => {
         { reviewed: 10, recall: recalls[0] },
         { reviewed: 50, recall: recalls[1] },
       ],
-      adaptiveReviewed,
+      fixed,
+      adaptive,
     },
   });
 
-  it("averages recall at each depth over the scored briefs and marks where adaptive mode stopped on average", () => {
-    const extras = { ...noExtras, recallByDepth: [depthRow("T1", [0.2, 0.6], 30), depthRow("T2", [0.4, 0.8], 50)] };
+  it("averages recall at each depth, and each review's scores, over the scored briefs", () => {
+    const extras = {
+      ...noExtras,
+      recallByDepth: [
+        depthRow("T1", [0.2, 0.6], reviewScores(50, 0.6, 0.5), reviewScores(30, 0.7, 0.75)),
+        depthRow("T2", [0.4, 0.8], reviewScores(40, 0.8, null), reviewScores(50, 0.9, 0.25)),
+      ],
+    };
     expect(shapeResults(twoTestBriefs, extras).reviewDepth).toEqual({
+      pipeline: "keyword",
       label: "Keyword",
       briefs: 2,
       points: [
         { reviewed: 10, recall: 0.30000000000000004 },
         { reviewed: 50, recall: 0.7 },
       ],
-      adaptiveReviewed: 40,
+      fixed: { reviewed: 45, recallAt100: 0.7, precisionAt10: 0.5, precisionAt30: 0.4, rPrecision: null },
+      adaptive: { reviewed: 40, recallAt100: 0.8, precisionAt10: 0.5, precisionAt30: 0.4, rPrecision: 0.5 },
     });
+  });
+
+  it("says the swept pipeline's list came from its adaptive review, and Sonnet's from the fixed one", () => {
+    const score: Score = { recall: 0.5, p10: 0.5, latencyMs: 10, costUsd: 0 };
+    const run = runOf([brief("T1", "test", 1)], { T1: { keyword: score, full_funnel_haiku: score, full_funnel_sonnet: score } });
+    const row = { ...depthRow("T1", [0.2, 0.6], reviewScores(50, 0.6, 0.5), reviewScores(30, 0.7, 0.75)), pipeline: "full_funnel_haiku" };
+    const reviews = shapeResults(run, { ...noExtras, recallByDepth: [row] }).pipelines.map((summary) => [summary.pipeline, summary.review]);
+    expect(reviews).toEqual([
+      ["keyword", null],
+      ["full_funnel_haiku", "adaptive"],
+      ["full_funnel_sonnet", "fixed"],
+    ]);
   });
 
   it("ignores the dev briefs' sweep when the test briefs are scored", () => {
     const extras = {
       ...noExtras,
-      recallByDepth: [depthRow("T1", [0.2, 0.6], null), depthRow("T2", [0.4, 0.8], null), depthRow("D1", [1, 1], null)],
+      recallByDepth: [depthRow("T1", [0.2, 0.6], null, null), depthRow("T2", [0.4, 0.8], null, null), depthRow("D1", [1, 1], null, null)],
     };
     expect(shapeResults(twoTestBriefs, extras).reviewDepth?.points).toEqual([
       { reviewed: 10, recall: 0.30000000000000004 },
@@ -192,13 +208,129 @@ describe("recall by review depth", () => {
   });
 
   it("refuses a sweep that covers only some of the scored briefs", () => {
-    const extras = { ...noExtras, recallByDepth: [depthRow("T1", [0.2, 0.6], null)] };
+    const extras = { ...noExtras, recallByDepth: [depthRow("T1", [0.2, 0.6], null, null)] };
     expect(() => shapeResults(twoTestBriefs, extras)).toThrow("recall by review depth for 1 of its 2 scored briefs");
   });
 
-  it("refuses an adaptive stopping point recorded for some briefs only", () => {
-    const extras = { ...noExtras, recallByDepth: [depthRow("T1", [0.2, 0.6], 30), depthRow("T2", [0.4, 0.8], null)] };
-    expect(() => shapeResults(twoTestBriefs, extras)).toThrow("adaptive stopping point for some briefs only");
+  it("refuses a review's scores recorded for some briefs only", () => {
+    const extras = {
+      ...noExtras,
+      recallByDepth: [depthRow("T1", [0.2, 0.6], null, reviewScores(30, 0.5, 0.5)), depthRow("T2", [0.4, 0.8], null, null)],
+    };
+    expect(() => shapeResults(twoTestBriefs, extras)).toThrow("the adaptive review's scores for some briefs only");
+  });
+});
+
+describe("R-precision", () => {
+  it("is precision in the top R, where R is the size of the answer key", () => {
+    // R is 4: two of the top 4 are in the key; person 9 at place 5 does not count.
+    expect(rPrecision([1, 7, 2, 8, 9], [1, 2, 9, 10])).toBe(0.5);
+    // A ranking shorter than R counts its empty places as misses.
+    expect(rPrecision([1], [1, 2])).toBe(0.5);
+  });
+
+  it("cannot be known for an answer key larger than the 100 people stored", () => {
+    const key = Array.from({ length: 101 }, (_, i) => i + 1);
+    expect(rPrecision(key.slice(0, 100), key)).toBeNull();
+  });
+
+  it("averages a pipeline's stored R-precision only when every scored brief has one", () => {
+    const stored = (briefId: string, pipeline: string, value: number) => ({ briefId, pipeline, rPrecision: value });
+    const [keyword, vector] = shapeResults(twoTestBriefs, {
+      ...noExtras,
+      rPrecision: [stored("T1", "keyword", 0.5), stored("T2", "keyword", 0.25), stored("T1", "vector", 1)],
+    }).pipelines;
+    expect(keyword?.rPrecision).toBe(0.375);
+    expect(vector?.rPrecision).toBeNull();
+  });
+
+  it("names the briefs whose answer key is larger than the 100 people stored, and refuses an R-precision for them", () => {
+    const score = (keySize: number): Score => ({ recall: 0.5, p10: 0.5, latencyMs: 10, costUsd: 0, keySize });
+    const run = runOf([brief("T1", "test", 1), brief("T2", "test", 1)], { T1: { keyword: score(140) }, T2: { keyword: score(12) } });
+    expect(shapeResults(run, noExtras).keysOverStoredDepth).toEqual(["T1"]);
+    expect(() => shapeResults(run, { ...noExtras, rPrecision: [{ briefId: "T1", pipeline: "keyword", rPrecision: 0.5 }] })).toThrow(
+      "Run 7 has an R-precision for brief T1, whose answer key holds more than the 100 people stored",
+    );
+  });
+});
+
+describe("the four comparisons", () => {
+  const thirty = Array.from({ length: 30 }, (_, i) => brief(`T${i + 1}`, "test", (i % 6) + 1));
+  // Funnel retrieval and Hybrid with recalls set by brief; the rest score the same everywhere.
+  const runWith = (briefs: Brief[], hybridRecall: (i: number) => number) =>
+    runOf(
+      briefs,
+      Object.fromEntries(
+        briefs.map((b, i) => {
+          const flat: Score = { recall: 0.5, p10: 0.5, latencyMs: 10, costUsd: 0 };
+          return [b.id, { funnel: { ...flat, recall: ((i * 7) % 11) / 10 }, hybrid: { ...flat, recall: hybridRecall(i) } }];
+        }),
+      ),
+    );
+  const comparison = (run: PublishedRun, extras: RunExtras, title: string) => {
+    const found = shapeResults(run, extras).comparisons.find((c) => c.title.startsWith(title));
+    if (!found) throw new Error(`No comparison titled ${title}`);
+    return found;
+  };
+
+  it("gives the paired mean and its 98.75% interval over 30 briefs, as scipy's paired t-test gives them", () => {
+    // scipy 1.14: ttest_rel(funnel, hybrid).confidence_interval(0.9875) is (-0.022411, 0.335745), mean 0.156667.
+    const notSettled = comparison(runWith(thirty, (i) => ((i * 3) % 8) / 10), noExtras, "Funnel retrieval against Hybrid");
+    if ("missing" in notSettled) throw new Error(notSettled.missing);
+    expect(notSettled.differences).toHaveLength(30);
+    expect(notSettled.meanDifference).toBeCloseTo(0.156667, 6);
+    expect(notSettled.interval?.low).toBeCloseTo(-0.022411, 5);
+    expect(notSettled.interval?.high).toBeCloseTo(0.335745, 5);
+    expect(notSettled.interval?.settled).toBe(false);
+
+    // scipy 1.14 gives (0.199923, 0.513411) here: the whole range is above zero.
+    const settled = comparison(runWith(thirty, (i) => ((i * 3) % 4) / 10), noExtras, "Funnel retrieval against Hybrid");
+    if ("missing" in settled) throw new Error(settled.missing);
+    expect(settled.interval?.low).toBeCloseTo(0.199923, 5);
+    expect(settled.interval?.high).toBeCloseTo(0.513411, 5);
+    expect(settled.interval?.settled).toBe(true);
+  });
+
+  it("makes no interval for a run of other than 30 briefs", () => {
+    const tenBriefs = comparison(runWith(thirty.slice(0, 10), () => 0.2), noExtras, "Funnel retrieval against Hybrid");
+    expect("interval" in tenBriefs && tenBriefs.interval).toBeNull();
+  });
+
+  it("leaves out a comparison whose pipeline or brief the run lacks, and says which", () => {
+    const run = runWith(thirty, () => 0.2);
+    expect(comparison(run, noExtras, "Full funnel (Haiku), adaptive review, against")).toMatchObject({
+      missing: "The run stores no recall in the top 100 for Full funnel (Haiku), adaptive review on brief T1.",
+    });
+    const sonnetOnSome = {
+      ...noExtras,
+      rPrecision: thirty.slice(0, 29).map((b) => ({ briefId: b.id, pipeline: "full_funnel_sonnet", rPrecision: 0.5 })),
+    };
+    const fourth = comparison(run, sonnetOnSome, "Full funnel (Sonnet) against");
+    expect(fourth).toMatchObject({ missing: "The run stores no R-precision for Full funnel (Haiku), fixed review on brief T1." });
+  });
+
+  it("pairs Sonnet with Haiku's fixed review, never its adaptive one", () => {
+    const score: Score = { recall: 0.5, p10: 0.5, latencyMs: 10, costUsd: 0 };
+    const briefs = thirty.slice(0, 2);
+    const run = runOf(briefs, Object.fromEntries(briefs.map((b) => [b.id, { full_funnel_haiku: score, full_funnel_sonnet: score }])));
+    const extras: RunExtras = {
+      ...noExtras,
+      recallByDepth: briefs.map((b) => ({
+        briefId: b.id,
+        pipeline: "full_funnel_haiku",
+        recallByDepth: {
+          points: [
+            { reviewed: 10, recall: 0.5 },
+            { reviewed: 20, recall: 0.5 },
+          ],
+          fixed: reviewScores(50, 0.5, 0.25),
+          adaptive: reviewScores(80, 0.5, 0.75),
+        },
+      })),
+      rPrecision: briefs.map((b) => ({ briefId: b.id, pipeline: "full_funnel_sonnet", rPrecision: 0.5 })),
+    };
+    expect(comparison(run, extras, "Full funnel (Sonnet) against")).toMatchObject({ meanDifference: 0.25 });
+    expect(comparison(run, extras, "Full funnel (Haiku): adaptive review against the fixed")).toMatchObject({ meanDifference: 0.5 });
   });
 });
 
@@ -224,7 +356,7 @@ describe("readRunExtras", () => {
       expect(await readRunExtras(site, id)).toEqual({
         findings: null,
         recallByDepth: [],
-        modelComparison: null,
+        rPrecision: [],
         batchPipelines: [],
       });
     } finally {
@@ -232,33 +364,52 @@ describe("readRunExtras", () => {
     }
   });
 
-  it("reads findings and the sweep once a run saves them in the columns the page expects", async () => {
+  // No migration has added r_precision yet: the run that first stores it brings its column.
+  it("reads findings, the sweep with both reviews and R-precision once a run saves them in the columns the page expects", async () => {
     const { owner, site, close } = await openTestDatabases();
     try {
-      const id = await insertRun(owner, { modelComparison: ["funnel_a", "funnel_b"], batchPipelines: ["funnel_b"] });
+      await sql`alter table bench.result add column r_precision double precision`.execute(owner);
+      const id = await insertRun(owner, { batchPipelines: ["funnel_b"] });
       const findings = [{ title: "A finding", body: "What it means." }];
-      const sweep = { points: [{ reviewed: 10, recall: 0.5 }, { reviewed: 20, recall: 1 }], adaptiveReviewed: 20 };
+      const sweep = {
+        points: [{ reviewed: 10, recall: 0.5 }, { reviewed: 20, recall: 1 }],
+        fixed: reviewScores(50, 1, 0.5),
+        adaptive: reviewScores(20, 1, null),
+      };
       await sql`update bench.run set findings = ${JSON.stringify(findings)}::jsonb where id = ${id}`.execute(owner);
-      await sql`update bench.result set recall_by_depth = ${JSON.stringify(sweep)}::jsonb`.execute(owner);
+      await sql`update bench.result set recall_by_depth = ${JSON.stringify(sweep)}::jsonb, r_precision = 0.25`.execute(owner);
 
       expect(await readRunExtras(site, id)).toEqual({
         findings,
         recallByDepth: [{ briefId: "T1", pipeline: "keyword", recallByDepth: sweep }],
-        modelComparison: ["funnel_a", "funnel_b"],
+        rPrecision: [{ briefId: "T1", pipeline: "keyword", rPrecision: 0.25 }],
         batchPipelines: ["funnel_b"],
       });
     } finally {
       await close();
     }
   });
+
   it("reads the sweep of a search whose pool was empty, which an adaptive review read nobody of", async () => {
     const { owner, site, close } = await openTestDatabases();
     try {
       const id = await insertRun(owner);
-      const sweep = recallByDepth([], [], [1], REVIEWS.adaptive);
+      const sweep = { points: [{ reviewed: 10, recall: 0 }, { reviewed: 20, recall: 0 }], fixed: reviewScores(0, 0, 0), adaptive: reviewScores(0, 0, 0) };
       await sql`update bench.result set recall_by_depth = ${JSON.stringify(sweep)}::jsonb`.execute(owner);
 
       expect((await readRunExtras(site, id)).recallByDepth).toEqual([{ briefId: "T1", pipeline: "keyword", recallByDepth: sweep }]);
+    } finally {
+      await close();
+    }
+  });
+
+  it("refuses a sweep stored in the shape from before both reviews were kept", async () => {
+    const { owner, site, close } = await openTestDatabases();
+    try {
+      const id = await insertRun(owner);
+      const old = { points: [{ reviewed: 10, recall: 0.5 }, { reviewed: 20, recall: 1 }], adaptiveReviewed: 20 };
+      await sql`update bench.result set recall_by_depth = ${JSON.stringify(old)}::jsonb`.execute(owner);
+      await expect(readRunExtras(site, id)).rejects.toThrow();
     } finally {
       await close();
     }

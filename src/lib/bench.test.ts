@@ -348,10 +348,10 @@ describe("the benchmark harness", () => {
     expect(run?.settings.people).toEqual([2, 3]);
     expect(run?.settings.funnel).toEqual({ ...FUNNEL_SETTINGS, parseModel: "claude-haiku-5-5", parseEffort: "low" });
     expect(run?.settings.criteriaCheck).toEqual({ ...REVIEWS.fixed, pipelines: { full_funnel_haiku: CHECK_SETTINGS.haiku, full_funnel_sonnet: CHECK_SETTINGS.sonnet } });
-    // What the Results page reads beside the scores: the two models to compare, no batched
-    // pipeline, and the Haiku funnel's recall by review depth, on its rows only.
+    expect(run?.settings.modelComparison).toEqual(["full_funnel_haiku", "full_funnel_sonnet"]);
+    // What the Results page reads beside the scores: no batched pipeline, and the Haiku funnel's
+    // recall by review depth, on its rows only.
     const extras = await readRunExtras(site, runId);
-    expect(extras.modelComparison).toEqual(["full_funnel_haiku", "full_funnel_sonnet"]);
     expect(extras.batchPipelines).toEqual([]);
     expect(extras.recallByDepth).toEqual([
       { briefId: "T1", pipeline: "full_funnel_haiku", recallByDepth: { points: range(1, 5).map((tens) => ({ reviewed: tens * 10, recall: 1 })), adaptiveReviewed: null } },
