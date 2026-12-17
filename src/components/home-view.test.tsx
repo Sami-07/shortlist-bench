@@ -112,7 +112,7 @@ describe("the home page", () => {
   it("reads every number from the published run", () => {
     const shown = render(unsettledCheck);
 
-    expect(shown).toContain("A made-up executive search firm of 12,345 people");
+    expect(shown).toContain("A synthetic executive search firm of 12,345 people");
     expect(shown).toContain("Share of the right people found in the first 100 results, over the 30 test searches.");
     expect(shown).toContain("Hybrid search keyword and meaning search together 47%");
     expect(shown).toContain("Criteria search splits the sentence into criteria, then searches jobs and notes 71%");
@@ -122,16 +122,16 @@ describe("the home page", () => {
   it("marks only a clear gain as clear, and says plainly that the check's gain in people found is too close to call", () => {
     const shown = render(unsettledCheck);
 
-    expect(shown).toContain("Splitting the search into criteria found 71% of the right people, against 47% for hybrid search, and did better on 30 of the 30 searches. Clear");
-    expect(shown).toContain("Reading until people stop fitting, instead of only the first 50, put more of the right people at the top: 85% against 60%. Clear");
+    expect(shown).toContain("Splitting the search into criteria found 71% of the right people, against 47% for hybrid search, and did better on 30 of the 30 searches. Unlikely to be luck");
+    expect(shown).toContain("Reading until people stop fitting, instead of only the first 50, put more of the right people at the top: 85% against 60%. Unlikely to be luck");
     expect(shown).toContain(
       "This was not one of the four planned comparisons, so it is a strong sign, not proof. Whether it also finds more of the right people is too close to call.",
     );
-    expect(shown).toContain("Clear: over the 30 test searches, the gap is very unlikely to be chance. Too close to call: it could be chance.");
-    expect(shown).not.toContain("and that is clear");
+    expect(shown).toContain("Unlikely to be luck: the gap holds across the 30 test searches. Too close to call: the gap could be luck.");
+    expect(shown).not.toContain("and that is unlikely to be luck");
 
     const clear = render((i) => (odd(i) ? 0.06 : 0.04));
-    expect(clear).toContain("It also finds more of the right people, and that is clear.");
+    expect(clear).toContain("It also finds more of the right people, and that is unlikely to be luck.");
     expect(clear).not.toContain("too close to call.");
   });
 
@@ -151,7 +151,7 @@ describe("the home page", () => {
     const one = { ...run, settings: { ...run.settings, briefs: briefs.slice(0, 1) } };
     const shown = text(renderToStaticMarkup(<HomeView view={shapeResults(one, extras)} examples={[]} />));
 
-    expect(shown).not.toContain("Clear");
+    expect(shown).not.toContain("Unlikely to be luck");
     expect(shown).not.toContain("Too close to call");
     expect(shown).toContain("made the first 10 results 97% right, up from 62%");
   });

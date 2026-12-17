@@ -158,7 +158,7 @@ describe("the Results page", () => {
       [...(row[1] ?? "").matchAll(/<p[^>]*><span[^>]*>[^<]*<\/span>(?:<span[^>]*>)?([^<]*)/g)].map((figure) => figure[1]),
     );
     // scipy 1.14: ttest_rel(funnel, hybrid).confidence_interval(0.9875) is (0.1253, 0.1747).
-    expect(figures).toEqual([["+15.0 points", "+12.5 points to +17.5 points", "Clear"]]);
+    expect(figures).toEqual([["+15.0 points", "+12.5 points to +17.5 points", "Unlikely to be luck"]]);
     expect(html).toContain("Left out. The run stores no right people at the top for Criteria search + AI check (Claude Haiku), reading until people stop fitting on search T1.");
   });
 

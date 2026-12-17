@@ -139,7 +139,7 @@ function Term({ children }: { children: ReactNode }) {
 function RunFigures({ view }: { view: View }) {
   const figures = [
     view.sampledPeople === null
-      ? { value: view.firmPeople, label: "made-up people in the firm" }
+      ? { value: view.firmPeople, label: "synthetic people in the firm" }
       : {
           value: view.sampledPeople,
           label: `people searched, a sample of the ${view.firmPeople.toLocaleString("en-US")}`,
@@ -519,8 +519,8 @@ function Comparisons({ view }: { view: View }) {
       <p className="max-w-2xl leading-7 text-muted-foreground">
         Each comparison takes, on every search, the first method&apos;s score minus the second&apos;s, in percentage
         points; the gap is the average. The range is where the true gap probably lies: a 98.75% range, wide enough that
-        all four ranges hold together at least 95% of the time. <Term>Clear</Term> means the whole range is above zero or
-        below it, so the gap is very unlikely to be chance. <Term>Too close to call</Term> means the range crosses zero,
+        all four ranges hold together at least 95% of the time. <Term>Unlikely to be luck</Term> means the whole range is above zero or
+        below it, so a gap this size would rarely come from luck alone. <Term>Too close to call</Term> means the range crosses zero,
         so the gap could be chance. These four were fixed before any method in them ran on a test search; no other pair
         is tested.
       </p>
@@ -570,7 +570,7 @@ function ComparisonFigures({ comparison }: { comparison: Comparison }) {
       </p>
       <p className="sm:text-right">
         <span className="text-muted-foreground sm:sr-only">Result: </span>
-        {interval === null ? "—" : interval.settled ? <span className="font-medium">Clear</span> : "Too close to call"}
+        {interval === null ? "—" : interval.settled ? <span className="font-medium">Unlikely to be luck</span> : "Too close to call"}
       </p>
     </>
   );

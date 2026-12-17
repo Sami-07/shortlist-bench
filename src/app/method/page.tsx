@@ -24,7 +24,7 @@ import { WorkedExample } from "@/lib/worked-example";
 
 export const metadata: Metadata = {
   title: "How this was made · Shortlist Bench",
-  description: "How the made-up firm, the right people for each search, the search methods and the scores of Shortlist Bench are made.",
+  description: "How the synthetic firm, the right people for each search, the search methods and the scores of Shortlist Bench are made.",
 };
 
 const example = WorkedExample.parse(storedExample);
@@ -43,12 +43,12 @@ export default function MethodPage() {
           How the firm, the right people and the scores are made.
         </h1>
         <p className="mt-6 max-w-2xl text-lg leading-8 text-muted-foreground">
-          Every person is made up, so the truth about each is known. Code decides who fits each search from that truth.
+          Every person is synthetic, so the truth about each is known. Code decides who fits each search from that truth.
           The search methods see only the messy records a real firm would hold.
         </p>
       </header>
 
-      <Section id="data" title="A made-up firm">
+      <Section id="data" title="A synthetic firm">
         <Lead>Code writes the hidden facts about each person first, with no AI, then a messy record from them.</Lead>
         <div className="mt-8 grid gap-3 text-sm leading-6 sm:grid-cols-[1fr_auto_1fr] sm:items-stretch">
           <Box title="Hidden facts" note="No search method sees these">
@@ -104,7 +104,7 @@ export default function MethodPage() {
 
       <Section id="example" title="One person, start to finish">
         <Lead>
-          {example.person.name}, made up like everyone here, fits a search because of a hidden fact. The profile does not
+          {example.person.name}, synthetic like everyone here, fits a search because of a hidden fact. The profile does not
           show it; one note does.
         </Lead>
         <WorkedExampleView example={example} />
@@ -196,7 +196,7 @@ export default function MethodPage() {
       <Section id="limits" title="Known limits">
         <ul className="max-w-2xl list-disc space-y-2 pl-5 leading-7 text-muted-foreground">
           <li>
-            The firm is made up and many right people are planted, so how common they are means nothing. One model wrote
+            The firm is synthetic and many right people are planted, so how common they are means nothing. One model wrote
             the notes from a plan, so they are more regular than a real firm&apos;s.
           </li>
           <li>Every tested fact is somewhere in the visible records; a real firm&apos;s records often lack it.</li>

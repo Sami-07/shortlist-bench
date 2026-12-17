@@ -65,8 +65,8 @@ describe("the Method page's disclosures", () => {
   const html = renderToStaticMarkup(<MethodPage />);
   const page = text(html);
 
-  it("says the firm is made up, its right people planted and every tested fact in the records", () => {
-    expect(page).toContain("Every person is made up");
+  it("says the firm is synthetic, its right people planted and every tested fact in the records", () => {
+    expect(page).toContain("Every person is synthetic");
     expect(page).toContain("Right people are planted");
     expect(page).toContain("Every tested fact is somewhere in the visible records; a real firm's records often lack it.");
   });

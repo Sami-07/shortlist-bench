@@ -10,7 +10,7 @@ import { readRunExtras, shapeResults } from "@/lib/results";
 
 export const metadata: Metadata = {
   title: "Shortlist Bench",
-  description: "A test of how well search methods find the right people in an executive search firm's own records, on a made-up firm where who truly fits every search is known.",
+  description: "A test of how well search methods find the right people in an executive search firm's own records, on a synthetic firm where who truly fits every search is known.",
 };
 
 export default function HomePage() {

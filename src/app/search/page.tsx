@@ -9,7 +9,7 @@ import { ACCESS_COOKIE, linkDailySearches, REFUSALS } from "@/lib/live-search";
 
 export const metadata: Metadata = {
   title: "Search · Shortlist Bench",
-  description: "Example searches of a made-up executive search firm's records, with the criteria taken from each search and a quote as proof for every person found.",
+  description: "Example searches of a synthetic executive search firm's records, with the criteria taken from each search and a quote as proof for every person found.",
 };
 
 export default function SearchPage({ searchParams }: PageProps<"/search">) {

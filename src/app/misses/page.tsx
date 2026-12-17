@@ -8,7 +8,7 @@ import { chooseSearch } from "@/lib/misses-view";
 
 export const metadata: Metadata = {
   title: "Who was missed · Shortlist Bench",
-  description: "Who each search method failed to find in a made-up executive search firm's records, why, and where the proof was.",
+  description: "Who each search method failed to find in a synthetic executive search firm's records, why, and where the proof was.",
 };
 
 export default function MissesPage({ searchParams }: PageProps<"/misses">) {

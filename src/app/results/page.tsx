@@ -10,7 +10,7 @@ import { readRunExtras, shapeResults } from "@/lib/results";
 
 export const metadata: Metadata = {
   title: "Results · Shortlist Bench",
-  description: "How well seven search methods find the right people in a made-up executive search firm's own records.",
+  description: "How well seven search methods find the right people in a synthetic executive search firm's own records.",
 };
 
 export default function ResultsPage() {
@@ -25,7 +25,7 @@ export default function ResultsPage() {
       <section className="mt-20 max-w-2xl border-t pt-8 text-sm leading-6 text-muted-foreground sm:mt-24">
         <h2 className="font-medium text-foreground">About the data</h2>
         <p className="mt-2">
-          The firm, its people, its companies and its past searches are all made up. The searches were drafted with an
+          The firm, its people, its companies and its past searches are all synthetic data. The searches were drafted with an
           AI model and reviewed by the author. Who truly fits each search is decided by code, from facts about each
           person that the search methods never see.
         </p>
@@ -55,7 +55,7 @@ function Hero() {
         How well different search methods find the right people in an executive search firm&apos;s own records.
       </h1>
       <p className="mt-6 max-w-2xl text-lg leading-8 text-muted-foreground">
-        The firm is made up, so who truly fits every search is known exactly.
+        The firm is synthetic data, so who truly fits every search is known exactly.
       </p>
     </header>
   );

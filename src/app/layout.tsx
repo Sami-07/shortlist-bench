@@ -11,7 +11,7 @@ const geist = Geist({
 export const metadata: Metadata = {
   title: "Shortlist Bench",
   description:
-    "A test of how well search methods find the right people in an executive search firm's own records, on a made-up firm where who truly fits every search is known.",
+    "A test of how well search methods find the right people in an executive search firm's own records, on a synthetic firm where who truly fits every search is known.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -37,7 +37,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         {children}
         <footer className="mx-auto w-full max-w-5xl px-5 text-sm text-muted-foreground sm:px-8">
           <div className="space-y-1 border-t py-8">
-            <p>All people and companies are made up.</p>
+            <p>Synthetic data: no real people or companies.</p>
             <p>
               Built by{" "}
               <a href="https://abdulsami.dev" className="font-medium text-primary underline-offset-4 hover:underline">

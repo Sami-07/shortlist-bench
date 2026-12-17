@@ -25,7 +25,7 @@ export function HomeView({ view, examples }: { view: View; examples: StoredExamp
     <>
       <Section title="What this is">
         <p>
-          A made-up executive search firm of {view.firmPeople.toLocaleString("en-US")} people, with profiles,
+          A synthetic executive search firm of {view.firmPeople.toLocaleString("en-US")} people, with profiles,
           recruiters&apos; notes and past searches. The facts about each person were written first and the records from
           them, so who truly fits every search is known and every miss can be counted.
         </p>
@@ -76,7 +76,7 @@ export function HomeView({ view, examples }: { view: View; examples: StoredExamp
               {checked.medianLatencyMs !== null && `, at about ${Math.round(checked.medianLatencyMs / 1000)} seconds a search`}. This
               was not one of the four planned comparisons, so it is a strong sign, not proof.
               {check === "unclear" && " Whether it also finds more of the right people is too close to call."}
-              {check === "clear" && " It also finds more of the right people, and that is clear."}
+              {check === "clear" && " It also finds more of the right people, and that is unlikely to be luck."}
             </Point>
           )}
           {/* The cause rests on the reasons written after reading this run's wrong matches. */}
@@ -108,14 +108,14 @@ export function HomeView({ view, examples }: { view: View; examples: StoredExamp
         </ul>
         {(criteriaVerdict || depthVerdict) && (
           <p className="mt-4 text-sm">
-            Clear: over the {searches}, the gap is very unlikely to be chance. Too close to call: it could be chance.
+            Unlikely to be luck: the gap holds across the {searches}. Too close to call: the gap could be luck.
           </p>
         )}
       </Section>
 
       <Section title="Limits">
         <p>
-          The firm is made up, so which method wins matters more than the exact scores. One person built both the firm
+          The data is synthetic, so which method wins matters more than the exact scores. One person built both the firm
           and criteria search, and tuned criteria search more than the other methods. The next step is replaying a real
           firm&apos;s past searches.
         </p>
@@ -149,7 +149,7 @@ function Point({ status, children }: { status: "clear" | "unclear" | null; child
       {children}
       {status && (
         <span className={`ml-2 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${status === "clear" ? "border-primary/40 text-primary" : ""}`}>
-          {status === "clear" ? "Clear" : "Too close to call"}
+          {status === "clear" ? "Unlikely to be luck" : "Too close to call"}
         </span>
       )}
     </li>
