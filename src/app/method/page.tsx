@@ -342,11 +342,11 @@ export default function MethodPage() {
         <ul className="mt-4 max-w-2xl list-disc space-y-2 pl-5 leading-7 text-muted-foreground">
           <li>
             The parser&apos;s first prompt came from someone who had read the test briefs too; its three clauses not
-            traceable to a dev brief were cut before any test run.
+            traceable to a dev brief were cut before the parser ran on any test brief.
           </li>
           <li>
             The criteria check&apos;s rules came from its mistakes on the dev briefs; one example that used a test
-            brief&apos;s years was changed before any test score was seen.
+            brief&apos;s years was changed before the check ran on any test brief.
           </li>
         </ul>
       </Section>

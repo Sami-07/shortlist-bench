@@ -1,7 +1,10 @@
 # How the test run is read
 
-Fixed on **17 December 2026**, before any test brief has been run. Nothing in this plan changes after the scores are
-seen.
+Fixed on **17 December 2026**, before any pipeline in the comparisons below had run on a test brief. Nothing in this
+plan changes after the scores are seen.
+
+The keyword pipeline had: five trial runs on 15 December 2026 tried the benchmark's machinery, four on one test brief
+each and one on all 40 briefs. Keyword is in none of the comparisons.
 
 ## What is measured
 
@@ -49,7 +52,7 @@ Scores are published as they come, including when they are lower than on the dev
 
 ## Changed before the test
 
-On 17 December 2026, still before any test brief was run, the funnel's two lanes and its pool went from 500 people
+On 17 December 2026, still before any pipeline in the comparisons had run on a test brief, the funnel's two lanes and its pool went from 500 people
 deep to 1,000, and adaptive review's limit from 500 people to 1,000. The change came from a replay on the dev briefs
 only (docs/tuning.md, "Lanes and pool 1,000 deep"); no test brief was run, printed or scored for it. Nothing else in
 this plan changed.
