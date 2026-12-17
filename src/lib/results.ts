@@ -1,4 +1,4 @@
-import { sql, type Kysely } from "kysely";
+import type { Kysely } from "kysely";
 import { z } from "zod";
 import type { PublishedRun } from "./bench";
 import type { SiteDatabase } from "./db";
@@ -13,8 +13,10 @@ export const FAMILIES = new Map<number, { name: string; hard: string }>([
   [6, { name: "Company attributes", hard: "Needs company facts the record may lack" }],
 ]);
 
-const Finding = z.object({ title: z.string().min(1), body: z.string().min(1) });
+// What a person writes about the run after reading it, stored with it before it is published.
+const Finding = z.strictObject({ title: z.string().trim().min(1), body: z.string().trim().min(1) });
 export type Finding = z.infer<typeof Finding>;
+export const Findings = z.array(Finding).min(1).max(4);
 
 // Only each search's top 100 people are stored.
 const STORED_DEPTH = 100;
@@ -43,11 +45,12 @@ export type ReviewScores = z.infer<typeof ReviewScores>;
 
 // Recall of one brief's final list when the criteria check reviews the top `reviewed` people, and
 // both reviews of the same order with the same verdicts: fixed reads the first 50 people, adaptive
-// reads on until pages stop yielding matches. Either is null when the run did not make it.
+// reads on until pages stop yielding matches. Either is null when the run did not make it; runs
+// saved before both were kept have neither, and their points are shown alone.
 const RecallByDepth = z.object({
   points: z.array(z.object({ reviewed: z.number().int().positive(), recall: Share })).min(2),
-  fixed: ReviewScores.nullable(),
-  adaptive: ReviewScores.nullable(),
+  fixed: ReviewScores.nullable().default(null),
+  adaptive: ReviewScores.nullable().default(null),
 });
 export type RecallByDepth = z.infer<typeof RecallByDepth>;
 
@@ -60,36 +63,26 @@ export type RunExtras = {
   batchPipelines: string[];
 };
 
-// Reads what later runs save beside the scores. The findings, recall_by_depth and r_precision
-// columns arrive with the migrations of the tickets that produce their data, so they are read
-// through to_jsonb, where a column that does not exist yet reads as null. The setting is read
-// straight from the stored JSON because RunSettings drops keys it does not list.
+// Reads what later runs save beside the scores: the findings, the review-depth sweep (migration
+// 0013) and R-precision (0016), and which pipelines ran by batch. A run saved before any of them
+// holds nulls there, or no such setting, and the page shows what it has.
 export async function readRunExtras(site: Kysely<SiteDatabase>, runId: number): Promise<RunExtras> {
-  const { rows: runRows } = await sql<{ findings: unknown; batch_pipelines: unknown }>`
-    select to_jsonb(run) -> 'findings' as findings, run.settings -> 'batchPipelines' as batch_pipelines
-    from bench.run as run
-    where run.id = ${runId}
-  `.execute(site);
-  const run = runRows[0];
+  const run = await site.selectFrom("bench.run").select(["findings", "settings"]).where("id", "=", runId).executeTakeFirst();
   if (!run) throw new Error(`Run ${runId} does not exist`);
-  const { rows } = await sql<{ brief_id: string; pipeline: string; recall_by_depth: unknown; r_precision: unknown }>`
-    select result.brief_id, result.pipeline, to_jsonb(result) -> 'recall_by_depth' as recall_by_depth,
-      to_jsonb(result) -> 'r_precision' as r_precision
-    from bench.result as result
-    where result.run_id = ${runId}
-  `.execute(site);
+  const rows = await site
+    .selectFrom("bench.result")
+    .select(["brief_id", "pipeline", "recall_by_depth", "r_precision"])
+    .where("run_id", "=", runId)
+    .execute();
   return {
-    findings: run.findings === null ? null : z.array(Finding).min(1).max(4).parse(run.findings),
+    findings: run.findings === null ? null : Findings.parse(run.findings),
     recallByDepth: rows.flatMap((row) =>
       row.recall_by_depth === null
         ? []
         : [{ briefId: row.brief_id, pipeline: row.pipeline, recallByDepth: RecallByDepth.parse(row.recall_by_depth) }],
     ),
-    rPrecision: rows.flatMap((row) => {
-      const value = Share.nullable().parse(row.r_precision);
-      return value === null ? [] : [{ briefId: row.brief_id, pipeline: row.pipeline, rPrecision: value }];
-    }),
-    batchPipelines: z.array(z.string()).nullable().parse(run.batch_pipelines) ?? [],
+    rPrecision: rows.flatMap((row) => (row.r_precision === null ? [] : [{ briefId: row.brief_id, pipeline: row.pipeline, rPrecision: Share.parse(row.r_precision) }])),
+    batchPipelines: z.object({ batchPipelines: z.array(z.string()).default([]) }).parse(run.settings).batchPipelines,
   };
 }
 

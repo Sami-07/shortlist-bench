@@ -112,8 +112,11 @@ interface BenchTables {
     // A funnel search's SearchDetail and the scorer's CriteriaTruth (src/lib/search-detail.ts).
     detail: ColumnType<unknown, string | null | undefined, never>;
     criteria_truth: ColumnType<unknown, string | null | undefined, never>;
-    // Recall in the top 100 by how many people the check reviewed (recallByDepth in src/lib/bench.ts).
-    recall_by_depth: ColumnType<unknown, string | null | undefined, never>;
+    // Recall in the top 100 by how many people the check reviewed, and both reviews' scores, on the
+    // Haiku full funnel's rows (src/lib/bench-complete.ts).
+    recall_by_depth: ColumnType<unknown, string | null | undefined, string | null>;
+    // Precision in the top R, R the answer key's size; null when the key holds more than the 100 stored.
+    r_precision: ColumnType<number | null, number | null | undefined, never>;
   };
   // One stored example search for the Search page, in the shape of StoredExample (src/lib/examples.ts).
   "bench.example": { brief_id: string; position: number; example: ColumnType<unknown, string, never> };
@@ -1199,6 +1202,13 @@ export const migrations: Record<string, Migration> = {
       // note's text: chunk_search's index holds profiles too. Building it locks visible.chunk against
       // writes, though not reads, until the commit, so it comes last.
       await sql`create index chunk_note_words on visible.chunk using gin (to_tsvector('english', body)) where kind = 'note'`.execute(db);
+    },
+  },
+  // Each result's R-precision (rPrecision in src/lib/results.ts). Rows saved before this hold null.
+  // The site's login reads it through its grant on the whole table.
+  "0016_r_precision": {
+    async up(db) {
+      await sql`alter table bench.result add column r_precision double precision`.execute(db);
     },
   },
 };

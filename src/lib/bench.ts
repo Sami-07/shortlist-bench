@@ -10,7 +10,8 @@ import { REVIEWS, type Review } from "./full-funnel";
 import { FUNNEL_SETTINGS, FunnelSettings } from "./funnel";
 import { PARSE_EFFORT, PARSE_MODEL, type QueryParser } from "./funnel-criteria";
 import { isFullFunnel, isPipelineName, pipelineLabel, search, type FullFunnelName, type PipelineName } from "./pipelines";
-import { CriteriaTruth, SearchDetail, type CheckedPerson } from "./search-detail";
+import { Findings, rPrecision, type Finding } from "./results";
+import { CriteriaTruth, SearchDetail } from "./search-detail";
 import { PROVIDER_CAP_USD, ProviderCall, usd } from "./spend";
 import type { Voyage } from "./voyage";
 
@@ -56,6 +57,12 @@ const RunSettings = z.object({
   // check, and the pipelines whose model calls went through the batch API.
   modelComparison: z.tuple([z.string(), z.string()]).optional(),
   batchPipelines: z.array(z.string()).optional(),
+  // Saved by pnpm bench:complete (src/lib/bench-complete.ts): how deep the Haiku check read every
+  // brief, through the batch API, and what those batch checks cost in all.
+  reviewSweep: z.object({ depth: z.number(), api: z.literal("batch"), costUsd: z.number() }).optional(),
+  // Also saved by it: each full funnel's agreement with the hidden facts over the first 50 people of
+  // every brief, the same people for both models, so the two are compared like for like.
+  modelAgreement: z.record(z.string(), z.object({ agree: z.number(), scored: z.number(), falsePass: z.number(), falseFail: z.number() })).optional(),
   // The chunks and embeddings the run searched, as dataHash gives them. Older runs have none.
   data: z.string().nullable().default(null),
   // When the run was carried on after it stopped, once for each time.
@@ -65,31 +72,6 @@ const RunSettings = z.object({
   lostRequests: z.number().default(0),
 });
 export type RunSettings = z.infer<typeof RunSettings>;
-
-// Recall in the top 100 had the full funnel's check stopped after each 10 people, from those it
-// checked in order and its final ranking: the people it passed come first, then everyone else in
-// the funnel's order, which is the checked people in order and then the unchecked as ranked. The
-// sweep goes only as deep as every search of the run is sure to review, so each brief has the same
-// depths; adaptiveReviewed is how many this search reviewed, when its review can stop early. Null
-// when every search may stop before 20 people, too few for a sweep.
-export function recallByDepth(
-  checked: CheckedPerson[],
-  ranking: number[],
-  answerKey: number[],
-  review: Review,
-): { points: { reviewed: number; recall: number }[]; adaptiveReviewed: number | null } | null {
-  const sure = Math.min(review.depth, review.pageSize * review.emptyPages);
-  if (sure < 20) return null;
-  const checkedIds = new Set(checked.map((person) => person.personId));
-  const funnelOrder = [...checked.map((person) => person.personId), ...ranking.filter((id) => !checkedIds.has(id))];
-  const points = [];
-  for (let reviewed = 10; reviewed <= sure; reviewed += 10) {
-    const passed = new Set(checked.slice(0, reviewed).filter((person) => person.passesMustHaves).map((person) => person.personId));
-    const ranked = [...funnelOrder.filter((id) => passed.has(id)), ...funnelOrder.filter((id) => !passed.has(id))];
-    points.push({ reviewed, recall: recallAt(100, ranked, answerKey) });
-  }
-  return { points, adaptiveReviewed: review.pageSize < review.depth ? checked.length : null };
-}
 
 // people limits the run to those people, such as the 200-person sample; null runs the whole firm.
 // review is how the full funnels' criteria check reads each ranking, the adaptive review when left out.
@@ -366,8 +348,9 @@ async function runSearches({ owner, pipeline, voyage, parse, checkers, hidden }:
             // Parsed on the way in, so only the shape the site reads is ever stored.
             detail: result.detail ? JSON.stringify(SearchDetail.parse(result.detail)) : null,
             criteria_truth: truth ? JSON.stringify(CriteriaTruth.parse(truth)) : null,
-            // Swept on the Haiku full funnel only, the one the Results page charts.
-            recall_by_depth: JSON.stringify(name === "full_funnel_haiku" && result.detail && review ? recallByDepth(result.detail.checked, ranking, key, review) : null),
+            r_precision: rPrecision(ranking, key),
+            // The Haiku full funnel's recall by review depth is saved by pnpm bench:complete, once
+            // the people past where its review stopped have been checked too.
           })
           .execute();
         const tokens = result.usage.calls.reduce((sum, call) => sum + call.inputTokens + call.outputTokens, 0);
@@ -436,13 +419,24 @@ function checkSummary(detail: SearchDetail, truth: CriteriaTruth): string {
   );
 }
 
-// Makes this run the one the site shows. The database also enforces both rules: at most one
-// published run, and only a finished run can be published.
-export async function publishRun(owner: Kysely<Database>, runId: number): Promise<void> {
+// Makes this run the one the site shows, with the findings written about it when given. The
+// database also enforces both rules: at most one published run, and only a finished run can be
+// published. A test run whose Haiku full funnel reviewed adaptively is published only once pnpm
+// bench:complete has added what the pages read beside the live searches.
+export async function publishRun(owner: Kysely<Database>, runId: number, findings?: Finding[]): Promise<void> {
   await owner.transaction().execute(async (trx) => {
-    const run = await trx.selectFrom("bench.run").select("status").where("id", "=", runId).executeTakeFirst();
+    const run = await trx.selectFrom("bench.run").select(["status", "settings"]).where("id", "=", runId).executeTakeFirst();
     if (!run) throw new Error(`Run ${runId} does not exist`);
     if (run.status !== "finished") throw new Error(`Run ${runId} is ${run.status}, not finished, so it cannot be published`);
+    const settings = RunSettings.parse(run.settings);
+    const adaptive = settings.criteriaCheck?.pageSize !== undefined && settings.criteriaCheck.pageSize < settings.criteriaCheck.depth;
+    if (settings.briefs.some((brief) => brief.set === "test") && settings.pipelines.includes("full_funnel_haiku") && adaptive && !settings.reviewSweep) {
+      throw new Error(
+        `Run ${runId} lacks its second step: the batch checks past adaptive review and Sonnet's. ` +
+          `See what they cost with pnpm bench:complete ${runId} --plan --budget D, run them without --plan, then publish`,
+      );
+    }
+    if (findings) await trx.updateTable("bench.run").set({ findings: JSON.stringify(Findings.parse(findings)) }).where("id", "=", runId).execute();
     await trx.updateTable("bench.run").set({ published: false }).where("published", "=", true).execute();
     await trx.updateTable("bench.run").set({ published: true }).where("id", "=", runId).execute();
   });

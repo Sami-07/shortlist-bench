@@ -364,11 +364,9 @@ describe("readRunExtras", () => {
     }
   });
 
-  // No migration has added r_precision yet: the run that first stores it brings its column.
   it("reads findings, the sweep with both reviews and R-precision once a run saves them in the columns the page expects", async () => {
     const { owner, site, close } = await openTestDatabases();
     try {
-      await sql`alter table bench.result add column r_precision double precision`.execute(owner);
       const id = await insertRun(owner, { batchPipelines: ["funnel_b"] });
       const findings = [{ title: "A finding", body: "What it means." }];
       const sweep = {
@@ -403,13 +401,16 @@ describe("readRunExtras", () => {
     }
   });
 
-  it("refuses a sweep stored in the shape from before both reviews were kept", async () => {
+  it("shows what a run saved before both reviews were kept has: its points, and neither review", async () => {
     const { owner, site, close } = await openTestDatabases();
     try {
       const id = await insertRun(owner);
       const old = { points: [{ reviewed: 10, recall: 0.5 }, { reviewed: 20, recall: 1 }], adaptiveReviewed: 20 };
       await sql`update bench.result set recall_by_depth = ${JSON.stringify(old)}::jsonb`.execute(owner);
-      await expect(readRunExtras(site, id)).rejects.toThrow();
+
+      expect((await readRunExtras(site, id)).recallByDepth).toEqual([
+        { briefId: "T1", pipeline: "keyword", recallByDepth: { points: old.points, fixed: null, adaptive: null } },
+      ]);
     } finally {
       await close();
     }
