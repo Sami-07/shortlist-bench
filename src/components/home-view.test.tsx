@@ -164,7 +164,7 @@ describe("the home page", () => {
     expect(shown).toContain(
       "One example search “customer success leaders at PE-backed companies with $10-50M revenue” One of the people it found is Elif Zhang. " +
         "Their profile VP Customer Success at Tidebeck Spark That is a public company with over $500M revenue, so the profile does not fit. " +
-        "A recruiter's note “She is now VP Customer Success at Umber Digital” Note, 3 Sep 2026",
+        "A recruiter's note “She is now VP Customer Success at Umber Digital” Note, 3 Sept 2026",
     );
   });
 
