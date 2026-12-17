@@ -3,7 +3,8 @@ import type { PipelineDatabase } from "./db";
 import type { ProviderCall } from "./spend";
 import type { Voyage } from "./voyage";
 
-// Vector, Hybrid and the reranker, shared by those pipelines and the funnel.
+// Vector, Hybrid and the reranker for the pipelines of those names; the funnel's notes lane uses
+// Vector. The funnel does not rerank.
 
 // A chunk counts as matching a query in Vector when its cosine similarity is at least this, the
 // way a chunk matches in Keyword when it shares a word: each matching chunk past a person's best

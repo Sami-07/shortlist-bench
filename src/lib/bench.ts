@@ -110,6 +110,8 @@ const BENCH_LOCK = 51_840;
 // Searched once by each pipeline, untimed, before a run's searches. It is not a brief, so no
 // brief's own pages are read into memory for it.
 export const WARM_UP_QUERY = "an experienced leader open to a new role";
+// A full funnel's warm-up checks one person.
+export const WARM_UP_REVIEW: Review = { pageSize: 1, emptyPages: 1, depth: 1 };
 
 // Runs every brief through every pipeline and saves the scored run. Pipelines search with their
 // own connection; the answer keys are read and the scores written with the owner's. A run limited
@@ -206,12 +208,12 @@ function criteriaCheckSettings(pipelines: PipelineName[], { checkers, hidden }: 
   return { criteriaCheck: { ...review, pipelines: models } };
 }
 
-// Runs saved before the review had pages checked the top depth people at once.
-const savedReview = (check: NonNullable<RunSettings["criteriaCheck"]>): Review => ({
-  pageSize: check.pageSize ?? check.depth,
-  emptyPages: check.emptyPages ?? 1,
-  depth: check.depth,
-});
+// The review a run saved. Only runs saved before the review had pages lack its page size and page
+// count, and they ran at an older commit, so this code never carries one on.
+function savedReview({ pageSize, emptyPages, depth }: NonNullable<RunSettings["criteriaCheck"]>): Review {
+  if (pageSize === undefined || emptyPages === undefined) throw new Error("The run was saved before the criteria check read in pages: start a new run");
+  return { pageSize, emptyPages, depth };
+}
 
 export async function readRun(owner: Kysely<Database>, runId: number): Promise<{ status: string; settings: RunSettings } | null> {
   const run = await owner.selectFrom("bench.run").select(["status", "settings"]).where("id", "=", runId).executeTakeFirst();
@@ -310,7 +312,7 @@ async function runSearches({ owner, pipeline, voyage, parse, checkers, hidden }:
     // instructions, as a running service would have them, for a fraction of a cent.
     let warmUpCost = 0;
     for (const name of pipelines) {
-      const warmUp = { pipeline: name, query: WARM_UP_QUERY, limit: DEPTH, review: { pageSize: 1, emptyPages: 1, depth: 1 }, ...(people === null ? {} : { people }) };
+      const warmUp = { pipeline: name, query: WARM_UP_QUERY, limit: DEPTH, review: WARM_UP_REVIEW, ...(people === null ? {} : { people }) };
       const result = await search(pipeline, warmUp, { voyage, parse, checkers });
       warmUpCost += result.usage.costUsd;
     }

@@ -1077,7 +1077,8 @@ const migrations: Record<string, Migration> = {
     },
   },
   // What the Results page reads beside the scores: a run's findings, and on each Haiku full funnel
-  // result, its recall in the top 100 by how many people its check reviewed. Null where there are none.
+  // result, its recall in the top 100 by how many people its check reviewed. pnpm bench stores a
+  // JSON null, not SQL null, on the other results; rows saved before this hold SQL null.
   "0013_review_depth": {
     async up(db) {
       await sql`alter table bench.run add column findings jsonb`.execute(db);
