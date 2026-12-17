@@ -4,7 +4,7 @@ import type { WorkedExample } from "@/lib/worked-example";
 
 const years = (start: number, end: number | null, now: string) => `${start} to ${end ?? now}`;
 
-// One person followed from the hidden facts to the answer key, in four steps side by side on a
+// One person followed from the hidden facts to the answer key, in four steps, two by two on a
 // wide screen and one under another on a phone.
 export function WorkedExampleView({ example }: { example: WorkedExample }) {
   const { person, seats, workHistory, note, brief } = example;
@@ -16,13 +16,13 @@ export function WorkedExampleView({ example }: { example: WorkedExample }) {
   const shownSeat = seats.find((seat) => seat.company === lastRow.company && seat.startYear === lastRow.startYear);
 
   return (
-    <ol className="mt-8 grid gap-4 lg:grid-cols-4">
+    <ol className="mt-8 grid gap-4 md:grid-cols-2">
       <Step number={1} title="Hidden fact">
         <p>Made in code from the seed. {firstName}&apos;s seats:</p>
         <ul className="mt-2 space-y-1.5">
           {seats.map((seat) => (
             <li key={`${seat.company} ${seat.startYear}`} className={seat === newest ? "font-medium text-foreground" : ""}>
-              {seat.level} {seat.function}, {seat.company} ({seat.industry}), {years(seat.startYear, seat.endYear, "now")}
+              {seat.level}, {seat.function}: {seat.company} ({seat.industry}), {years(seat.startYear, seat.endYear, "now")}
             </li>
           ))}
         </ul>
@@ -43,8 +43,9 @@ export function WorkedExampleView({ example }: { example: WorkedExample }) {
       </Step>
       <Step number={3} title="Note">
         <p>
-          The plan gave this {note.kind === "call" ? "call summary" : "note"} of {formatDate(note.writtenOn)} one fact,{" "}
-          <code className="text-xs">{note.facts.join(", ")}</code>, and DeepSeek wrote it:
+          The plan gave this {note.kind === "call" ? "call summary" : "note"} of {formatDate(note.writtenOn)} the facts{" "}
+          <code className="text-xs">{note.facts.join(", ")}</code> (seat {seats.length} is the newest), and DeepSeek wrote
+          it:
         </p>
         <blockquote className="mt-2 border-l-2 border-primary/40 pl-3 whitespace-pre-line wrap-break-word">{note.chunk}</blockquote>
         <p className="mt-2">The first line is the chunk&apos;s context line, added in code.</p>

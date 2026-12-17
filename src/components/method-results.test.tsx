@@ -57,7 +57,7 @@ describe("the worked example", () => {
     const example = WorkedExample.parse(stored);
     const html = renderToStaticMarkup(<WorkedExampleView example={example} />);
     const newest = example.seats.at(-1);
-    expect(html).toContain(`${newest?.level} ${newest?.function}, ${newest?.company}`);
+    expect(html).toContain(`${newest?.level}, ${newest?.function}: ${newest?.company}`);
     expect(html).toContain(`one of the ${example.answerKeySize} people in its answer key`);
     expect(html).toContain("The profile is stale");
   });

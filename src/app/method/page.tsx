@@ -112,10 +112,10 @@ export default function MethodPage() {
           searches, all from one seed: person N is the same at every firm size. The visible record is messy on purpose:
         </p>
         <ul className="mt-4 max-w-2xl list-disc space-y-1 pl-5 leading-7 text-muted-foreground">
-          <li>{percent(TITLE_VARIANT_RATE)} of titles are written another way (&ldquo;Head of Engineering&rdquo;, &ldquo;VP, Eng&rdquo;).</li>
+          <li>About {percent(TITLE_VARIANT_RATE)} of titles are written another way (&ldquo;Head of Engineering&rdquo;, &ldquo;VP, Eng&rdquo;).</li>
           <li>About 15% of profiles are stale: the person&apos;s newest job is missing, and only a note tells of it.</li>
           <li>
-            Company records lack the funding stage for {percent(MISSING_STAGE_RATE)} of companies that have one, the
+            Company records lack the funding stage for about {percent(MISSING_STAGE_RATE)} of companies that have one, the
             ownership for {percent(MISSING_OWNERSHIP_RATE)} and the revenue for {percent(MISSING_REVENUE_RATE)}.
           </li>
         </ul>
@@ -231,7 +231,8 @@ export default function MethodPage() {
           </Step>
           <Step term="Hybrid + rerank">
             Hybrid&apos;s top {RERANK_DEPTH}, reordered by {RERANK_MODEL} reading each person&apos;s whole visible record.
-            Reordering inside the top {RERANK_DEPTH} cannot change recall there; it can only move people up.
+            Reordering inside the top {RERANK_DEPTH} cannot change recall there; it can only change who is in the top
+            10 and 30.
           </Step>
           <Step term="Funnel retrieval">
             {modelName(PARSE_MODEL)} reads the sentence into criteria. Two lanes then run side by side: a structured lane
@@ -370,9 +371,13 @@ export default function MethodPage() {
 
       <Section entry={section("models")}>
         <Lead>
-          The notes were written by {modelName(NOTES_MODEL)}; every judgement of them, and of people, was made by
-          Claude, a different model family, so no model marks its own writing.
+          The notes were written by {modelName(NOTES_MODEL)}. The models that judge people against a search, and the
+          spot check of the notes, are Claude, a different family, so they never judge their own model&apos;s writing.
         </Lead>
+        <p className="mt-4 max-w-2xl leading-7 text-muted-foreground">
+          Only the blind reading of each note, a check on the writer before a note is kept, uses the writer&apos;s own
+          model.
+        </p>
         <TableBox label="Which model did what">
           <table className="w-full min-w-[32rem] text-left text-sm">
             <caption className="sr-only">The model behind each job</caption>
@@ -409,9 +414,9 @@ export default function MethodPage() {
       </Section>
 
       <Section entry={section("logging")}>
-        <Lead>Live searches are logged.</Lead>
+        <Lead>Every live search is logged, with its query.</Lead>
         <p className="mt-4 max-w-2xl leading-7 text-muted-foreground">
-          Each search on the <Link href="/search" className="text-primary underline-offset-4 hover:underline">Search page</Link>{" "}
+          A search on the <Link href="/search" className="text-primary underline-offset-4 hover:underline">Search page</Link>{" "}
           records the access link&apos;s label, the query, the time, how it ended, its latency and its cost. Nothing else
           about the visitor, such as an IP address, is stored.
         </p>
@@ -457,9 +462,9 @@ function Contents({ entries }: { entries: Entry[] }) {
       <h2 id="contents-heading" className="text-sm font-medium">
         On this page
       </h2>
-      <ol className="mt-3 grid gap-x-8 gap-y-1.5 text-sm sm:grid-cols-2 lg:grid-cols-3">
+      <ol className="mt-3 gap-x-8 text-sm sm:columns-2 lg:columns-3">
         {entries.map((entry) => (
-          <li key={entry.id}>
+          <li key={entry.id} className="py-0.5 break-inside-avoid">
             <a href={`#${entry.id}`} className="text-muted-foreground hover:text-primary">
               {entry.title}
             </a>
@@ -516,7 +521,7 @@ function Box({ title, note, children }: { title: string; note: string; children:
 
 function Figure({ value, label }: { value: string; label: string }) {
   return (
-    <div className="flex flex-col-reverse gap-1">
+    <div className="flex flex-col-reverse justify-end gap-1">
       <dt className="text-sm leading-5 text-muted-foreground">{label}</dt>
       <dd className="text-2xl font-semibold tracking-tight tabular-nums sm:text-3xl">{value}</dd>
     </div>
