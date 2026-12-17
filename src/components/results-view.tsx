@@ -1,10 +1,10 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { AnimatedNumber } from "@/components/animated-number";
 import { PipelineDiagram } from "@/components/pipeline-diagram";
 import { QualityCostChart } from "@/components/quality-cost-chart";
 import { ReviewDepthChart } from "@/components/review-depth-chart";
 import { formatDate, formatLatency, formatUsd } from "@/lib/format";
-import { formatPercent, type PipelineSummary, type ResultsView as View } from "@/lib/results";
+import { formatPercent, type Comparison, type PipelineSummary, type ResultsView as View } from "@/lib/results";
 
 // The size the full benchmark is planned at. A published run on a smaller firm says so.
 const FULL_FIRM_PEOPLE = 20_000;
@@ -16,22 +16,28 @@ const briefsName = (set: View["set"]) => (set === "test" ? "test briefs" : "prac
 // hold is left out entirely.
 export function ResultsView({ view }: { view: View }) {
   const briefWord = briefsName(view.set);
+  const familySizes = [...new Set(view.families.map((family) => family.briefs))];
+  const largestFamily = Math.max(...familySizes);
+  const familySize = `${familySizes.length === 1 ? "" : "at most "}${largestFamily} ${largestFamily === 1 ? "brief" : "briefs"} each`;
   return (
     <>
       <RunFigures view={view} />
       <RunCaveats view={view} />
+
+      {view.findings && <Findings findings={view.findings} />}
 
       <Section title="Quality against cost per search">
         <p className="max-w-2xl leading-7 text-muted-foreground">
           Each dot is one pipeline, averaged over the {view.briefs.length} {briefWord}. Higher is better; further
           left is cheaper. The cost axis is logarithmic: each step is ten times the last.
         </p>
+        <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
+          The baselines were barely tuned; the funnel was tuned on ten practice briefs, the dev set.
+        </p>
         <div className="mt-8">
           <QualityCostChart pipelines={view.pipelines} />
         </div>
       </Section>
-
-      {view.findings && <Findings findings={view.findings} />}
 
       <Section title="The pipelines">
         <p className="max-w-2xl leading-7 text-muted-foreground">
@@ -47,15 +53,18 @@ export function ResultsView({ view }: { view: View }) {
         <PipelineTable view={view} />
       </Section>
 
+      <Section title="Four comparisons fixed before the test">
+        <Comparisons view={view} />
+      </Section>
+
       <Section title="Results by type of search">
         <p className="max-w-2xl leading-7 text-muted-foreground">
           The briefs fall into families, each built to trip up a different way of searching. Each cell gives recall
-          in the top 100, then precision in the top 10.
+          in the top 100, then precision in the top 10. These scores are descriptive only: {familySize} are
+          too few for an interval.
         </p>
         <FamilyTable view={view} />
       </Section>
-
-      {view.comparison && <ModelComparison comparison={view.comparison} />}
 
       {view.reviewDepth && (
         <Section title="Recall by review depth">
@@ -176,11 +185,18 @@ function TableScroller({ label, children }: { label: string; children: ReactNode
   );
 }
 
+const REVIEW_WORDS: Record<NonNullable<PipelineSummary["review"]>, string> = {
+  adaptive: "Adaptive review, the main one",
+  fixed: "Fixed review of the first 50",
+};
+
 function PipelineTable({ view }: { view: View }) {
+  const depth = view.reviewDepth;
+  const rPrecision = (share: number | null) => (share === null ? "—" : formatPercent(share));
   return (
     <>
       <TableScroller label="Results by pipeline">
-        <table className="w-full min-w-[40rem] text-left text-sm">
+        <table className="w-full min-w-[46rem] text-left text-sm">
           <caption className="sr-only">Scores, latency and cost per pipeline</caption>
           <thead className="border-b text-muted-foreground">
             <tr>
@@ -188,6 +204,7 @@ function PipelineTable({ view }: { view: View }) {
               <th scope="col" className={headCell}>Recall in top 100</th>
               <th scope="col" className={headCell}>Precision in top 10</th>
               <th scope="col" className={headCell}>Precision in top 30</th>
+              <th scope="col" className={`${headCell} whitespace-nowrap`}>R-precision</th>
               <th scope="col" className={headCell}>Median latency</th>
               <th scope="col" className={headCell}>95th percentile latency</th>
               <th scope="col" className="py-3 text-right font-medium">Cost per search</th>
@@ -195,15 +212,40 @@ function PipelineTable({ view }: { view: View }) {
           </thead>
           <tbody className="tabular-nums">
             {view.pipelines.map((pipeline) => (
-              <tr key={pipeline.pipeline} className="border-b">
-                <th scope="row" className={`${firstCell} font-medium`}>{pipeline.label}</th>
-                <td className={cell}>{formatPercent(pipeline.recallAt100)}</td>
-                <td className={cell}>{formatPercent(pipeline.precisionAt10)}</td>
-                <td className={cell}>{formatPercent(pipeline.precisionAt30)}</td>
-                <td className={cell}>{formatLatency(pipeline.medianLatencyMs)}</td>
-                <td className={cell}>{formatLatency(pipeline.p95LatencyMs)}</td>
-                <td className="py-3 text-right">{formatUsd(pipeline.costUsd)}</td>
-              </tr>
+              <Fragment key={pipeline.pipeline}>
+                <tr className="border-b">
+                  <th scope="row" className={`${firstCell} font-medium`}>
+                    {pipeline.label}
+                    {pipeline.review && (
+                      <span className="block text-xs font-normal text-muted-foreground">{REVIEW_WORDS[pipeline.review]}</span>
+                    )}
+                  </th>
+                  <td className={cell}>{formatPercent(pipeline.recallAt100)}</td>
+                  <td className={cell}>{formatPercent(pipeline.precisionAt10)}</td>
+                  <td className={cell}>{formatPercent(pipeline.precisionAt30)}</td>
+                  <td className={cell}>{rPrecision(pipeline.rPrecision)}</td>
+                  <td className={cell}>{formatLatency(pipeline.medianLatencyMs)}</td>
+                  <td className={cell}>{formatLatency(pipeline.p95LatencyMs)}</td>
+                  <td className="py-3 text-right">{formatUsd(pipeline.costUsd)}</td>
+                </tr>
+                {/* The fixed review is scored on the same searches as the adaptive one, so it
+                    gets its own row only when the adaptive review made the pipeline's list. */}
+                {pipeline.pipeline === depth?.pipeline && pipeline.review === "adaptive" && depth.fixed && (
+                  <tr className="border-b">
+                    <th scope="row" className={`${firstCell} font-medium`}>
+                      {pipeline.label}
+                      <span className="block text-xs font-normal text-muted-foreground">{REVIEW_WORDS.fixed}, as live search runs</span>
+                    </th>
+                    <td className={cell}>{formatPercent(depth.fixed.recallAt100)}</td>
+                    <td className={cell}>{formatPercent(depth.fixed.precisionAt10)}</td>
+                    <td className={cell}>{formatPercent(depth.fixed.precisionAt30)}</td>
+                    <td className={cell}>{rPrecision(depth.fixed.rPrecision)}</td>
+                    <td className={cell}>—</td>
+                    <td className={cell}>—</td>
+                    <td className="py-3 text-right">—</td>
+                  </tr>
+                )}
+              </Fragment>
             ))}
           </tbody>
         </table>
@@ -216,6 +258,24 @@ function PipelineTable({ view }: { view: View }) {
           of the first 10 or 30 results, the share who truly match. A brief with fewer true matches than that cannot
           reach 100%.
         </Definition>
+        <Definition term="R-precision">
+          precision in the top R, where R is how many people truly match the brief, so a brief with few matches can
+          still reach 100%.
+          {view.keysOverStoredDepth.length > 0
+            ? ` A dash means it cannot be known: ${view.keysOverStoredDepth.join(", ")} ` +
+              `${view.keysOverStoredDepth.length === 1 ? "has" : "have"} more than 100 true matches, ` +
+              "and only each search's top 100 is stored."
+            : view.pipelines.some((pipeline) => pipeline.rPrecision === null) && " A dash means the run did not store it."}
+        </Definition>
+        {view.pipelines.some((pipeline) => pipeline.review !== null) && (
+          <Definition term="Review">
+            how many people the LLM check reads. The adaptive review reads on until pages of people stop yielding
+            matches; the fixed review reads the first 50.
+            {depth?.adaptive &&
+              depth.fixed &&
+              " The fixed review's row is scored on the first 50 people of the same searches, so it has no latency or cost of its own."}
+          </Definition>
+        )}
         <Definition term="Latency">
           end to end for one search on the machine that ran the benchmark, including its round trip to the database.
           It leaves out time we spend pacing requests to a provider&apos;s rate limit, waiting after requests the
@@ -286,43 +346,72 @@ function FamilyTable({ view }: { view: View }) {
   );
 }
 
-function ModelComparison({ comparison }: { comparison: NonNullable<View["comparison"]> }) {
-  const [first, second] = comparison;
-  const rows = [
-    { name: "Recall in top 100", show: (summary: PipelineSummary) => formatPercent(summary.recallAt100) },
-    { name: "Precision in top 10", show: (summary: PipelineSummary) => formatPercent(summary.precisionAt10) },
-    { name: "Precision in top 30", show: (summary: PipelineSummary) => formatPercent(summary.precisionAt30) },
-    { name: "Median latency", show: (summary: PipelineSummary) => formatLatency(summary.medianLatencyMs) },
-    { name: "Cost per search", show: (summary: PipelineSummary) => formatUsd(summary.costUsd) },
-  ];
+// A share's difference in percentage points, signed so a gap reads the right way round.
+function formatPoints(share: number): string {
+  const points = Math.round(share * 1000) / 10;
+  return `${points > 0 ? "+" : points < 0 ? "−" : ""}${Math.abs(points).toFixed(1)} points`;
+}
+
+function Comparisons({ view }: { view: View }) {
+  const withoutInterval = view.comparisons.some((comparison) => "interval" in comparison && comparison.interval === null);
   return (
-    <Section title="Same pipeline, two models">
+    <>
       <p className="max-w-2xl leading-7 text-muted-foreground">
-        {first.label} and {second.label} are the same pipeline except for the model that checks each person against
-        the brief, so the differences below come from the model alone.
+        On each brief we take the first score minus the second. The gap is the average of those differences, and its
+        range is a 98.75% interval from a paired t-test over the briefs, wide enough that all four ranges hold together
+        95% of the time. These four were fixed in the test plan before the test briefs were run; no other pair is
+        tested.
       </p>
-      <TableScroller label="Same pipeline, two models">
-        <table className="w-full max-w-xl text-left text-sm">
-          <caption className="sr-only">{first.label} against {second.label}</caption>
-          <thead className="border-b text-muted-foreground">
-            <tr>
-              <th scope="col" className="py-3 pr-4 font-medium">Measure</th>
-              <th scope="col" className={headCell}>{first.label}</th>
-              <th scope="col" className="py-3 text-right font-medium">{second.label}</th>
-            </tr>
-          </thead>
-          <tbody className="tabular-nums">
-            {rows.map((row) => (
-              <tr key={row.name} className="border-b">
-                <th scope="row" className="py-3 pr-4 font-medium">{row.name}</th>
-                <td className={cell}>{row.show(first)}</td>
-                <td className="py-3 text-right">{row.show(second)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </TableScroller>
-    </Section>
+      <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
+        A gap is settled when its whole range lies on one side of zero. The briefs come in six families, each written
+        to one pattern, so they are not fully independent of each other.
+        {withoutInterval && " A range is made only for a run of the 30 test briefs."}
+      </p>
+      {/* A list rather than a table, so on a phone each gap sits under its comparison instead of
+          off the side of the screen. */}
+      <div className="mt-8 hidden grid-cols-[1fr_7rem_13rem_6rem] gap-4 border-b pb-3 text-sm font-medium text-muted-foreground sm:grid">
+        <p>Comparison</p>
+        <p className="text-right">Gap</p>
+        <p className="text-right">98.75% range</p>
+        <p className="text-right">Settled?</p>
+      </div>
+      <ol className="mt-8 divide-y border-y text-sm sm:mt-0 sm:border-t-0">
+        {view.comparisons.map((comparison) => (
+          <li key={comparison.title} className="grid gap-1 py-4 tabular-nums sm:grid-cols-[1fr_7rem_13rem_6rem] sm:gap-4">
+            <div>
+              <p className="font-medium">{comparison.title}</p>
+              <p className="text-xs leading-5 text-muted-foreground">
+                On {comparison.metric}. {comparison.question}
+              </p>
+            </div>
+            <ComparisonFigures comparison={comparison} />
+          </li>
+        ))}
+      </ol>
+    </>
+  );
+}
+
+function ComparisonFigures({ comparison }: { comparison: Comparison }) {
+  if ("missing" in comparison) {
+    return <p className="text-muted-foreground sm:col-span-3 sm:text-right">Left out. {comparison.missing}</p>;
+  }
+  const { interval } = comparison;
+  return (
+    <>
+      <p className="sm:text-right">
+        <span className="text-muted-foreground sm:sr-only">Gap: </span>
+        {formatPoints(comparison.meanDifference)}
+      </p>
+      <p className="sm:text-right">
+        <span className="text-muted-foreground sm:sr-only">98.75% range: </span>
+        {interval ? `${formatPoints(interval.low)} to ${formatPoints(interval.high)}` : "Not made"}
+      </p>
+      <p className="sm:text-right">
+        <span className="text-muted-foreground sm:sr-only">Settled? </span>
+        {interval === null ? "—" : interval.settled ? <span className="font-medium">Settled</span> : "Not settled"}
+      </p>
+    </>
   );
 }
 

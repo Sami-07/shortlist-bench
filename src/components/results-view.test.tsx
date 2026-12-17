@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { PublishedRun } from "@/lib/bench";
-import { shapeResults, type RunExtras } from "@/lib/results";
+import { shapeResults, type ReviewScores, type RunExtras } from "@/lib/results";
 import { ResultsView } from "./results-view";
 import { ReviewDepthChart } from "./review-depth-chart";
 
@@ -37,7 +37,14 @@ function runOf(pipelines: string[], people: number[] | null = null): PublishedRu
   };
 }
 
-const noExtras: RunExtras = { findings: null, recallByDepth: [], modelComparison: null, batchPipelines: [] };
+const noExtras: RunExtras = { findings: null, recallByDepth: [], rPrecision: [], batchPipelines: [] };
+const scores = (reviewed: number, recallAt100: number): ReviewScores => ({
+  reviewed,
+  recallAt100,
+  precisionAt10: 0.5,
+  precisionAt30: 0.4,
+  rPrecision: 0.6,
+});
 
 const render = (run: PublishedRun, extras: RunExtras) =>
   renderToStaticMarkup(<ResultsView view={shapeResults(run, extras)} />);
@@ -49,41 +56,74 @@ describe("the Results page", () => {
       "Quality against cost per search",
       "The pipelines",
       "Results by pipeline",
+      "Four comparisons fixed before the test",
       "Results by type of search",
       "The briefs",
     ]);
   });
 
-  it("adds the findings, the two-model comparison and recall by review depth once the run has them", () => {
-    const html = render(runOf(["keyword", "funnel_a", "funnel_b"]), {
+  it("puts the findings first and adds recall by review depth, saying which review each row uses", () => {
+    const html = render(runOf(["keyword", "full_funnel_haiku", "full_funnel_sonnet"]), {
+      ...noExtras,
       findings: [{ title: "Notes matter", body: "Searching notes finds people whose profile is stale." }],
       recallByDepth: [
         {
           briefId: "T1",
-          pipeline: "funnel_a",
+          pipeline: "full_funnel_haiku",
           recallByDepth: {
             points: [
               { reviewed: 10, recall: 0.5 },
               { reviewed: 50, recall: 0.9 },
             ],
-            adaptiveReviewed: 30,
+            fixed: scores(50, 0.9),
+            adaptive: scores(30, 0.7),
           },
         },
       ],
-      modelComparison: ["funnel_a", "funnel_b"],
-      batchPipelines: [],
     });
     expect(headings(html)).toEqual([
-      "Quality against cost per search",
       "What we found",
+      "Quality against cost per search",
       "The pipelines",
       "Results by pipeline",
+      "Four comparisons fixed before the test",
       "Results by type of search",
-      "Same pipeline, two models",
       "Recall by review depth",
       "The briefs",
     ]);
-    expect(html).toContain("reviewed 30 people per");
+    expect(html).toContain("The baselines were barely tuned; the funnel was tuned on ten practice briefs");
+    expect(html).toContain("descriptive only: 1 brief each");
+    // Haiku's row is its adaptive review, followed by its fixed review; Sonnet's is the fixed one.
+    const reviewRows = [...html.matchAll(/<th scope="row"[^>]*>([^<]*)<span[^>]*>(Adaptive review[^<]*|Fixed review[^<]*)<\/span><\/th>/g)];
+    expect(reviewRows.map((row) => [row[1], row[2]])).toEqual([
+      ["Full funnel (Haiku)", "Adaptive review, the main one"],
+      ["Full funnel (Haiku)", "Fixed review of the first 50, as live search runs"],
+      ["Full funnel (Sonnet)", "Fixed review of the first 50"],
+    ]);
+    expect(html).toContain("Adaptive review, the main one, which stops when pages of people stop yielding matches: 30 people");
+    expect(html).toContain("Fixed review, which live search runs: the first 50 people, 50 per search");
+  });
+
+  it("explains a dash for R-precision: a key larger than the 100 people stored, or a run that did not store it", () => {
+    const run = runOf(["keyword"]);
+    const large = { ...run, results: run.results.map((result) => ({ ...result, answerKeySize: 140 })) };
+    expect(render(large, noExtras)).toContain("T1 has more than 100 true matches, and only each search&#x27;s top 100 is stored.");
+    expect(render(run, noExtras)).toContain("A dash means the run did not store it.");
+  });
+
+  it("shows each comparison's gap, range and whether it is settled, or why it is left out", () => {
+    const briefs = Array.from({ length: 30 }, (_, i) => ({ id: `T${i + 1}`, set: "test" as const, family: 1, sentence: "A brief" }));
+    const run = runOf(["funnel", "hybrid"]);
+    const results = briefs.flatMap((b, i) =>
+      ["funnel", "hybrid"].map((pipeline) => ({ ...run.results[0], briefId: b.id, pipeline, recallAt100: pipeline === "funnel" ? 0.6 + (i % 2) / 10 : 0.5 })),
+    );
+    const html = render({ ...run, settings: { ...run.settings, pipelines: ["funnel", "hybrid"], briefs }, results }, noExtras);
+    const figures = [...html.matchAll(/Funnel retrieval against Hybrid<\/p>.*?<\/div>(.*?)<\/li>/g)].map((row) =>
+      [...(row[1] ?? "").matchAll(/<p[^>]*><span[^>]*>[^<]*<\/span>(?:<span[^>]*>)?([^<]*)/g)].map((figure) => figure[1]),
+    );
+    // scipy 1.14: ttest_rel(funnel, hybrid).confidence_interval(0.9875) is (0.1253, 0.1747).
+    expect(figures).toEqual([["+15.0 points", "+12.5 points to +17.5 points", "Settled"]]);
+    expect(html).toContain("Left out. The run stores no R-precision for Full funnel (Haiku), adaptive review on brief T1.");
   });
 
   it("still draws the page for a run naming a pipeline this site has no diagram stages for", () => {
@@ -93,17 +133,13 @@ describe("the Results page", () => {
   });
 
   it("shows latency as not measured, never as a number, for a pipeline run through the batch API", () => {
-    const html = render(runOf(["funnel_a", "funnel_b"]), {
-      ...noExtras,
-      modelComparison: ["funnel_a", "funnel_b"],
-      batchPipelines: ["funnel_b"],
-    });
+    const html = render(runOf(["funnel_a", "funnel_b"]), { ...noExtras, batchPipelines: ["funnel_b"] });
     const rowCells = (rowName: string) =>
       [...html.matchAll(new RegExp(`<th scope="row"[^>]*>${rowName}</th>(.*?)</tr>`, "g"))].map((row) =>
         [...(row[1] ?? "").matchAll(/<td[^>]*>(.*?)<\/td>/g)].map((cell) => cell[1]),
       );
-    expect(rowCells("funnel_b")[0]?.slice(3, 5)).toEqual(["Not measured", "Not measured"]);
-    expect(rowCells("Median latency")).toEqual([["900 ms", "Not measured"]]);
+    expect(rowCells("funnel_a")[0]?.slice(4, 6)).toEqual(["900 ms", "900 ms"]);
+    expect(rowCells("funnel_b")[0]?.slice(4, 6)).toEqual(["Not measured", "Not measured"]);
     expect(html).toContain("only live calls are timed");
   });
 
@@ -122,13 +158,15 @@ describe("the review-depth chart", () => {
     const html = renderToStaticMarkup(
       <ReviewDepthChart
         depth={{
+          pipeline: "keyword",
           label: "Keyword",
           briefs: 1,
           points: [
             { reviewed: 10, recall: 0.5 },
             { reviewed: 500, recall: 0.9 },
           ],
-          adaptiveReviewed: 620,
+          fixed: scores(50, 0.5),
+          adaptive: scores(620, 0.9),
         }}
       />,
     );
