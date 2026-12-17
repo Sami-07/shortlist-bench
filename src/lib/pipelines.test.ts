@@ -119,6 +119,45 @@ describe("pipelines", () => {
     expect(result.people[1]?.score).toBeCloseTo(1.0, 2);
   });
 
+  it("Vector ranks people as scoring every chunk with its full embedding would, though it scores only the nearest 6,000 so", async () => {
+    // 1,600 people with 4 chunks each, and random embeddings, so 400 chunks are never scored in full.
+    await sql`select setseed(0.42)`.execute(owner);
+    await sql`insert into visible.person (id, name, headline, location) select id, 'Person ' || id, 'Headline', 'Berlin' from generate_series(1, 1600) as id`.execute(owner);
+    await sql`
+      insert into visible.chunk (person_id, kind, note_seq, body)
+      select person, 'note', seq, 'Note ' || seq || ' on person ' || person from generate_series(1, 1600) as person, generate_series(1, 4) as seq`.execute(owner);
+    await sql`
+      insert into visible.chunk_embedding (body_hash, embedding)
+      select chunk.body_hash, (select array_agg(random() - 0.5) from generate_series(1, 512) where chunk.chunk_id > 0)::real[]::extensions.halfvec
+      from visible.chunk_search as chunk`.execute(owner);
+    const query = sql`(select array_agg(random() - 0.5) from generate_series(1, 512))::real[]::extensions.halfvec`;
+    const queryEmbedding = (await sql<{ embedding: string }>`select ${query}::text as embedding`.execute(owner)).rows[0]?.embedding;
+    // Today's Vector before migration 0015: every chunk scored with its full embedding.
+    const everyChunk = (people: number[] | null) =>
+      sql<{ person_id: number; score: number }>`
+        with scored as (
+          select chunk.person_id, 1 - (embedding.embedding operator(extensions.<=>) ${queryEmbedding}::extensions.halfvec) as similarity
+          from visible.chunk_search as chunk
+          join visible.chunk_embedding as embedding on embedding.body_hash = chunk.body_hash
+          where ${people}::integer[] is null or chunk.person_id = any(${people}::integer[])
+        )
+        select person_id, max(similarity)::float8 * (1 + 0.1 * greatest(count(*) filter (where similarity >= 0.05) - 1, 0))::float8 as score
+        from scored
+        group by person_id
+        order by score desc, person_id
+        limit 200`.execute(owner);
+    const vector = (people: number[] | null) =>
+      sql<{ person_id: number; score: number }>`
+        select * from visible.vector_people(${queryEmbedding}::extensions.halfvec, 0.05, ${people}::integer[], 200)`.execute(pipeline);
+
+    for (const people of [null, Array.from({ length: 400 }, (_, i) => 3 * i + 1)]) {
+      const expected = (await everyChunk(people)).rows;
+      const found = (await vector(people)).rows;
+      expect(found.map((row) => row.person_id)).toEqual(expected.map((row) => row.person_id));
+      found.forEach((row, i) => expect(row.score).toBeCloseTo(expected[i]?.score ?? 0, 9));
+    }
+  });
+
   it("searches a person's notes as they stand after the notes are stored again", async () => {
     await writeFirm(owner, fixture, BRIEFS);
     await addRelocationNote();

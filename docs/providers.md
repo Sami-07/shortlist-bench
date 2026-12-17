@@ -342,6 +342,29 @@ query, 1.1 seconds for a rerank and 1.8 seconds for the funnel's Haiku parse.
 HNSW index on them, at an estimated 110 to 130 MB, would take the database from 320 MB to about 430 to 450 MB of the
 free 500, and it would make the results approximate. It is not worth it at this size.
 
+**Vector reads the signs of each embedding first (migration `0015_lighter_search`, measured 2026-12-17).** Once the
+firm was full, Vector took 5 to 8 seconds when the database had been idle and 1.3 seconds at best. It read all 94 MB
+of `chunk_embedding` on every search, and Postgres 17 reads a table larger than a quarter of `shared_buffers` (224 MB on
+the free plan, so 56 MB) through a ring of 256 kB of buffers, so none of it stayed in memory. `visible.embedding_sign`
+now keeps the sign of each of an embedding's 512 numbers (`binary_quantize`, the rule Voyage uses for its own binary
+embeddings), 11 MB with a 5.6 MB key, filled by triggers on `chunk_embedding`. Vector reads it whole, picks the 6,000
+chunks whose signs differ least from the query's (each difference weighed by the size of the query's number there),
+and scores those with their full embedding, which it reaches through the primary key, so they stay in memory.
+
+Measured on a local copy of the visible tables (PGlite, Postgres 19 with pgvector 0.8.7, `shared_buffers` 224 MB),
+Vector at depth 500, counting 8 kB blocks; "exact" compares the top people with the old Vector on the 10 dev briefs
+and on 120 query-like vectors made from them (sums of two briefs, and briefs with noise):
+
+| Vector | Added storage | Read, idle database | Read, warm | Time, warm (local) | Top 200 kept (dev / other) | Top 500 kept |
+| --- | --- | --- | --- | --- | --- | --- |
+| Before: every embedding | 0 | 100 MB | 93 MB on Postgres 17 (ring) | 0.6 to 0.7 s | 100% | 100% |
+| Plain sign distance, 5,000 scored in full | 17 MB | about 55 MB | 0 | 0.1 s | 99.7% / 97.8% | 97.3% / 94.1% |
+| **Weighed sign distance, 6,000 scored in full** | **17 MB** | **60 MB, 4 MB by the 5th search** | **0** | **0.2 to 0.3 s** | **100% / 99.9%** | **99.8% / 99.3%** |
+
+Recall in the top 100 is the same as before for every dev family. Vectors cut to 256 dimensions were not tried:
+Voyage's documentation describes cutting Matryoshka embeddings for `voyage-4-large`, not for `voyage-4`. An HNSW index
+(about 110 to 130 MB) would not fit under the 430 MB this project keeps to.
+
 ## Supabase
 
 Sources: [pricing](https://supabase.com/pricing),

@@ -1,8 +1,9 @@
 import { PGlite } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite-pgvector";
 import { Kysely, PGliteDialect, sql } from "kysely";
+import { Migrator } from "kysely/migration";
 import { describe, expect, it } from "vitest";
-import { migrateToLatest, type Database } from "./db";
+import { migrateToLatest, migrations, type Database } from "./db";
 import { PROVIDER_CAP_USD } from "./spend";
 import { openTestDatabases } from "./test-database";
 
@@ -203,10 +204,31 @@ describe("database permissions", () => {
 
     expect(rows).toEqual([
       { name: "fill_chunk_search", definer: false },
+      { name: "fill_embedding_sign", definer: false },
       { name: "hybrid_people", definer: false },
       { name: "keyword_people", definer: false },
       { name: "vector_people", definer: false },
     ]);
     await close();
+  });
+
+  it("gives every embedding stored before migration 0015 its signs, and every one stored after", async () => {
+    const pglite = await PGlite.create({ extensions: { vector } });
+    const db = new Kysely<Database>({ dialect: new PGliteDialect({ pglite }) });
+    const before = Object.fromEntries(Object.entries(migrations).filter(([name]) => name < "0015"));
+    const { error } = await new Migrator({ db, provider: { getMigrations: async () => before } }).migrateToLatest();
+    if (error) throw new Error("Migrating to 0014 failed", { cause: error });
+    const embedding = (first: number) => `[${[first, ...new Array<number>(511).fill(-1)].join(",")}]`;
+    await db.insertInto("visible.chunk_embedding").values({ body_hash: Buffer.alloc(32, 1), embedding: embedding(1) }).execute();
+
+    await migrateToLatest(db);
+    await db.insertInto("visible.chunk_embedding").values({ body_hash: Buffer.alloc(32, 2), embedding: embedding(-1) }).execute();
+
+    const signs = await db.selectFrom("visible.embedding_sign").select([sql<string>`encode(body_hash, 'hex')`.as("hash"), sql<string>`signs::text`.as("signs")]).orderBy("body_hash").execute();
+    expect(signs).toEqual([
+      { hash: "01".repeat(32), signs: `1${"0".repeat(511)}` },
+      { hash: "02".repeat(32), signs: "0".repeat(512) },
+    ]);
+    await db.destroy();
   });
 });

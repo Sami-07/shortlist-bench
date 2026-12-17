@@ -81,6 +81,8 @@ interface VisibleTables {
   "visible.chunk_embedding": { body_hash: Buffer; embedding: string };
   // Kept in step with visible.chunk by triggers (migration 0008); words is the text vector.
   "visible.chunk_search": { chunk_id: number; person_id: number; body_hash: Buffer; words: string };
+  // Kept in step with visible.chunk_embedding by triggers (migration 0015); signs is a bit string.
+  "visible.embedding_sign": { body_hash: Buffer; signs: string };
 }
 
 interface BenchTables {
@@ -271,7 +273,7 @@ export function liveDatabase(): Kysely<LiveDatabase> {
   return live;
 }
 
-const migrations: Record<string, Migration> = {
+export const migrations: Record<string, Migration> = {
   "0001_spend": {
     async up(db) {
       // Each row is one paid call. Until the call returns, cost_usd is null and the row counts
@@ -1091,6 +1093,113 @@ const migrations: Record<string, Migration> = {
     async up(db) {
       await sql`create table bench.judge_check (judge text primary key, result jsonb not null)`.execute(db);
       await sql`grant select on bench.judge_check to bench_site`.execute(db);
+    },
+  },
+  // Vector read all 94 MB of embeddings on every search. Postgres reads a table larger than a
+  // quarter of shared_buffers through a small ring of buffers, so on the free plan none of it
+  // stayed in memory and every search read it from disk. visible.embedding_sign keeps the sign of
+  // each of an embedding's 512 numbers, the way Voyage makes its own binary embeddings: 11 MB,
+  // which stays in memory. Vector reads it whole to pick the nearest chunks, then scores only
+  // those with their full embedding, which it reaches through an index and so keeps in memory too.
+  // docs/providers.md has the measurements.
+  "0015_lighter_search": {
+    async up(db) {
+      await sql`set local lock_timeout = '5s'`.execute(db);
+      await sql`
+        create table visible.embedding_sign (
+          body_hash bytea primary key references visible.chunk_embedding on delete cascade,
+          signs bit(512) not null
+        )`.execute(db);
+      await sql`grant select on visible.embedding_sign to bench_pipeline`.execute(db);
+      // 0002 revoked execute from everyone on functions this login creates, pgvector's included:
+      // Vector takes the query's signs and reads the query's numbers as an array.
+      await sql`grant execute on function extensions.binary_quantize(extensions.halfvec) to bench_pipeline`.execute(db);
+      await sql`grant execute on function extensions.halfvec_to_float4(extensions.halfvec, integer, boolean) to bench_pipeline`.execute(db);
+
+      // The embed step only ever inserts embeddings, and deletes those no chunk holds, which the
+      // foreign key carries over. An update is kept in step too.
+      await sql`
+        create function visible.fill_embedding_sign() returns trigger
+        language plpgsql as $$
+        begin
+          insert into visible.embedding_sign (body_hash, signs)
+          select stored.body_hash, extensions.binary_quantize(stored.embedding)
+          from stored
+          on conflict (body_hash) do update set signs = excluded.signs;
+          return null;
+        end
+        $$`.execute(db);
+      await sql`
+        create trigger embedding_sign_on_insert after insert on visible.chunk_embedding
+        referencing new table as stored
+        for each statement execute function visible.fill_embedding_sign()`.execute(db);
+      await sql`
+        create trigger embedding_sign_on_update after update on visible.chunk_embedding
+        referencing new table as stored
+        for each statement execute function visible.fill_embedding_sign()`.execute(db);
+
+      // Creating the triggers locked visible.chunk_embedding against writes, though not reads,
+      // until this migration commits, so no embedding can be stored between this fill and them.
+      await sql`
+        insert into visible.embedding_sign (body_hash, signs)
+        select body_hash, extensions.binary_quantize(embedding) from visible.chunk_embedding`.execute(db);
+      await sql`analyze visible.embedding_sign`.execute(db);
+
+      // The same people and scores as before, but only the 6,000 chunks nearest by their signs are
+      // scored with their full embedding. Nearest means the fewest signs that differ from the
+      // query's, each one weighed by how large the query's number is there, in 16 steps of its
+      // largest: bit_count adds up one bit of that step at a time. On the 10 dev briefs this kept
+      // every one of the top 200 people and 99.8% of the top 500; on 120 queries made from them,
+      // 99.9% and 99.3%.
+      await sql`
+        create or replace function visible.vector_people(
+          query_embedding extensions.halfvec(512), match_similarity double precision, people integer[], max_people integer
+        )
+        returns table (person_id integer, score double precision)
+        language sql stable as $$
+          with step as (
+            select dimension, coalesce(least(15, floor(abs(value) / nullif(max(abs(value)) over (), 0) * 16)), 0)::integer as step
+            from unnest(query_embedding::real[]) with ordinality as query(value, dimension)
+          ),
+          query as (
+            select extensions.binary_quantize(query_embedding) as signs,
+              string_agg((step & 1)::text, '' order by dimension)::bit(512) as step_1,
+              string_agg(((step >> 1) & 1)::text, '' order by dimension)::bit(512) as step_2,
+              string_agg(((step >> 2) & 1)::text, '' order by dimension)::bit(512) as step_4,
+              string_agg(((step >> 3) & 1)::text, '' order by dimension)::bit(512) as step_8
+            from step
+          ),
+          nearest as materialized (
+            select sign.body_hash
+            from visible.embedding_sign as sign
+            cross join query
+            cross join lateral (select sign.signs # query.signs as differ) as differ
+            where people is null
+              or sign.body_hash in (select chunk.body_hash from visible.chunk_search as chunk where chunk.person_id = any(people))
+            order by bit_count(query.step_1 & differ.differ) + 2 * bit_count(query.step_2 & differ.differ)
+              + 4 * bit_count(query.step_4 & differ.differ) + 8 * bit_count(query.step_8 & differ.differ)
+            limit 6000
+          ),
+          similarity as materialized (
+            select embedding.body_hash,
+              1 - (embedding.embedding operator(extensions.<=>) query_embedding) as similarity
+            from nearest
+            join visible.chunk_embedding as embedding on embedding.body_hash = nearest.body_hash
+          ),
+          scored as (
+            select chunk.person_id, similarity.similarity
+            from visible.chunk_search as chunk
+            join similarity on similarity.body_hash = chunk.body_hash
+            where people is null or chunk.person_id = any(people)
+          )
+          select scored.person_id,
+            max(scored.similarity)::float8
+              * (1 + 0.1 * greatest(count(*) filter (where scored.similarity >= match_similarity) - 1, 0))::float8 as score
+          from scored
+          group by scored.person_id
+          order by score desc, scored.person_id
+          limit max_people
+        $$`.execute(db);
     },
   },
 };
