@@ -1200,6 +1200,13 @@ export const migrations: Record<string, Migration> = {
           order by score desc, scored.person_id
           limit max_people
         $$`.execute(db);
+
+      // The funnel's structured lane reads a job out of a note that names a company. Through
+      // chunk_search it found every chunk naming the company, profiles too, then read every note's
+      // text to keep the notes: 60 to 110 MB from disk. This index holds notes alone, and matching
+      // every word of the name in it needs no second look at the text. Building it locks
+      // visible.chunk against writes, though not reads, until the commit, so it comes last.
+      await sql`create index chunk_note_words on visible.chunk using gin (to_tsvector('english', body)) where kind = 'note'`.execute(db);
     },
   },
 };

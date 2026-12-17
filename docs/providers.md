@@ -365,6 +365,14 @@ Recall in the top 100 is the same as before for every dev family. Vectors cut to
 Voyage's documentation describes cutting Matryoshka embeddings for `voyage-4-large`, not for `voyage-4`. An HNSW index
 (about 110 to 130 MB) would not fit under the 430 MB this project keeps to.
 
+**Notes that name a company (same migration).** The funnel's structured lane reads a job out of a note that names a
+company its work history lacks. Found through `chunk_search`'s text index with the name as a phrase, that matched
+profiles too, and joining to `visible.chunk` to keep notes read every note's text: 59 to 107 MB from an idle database
+on the local copy, for companies of one industry up to every company. `chunk_note_words`, a text index over notes alone
+(10 MB), finds the notes holding every word of the name (`plainto_tsquery`), which it can answer without reading the
+text again, before `position()` checks the exact name as before: the same rows for every company, 9 to 40 MB read
+once and none after, and 3 to 5 times faster.
+
 ## Supabase
 
 Sources: [pricing](https://supabase.com/pricing),
