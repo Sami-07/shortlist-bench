@@ -62,6 +62,11 @@ API at half price:
      model's agreement with the hidden facts on the first 50 people of each brief. The run keeps its own `commit`;
      `reviewSweep.commit` is the second step's.
 
+   With `--without-sonnet` it skips Sonnet: no Sonnet rows, `modelAgreement` for Haiku alone, and `sonnetLeftOut: true`
+   in the settings, so publishing takes the run as whole and the pages leave Sonnet and comparison 4 out instead of
+   showing them missing. A completion that has sent Sonnet's batches refuses `--without-sonnet`; one begun without it
+   and run again with Sonnet collects Haiku's batches by their ids and pays for none twice.
+
    `--plan` spends nothing: it prints, from the run's own records and the mean tokens of its live Haiku checks, how many
    checks each part makes, what they should cost and the most they could, and refuses when what is left under the
    job's budget (ledger job `bench-complete-<run id>`) or Anthropic's cap cannot cover them. Sonnet's estimate is the
