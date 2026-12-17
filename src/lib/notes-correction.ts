@@ -120,7 +120,7 @@ function correctionLine(problem: string, problems: string[], input: NotesInput):
       return [`In note ${seq}, the ${kind} at ${planned.company} read back with ${off.join(" and ") || rest}: give it as its wording instruction says, so that a careful reader takes it in exactly one way.`];
     }
   }
-  if (kind === "relocation" || kind in PLANNED_AS) {
+  if (kind === "relocation" || Object.hasOwn(PLANNED_AS, kind)) {
     if (factsOf(seq).some((fact) => fact.kind === PLANNED_AS[kind] && fact.say === "indirect")) {
       return [`${note} reads as giving a ${kind} other than the one its facts give: convey it as its wording instruction says, so that a careful reader takes it in exactly one way.`];
     }
