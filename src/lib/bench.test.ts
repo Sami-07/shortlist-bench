@@ -83,7 +83,8 @@ describe("tallyAccepted", () => {
       { checked: [person(5, true), person(6, false)], answerKey: [5] },
       { checked: [], answerKey: [1] },
     ]);
-    expect(totals).toEqual({ searches: 3, searchesNoneWrong: 2, accepted: 5, acceptedWrongly: 2, rightRead: 5, rightTurnedDown: 2 });
+    // The first search is half right and the second all right; the third accepted nobody, so it has no share.
+    expect(totals).toEqual({ searches: 3, searchesNoneWrong: 2, accepted: 5, acceptedWrongly: 2, rightRead: 5, rightTurnedDown: 2, averageRightShare: 0.75 });
   });
 });
 
@@ -613,7 +614,7 @@ describe("the benchmark harness", () => {
     expect(published?.id).toBe(runId);
     expect((await readRunExtras(site, runId)).findings).toEqual([finding]);
     expect(published?.settings.accepted).toEqual({
-      totals: { full_funnel_haiku: { searches: 1, searchesNoneWrong: 0, accepted: 2, acceptedWrongly: 1, rightRead: 1, rightTurnedDown: 0 } },
+      totals: { full_funnel_haiku: { searches: 1, searchesNoneWrong: 0, accepted: 2, acceptedWrongly: 1, rightRead: 1, rightTurnedDown: 0, averageRightShare: 0.5 } },
       reasons: { pipeline: "full_funnel_haiku", reasons: [reason] },
     });
     expect(published?.settings.reviewSweep).toEqual({ depth: 300, api: "batch", costUsd: 0.5, commit: "def456" });

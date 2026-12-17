@@ -117,6 +117,7 @@ everyone the check read, past the first 100 too (`detail.checked`):
 - `accepted`: people who pass every must-have (`passesMustHaves`);
 - `acceptedWrongly`: those of them not in the search's answer key;
 - `searchesNoneWrong`: searches with no one accepted wrongly, out of `searches`;
+- `averageRightShare`: the share of accepted people who were right, search by search, then averaged;
 - `rightRead`: answer-key people the check read;
 - `rightTurnedDown`: those of them it did not accept, a refused, cut-off or failed check included.
 

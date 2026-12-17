@@ -509,6 +509,7 @@ export const WHOLE_RUN = { briefs: BRIEFS.filter((brief) => brief.set === "test"
 // answer-key people it read, and who of them it did not accept, a failed check included.
 export function tallyAccepted(searches: { checked: CheckedPerson[]; answerKey: number[] }[]): AcceptedTotals {
   const totals = { searches: searches.length, searchesNoneWrong: 0, accepted: 0, acceptedWrongly: 0, rightRead: 0, rightTurnedDown: 0 };
+  const rightShares: number[] = [];
   for (const { checked, answerKey } of searches) {
     const key = new Set(answerKey);
     const accepted = checked.filter((person) => person.passesMustHaves);
@@ -517,10 +518,12 @@ export function tallyAccepted(searches: { checked: CheckedPerson[]; answerKey: n
     totals.accepted += accepted.length;
     totals.acceptedWrongly += wrongly;
     if (wrongly === 0) totals.searchesNoneWrong += 1;
+    if (accepted.length > 0) rightShares.push(1 - wrongly / accepted.length);
     totals.rightRead += right.length;
     totals.rightTurnedDown += right.filter((person) => !person.passesMustHaves).length;
   }
-  return totals;
+  const averageRightShare = rightShares.length === 0 ? null : rightShares.reduce((sum, share) => sum + share, 0) / rightShares.length;
+  return { ...totals, averageRightShare };
 }
 
 // Whether a search's must-haves, applied to every person's hidden facts, pick exactly the answer

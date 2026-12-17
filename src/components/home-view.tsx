@@ -85,11 +85,12 @@ export function HomeView({ view, examples }: { view: View; examples: StoredExamp
           {/* The cause rests on the reasons written after reading this run's wrong matches. */}
           {wrong && wrong.acceptedWrongly > 0 && (
             <Point status={null}>
-              Of everyone it accepted, {formatPercent(1 - wrong.acceptedWrongly / wrong.accepted)} were right. In{" "}
-              {wrong.searchesNoneWrong} of the {wrong.searches} searches, it did not accept a single wrong person. Most
-              of the wrong ones came from one search, &ldquo;ran marketing at a healthtech company&rdquo;: it counted
-              marketing directors too, while our answer list counts only VPs and above. A next step is to ask the
-              recruiter which they mean before searching.
+              {typeof wrong.averageRightShare === "number" &&
+                `In an average search, ${formatPercent(wrong.averageRightShare)} of the people it accepted were right. `}
+              Counting everyone from all {wrong.searches} searches together, it was{" "}
+              {formatPercent(1 - wrong.acceptedWrongly / wrong.accepted)}. One search pulled that down, &ldquo;ran marketing
+              at a healthtech company&rdquo;: it also accepted marketing directors, while our answer list counts only VPs
+              and above. A next step is to ask the recruiter which they mean before searching.
             </Point>
           )}
           {depthVerdict && (

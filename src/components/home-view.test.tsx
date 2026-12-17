@@ -139,13 +139,13 @@ describe("the home page", () => {
 
   it("says how many of everyone the AI check accepted were right, only when the run was published with the reasons", () => {
     const { run, extras } = runOf(unsettledCheck);
-    const totals = { searches: 30, searchesNoneWrong: 17, accepted: 1291, acceptedWrongly: 286, rightRead: 1034, rightTurnedDown: 29 };
+    const totals = { searches: 30, searchesNoneWrong: 17, accepted: 1291, acceptedWrongly: 286, rightRead: 1034, rightTurnedDown: 29, averageRightShare: 0.8995 };
     const reasons = { pipeline: "full_funnel_haiku", reasons: [{ what: "Vague words.", people: 286, next: "Show how the sentence was read." }] };
     const withAccepted = { ...run, settings: { ...run.settings, accepted: { totals: { full_funnel_haiku: totals }, reasons } } };
     const shown = text(renderToStaticMarkup(<HomeView view={shapeResults(withAccepted, extras)} examples={[]} />));
 
-    expect(shown).toContain("Of everyone it accepted, 78% were right. In 17 of the 30 searches, it did not accept a single wrong person.");
-    expect(render(unsettledCheck)).not.toContain("Of everyone it accepted");
+    expect(shown).toContain("In an average search, 90% of the people it accepted were right. Counting everyone from all 30 searches together, it was 78%.");
+    expect(render(unsettledCheck)).not.toContain("of the people it accepted were right");
   });
 
   it("claims nothing clear for a run too small for a range", () => {

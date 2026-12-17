@@ -31,6 +31,9 @@ const AcceptedTotals = z.strictObject({
   acceptedWrongly: count,
   rightRead: count,
   rightTurnedDown: count,
+  // The share of accepted people who were right, worked out search by search and then averaged, over
+  // the searches that accepted anyone. Absent from a run published before it was counted.
+  averageRightShare: z.number().min(0).max(1).nullable().optional(),
 });
 export type AcceptedTotals = z.infer<typeof AcceptedTotals>;
 // Why one full funnel's check accepted the wrong people, written by hand from reading the run: what
