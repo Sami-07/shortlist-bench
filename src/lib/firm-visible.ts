@@ -62,9 +62,9 @@ export const MISSING_REVENUE_RATE = 0.25;
 export const TITLE_VARIANT_RATE = 0.5;
 // A profile is stale when the person's newest seat is missing from it. A recent move is far more
 // likely to be missing, so the chance is high for a seat started since STALE_RECENT_FROM.
-const STALE_RECENT_RATE = 0.34;
-const STALE_OLDER_RATE = 0.03;
-const STALE_RECENT_FROM = FIRM_YEAR - 2;
+export const STALE_RECENT_RATE = 0.34;
+export const STALE_OLDER_RATE = 0.03;
+export const STALE_RECENT_FROM = FIRM_YEAR - 2;
 // Draws of a surname before giving up on finding a full name that is not a famous person's.
 const MAX_NAME_DRAWS = 20;
 

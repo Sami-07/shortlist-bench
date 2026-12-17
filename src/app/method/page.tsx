@@ -9,13 +9,23 @@ import { DEPTH } from "@/lib/bench";
 import { BRIEFS } from "@/lib/briefs";
 import { CHECK_SETTINGS } from "@/lib/criteria-check";
 import { siteDatabase } from "@/lib/db";
-import { COMPANY_COUNT, FULL_SIZE, SEARCH_COUNT } from "@/lib/firm";
-import { MISSING_OWNERSHIP_RATE, MISSING_REVENUE_RATE, MISSING_STAGE_RATE, TITLE_VARIANT_RATE } from "@/lib/firm-visible";
+import { FIRM_YEAR } from "@/lib/facts";
+import { COMPANY_COUNT, FULL_SIZE, PLANT_MATCH_RATE, PLANT_RATE, SEARCH_COUNT } from "@/lib/firm";
+import {
+  MISSING_OWNERSHIP_RATE,
+  MISSING_REVENUE_RATE,
+  MISSING_STAGE_RATE,
+  STALE_OLDER_RATE,
+  STALE_RECENT_FROM,
+  STALE_RECENT_RATE,
+  TITLE_VARIANT_RATE,
+} from "@/lib/firm-visible";
 import { formatDate } from "@/lib/format";
 import { CHECK_DEPTH } from "@/lib/full-funnel";
 import { FUNNEL_SETTINGS } from "@/lib/funnel";
 import { PARSE_EFFORT, PARSE_MODEL } from "@/lib/funnel-criteria";
 import { MATCH_SIMILARITY } from "@/lib/hybrid";
+import { JUDGE_HIVE_THINKING } from "@/lib/judge-hive";
 import { loadMethodData } from "@/lib/method";
 import { NOTES_MODEL } from "@/lib/notes-hive";
 import { SPOT_CHECK_MODEL } from "@/lib/notes-spot-check";
@@ -85,11 +95,10 @@ export default function MethodPage() {
 
       <Section entry={section("data")}>
         <Lead>
-          The generator makes the truth first, in code, with no model. A messy visible record is then written from it,
-          and the pipelines may read only that.
+          The generator makes the truth first, in code, with no model, then writes the messy visible record from it.
         </Lead>
         <div className="mt-8 grid gap-3 text-sm leading-6 sm:grid-cols-[1fr_auto_1fr] sm:items-stretch">
-          <Box title="Hidden facts" note="Read only by the answer-key builder and the scorer">
+          <Box title="Hidden facts" note="Never read by a pipeline">
             Every seat each person has held (function, level, company, years), where they live and would move, how open
             they are to a move, their expected pay, the seat they want next, and each candidacy in the firm&apos;s past
             searches. For each company: industry, funding stage, ownership, revenue, head count, headquarters.
@@ -109,7 +118,11 @@ export default function MethodPage() {
         </p>
         <ul className="mt-4 max-w-2xl list-disc space-y-1 pl-5 leading-7 text-muted-foreground">
           <li>About {formatPercent(TITLE_VARIANT_RATE)} of titles are written another way (&ldquo;Head of Engineering&rdquo;, &ldquo;VP, Eng&rdquo;).</li>
-          <li>About 15% of profiles are stale: the person&apos;s newest job is missing, and only a note tells of it.</li>
+          <li>
+            A profile is stale, its newest job missing and told only in a note, for {formatPercent(STALE_RECENT_RATE)} of
+            people whose newest job began in {STALE_RECENT_FROM} or later and {formatPercent(STALE_OLDER_RATE)} of others
+            with more than one job.
+          </li>
           <li>
             Company records lack the funding stage for about {formatPercent(MISSING_STAGE_RATE)} of companies that have one, the
             ownership for {formatPercent(MISSING_OWNERSHIP_RATE)} and the revenue for {formatPercent(MISSING_REVENUE_RATE)}.
@@ -134,14 +147,14 @@ export default function MethodPage() {
           round.
         </p>
         <dl className="mt-6 grid max-w-3xl gap-4 border-y py-6 sm:grid-cols-3">
-          <Figure value="126 of 130" label="planted errors the checks caught, on 174 hand-labelled notes" />
+          <Figure value="126 of 130" label="errors the checks caught, 96 the writer made and 34 planted, on 174 notes labelled during the build" />
           <Figure value="1 of 44" label="good notes the checks rejected, on the same set" />
           <Figure value="0 of 62" label="notes Claude Haiku flagged, of a random 500, that contradict a hidden fact" />
         </dl>
         <p className="mt-4 max-w-2xl leading-7 text-muted-foreground">
-          That last figure is the leak check. Claude Haiku, a different model family from the writer, read a random 500
-          notes and flagged 62. All 62 were read one by one during the build: none contradicts a fact, and 2 (0.4% of the
-          500) hint at something the plan did not give. After that, two rules were added and 111 people&apos;s notes were
+          That last figure is the leak check, by a different model family from the writer. An LLM reviewer read the 62
+          flagged notes during the build, not the author: none contradicts a fact, and 2 (0.4% of the 500) hint at
+          something the plan did not give. The 500 were drawn before two rules were added and 111 people&apos;s notes were
           written again.
         </p>
       </Section>
@@ -152,8 +165,7 @@ export default function MethodPage() {
           rule selects, so it is code, not anyone&apos;s judgement.
         </Lead>
         <p className="mt-4 max-w-2xl leading-7 text-muted-foreground">
-          The {BRIEFS.length} briefs were drafted with an LLM and reviewed by the author. The match rules and the answer
-          keys are code. A second matcher, written only from the approved wording of each brief, matched all{" "}
+          The {BRIEFS.length} briefs were drafted with an LLM and reviewed by the author. A second matcher, written only from the approved wording of each brief, matched all{" "}
           {BRIEFS.length} answer keys person by person. Each family is built to break a different way of searching:
         </p>
         <ScrollBox label="Briefs by family">
@@ -179,13 +191,28 @@ export default function MethodPage() {
             </tbody>
           </table>
         </ScrollBox>
+        <p className="mt-6 max-w-2xl leading-7 text-muted-foreground">
+          Matches are planted. {formatPercent(PLANT_RATE)} of people, never one a past search placed, are drawn again and
+          again until they fit one brief: {formatPercent(PLANT_MATCH_RATE)} as a match, the rest as a near-miss that
+          breaks exactly one of its conditions. The rule still decides the answer key, which holds 12 to 78 people per
+          brief.
+        </p>
         <h3 className="mt-8 font-semibold">Readings stated openly</h3>
         <ul className="mt-2 max-w-2xl list-disc space-y-1 pl-5 leading-7 text-muted-foreground">
-          <li>A time window means overlap: a seat from 2021 to 2024 matches &ldquo;between 2019 and 2022&rdquo;.</li>
-          <li>&ldquo;VP&rdquo; means VP exactly, not SVP.</li>
-          <li>&ldquo;From PE-backed companies&rdquo; means the current employer.</li>
+          <li>
+            A time window means overlap: a seat from 2021 to 2024 matches &ldquo;between 2019 and 2022&rdquo;, as does one
+            ending in 2019. A current seat runs to {FIRM_YEAR}.
+          </li>
           <li>A past-seat brief also counts someone who still holds that seat.</li>
-          <li>A seat that ends in the first year of the window counts.</li>
+          <li>
+            &ldquo;VP&rdquo; means VP exactly, not SVP. &ldquo;Leader&rdquo; means VP, SVP or C-level, and &ldquo;head
+            of&rdquo; VP or SVP.
+          </li>
+          <li>People &ldquo;from&rdquo; a kind of company are those whose current employer is that kind.</li>
+          <li>
+            Reaching a past-search stage counts any later stage too, and &ldquo;not placed&rdquo; means not placed in that
+            same search.
+          </li>
           <li>
             Each company has one funding stage and one owner for all time, so &ldquo;a Series B fintech in 2019&rdquo; means
             a fintech that is Series B in the data.
@@ -196,19 +223,21 @@ export default function MethodPage() {
 
       <Section entry={section("example")}>
         <Lead>
-          {example.person.name} is in the answer key because of a hidden fact. The profile does not show it; one note
-          does.
+          {example.person.name}, fictional like everyone here, is in the answer key because of a hidden fact. The profile
+          does not show it; one note does.
         </Lead>
         <WorkedExampleView example={example} />
-        <p className="mt-4 text-sm text-muted-foreground">
-          Taken from the database on {formatDate(example.madeAt)}, from dev brief {example.brief.id}.
+        <p className="mt-4 max-w-2xl text-sm leading-6 text-muted-foreground">
+          A snapshot of the database on {formatDate(example.madeAt)}, from dev brief {example.brief.id}. This person&apos;s
+          case is one of those that led the funnel to read jobs from notes, so the funnel finding them is no surprise.
         </p>
       </Section>
 
       <Section entry={section("pipelines")}>
         <Lead>
-          Each pipeline takes the recruiter&apos;s sentence and returns {DEPTH} ranked people. Later pipelines build on
-          earlier ones, so a gain can be traced to the step that made it.
+          Each pipeline takes the recruiter&apos;s sentence and returns up to {DEPTH} ranked people. Hybrid + rerank builds
+          on Hybrid, which builds on Keyword and Vector. The funnel is a separate design, so its gain over them comes from
+          several steps at once.
         </Lead>
         <div className="mt-8">
           <PipelineDiagram pipelines={PIPELINE_NAMES.map((pipeline) => ({ pipeline, label: pipelineLabel(pipeline) }))} />
@@ -242,12 +271,13 @@ export default function MethodPage() {
           </Term>
           <Term term="Full funnel (Haiku and Sonnet)">
             Funnel retrieval, then a criteria check: the model reads one person&apos;s whole visible record per call and
-            gives, for every criterion, pass or fail with a quote. Code looks for each quote in the stored record; a pass
-            whose quote is not there becomes a fail. People who pass every must-have come first, then everyone else in the
-            funnel&apos;s order. The fixed review, the default, checks the top {CHECK_DEPTH}. An adaptive review, which
-            reads pages of people until several pages in a row have nobody passing, is built to compare with it. The two
-            pipelines differ only in the checking model: {modelName(CHECK_SETTINGS.haiku.model)} or{" "}
-            {modelName(CHECK_SETTINGS.sonnet.model)}.
+            gives, for every criterion, pass or fail with a quote. Code looks for each quote in the record. A pass whose
+            quote is not there becomes a fail. People who pass every must-have come first, then the rest in the
+            funnel&apos;s order. Fixed review, the default, checks the top {CHECK_DEPTH}. Adaptive review reads pages of
+            people until several pages in a row have nobody passing. The two pipelines differ in the checking model,{" "}
+            {modelName(CHECK_SETTINGS.haiku.model)} or {modelName(CHECK_SETTINGS.sonnet.model)}, and its output limit,{" "}
+            {CHECK_SETTINGS.haiku.maxTokens.toLocaleString("en-US")} or {CHECK_SETTINGS.sonnet.maxTokens.toLocaleString("en-US")}{" "}
+            tokens.
           </Term>
         </dl>
       </Section>
@@ -292,24 +322,16 @@ export default function MethodPage() {
         <p className="mt-6 max-w-2xl leading-7 text-muted-foreground">
           A matching must-have adds {FUNNEL_SETTINGS.boost.mustHave} to a row&apos;s score and a matching preference{" "}
           {FUNNEL_SETTINGS.boost.niceToHave}. A company detail the record lacks adds {formatPercent(FUNNEL_SETTINGS.boost.unknownShare)}{" "}
-          of that, since it may match. A person scores their best row. A note that names a company missing from the
-          person&apos;s work history counts as one more row, their current job there, when the criteria hold a must-have
-          company detail that company can meet.
+          of that, since it may match. A person scores their best row. A job named only in a note counts as a current row
+          when a must-have company detail could match it.
         </p>
       </Section>
 
       <Section entry={section("chunks")}>
         <Lead>One chunk per profile, per note and per past-search line, each opening with a line that says whose it is.</Lead>
-        <ul className="mt-4 max-w-2xl list-disc space-y-1 pl-5 leading-7 text-muted-foreground">
-          <li>
-            Profile: the headline, location and whole work history, with what the CRM records about each company. A few
-            jobs are too short to dilute.
-          </li>
-          <li>Note: one chunk per note or call summary.</li>
-          <li>Past search: one chunk per line of the firm&apos;s past-search records.</li>
-        </ul>
         <p className="mt-4 max-w-2xl leading-7 text-muted-foreground">
-          The context line (name, current title, kind and date) is what lets a note that only says &ldquo;she&rdquo; match.
+          A profile chunk holds the headline, location and whole work history, with what the CRM records about each
+          company. The context line (name, current title, kind and date) is what lets a note that only says &ldquo;she&rdquo; match.
           Each job is stored twice on purpose: as a row for the structured lane, and in the profile text for Keyword and
           Vector. Chunks are embedded with {EMBEDDING_MODEL} at {EMBEDDING_DIMENSIONS} dimensions, stored as half-precision
           vectors. Keyword and Vector score a person by their best chunk plus 10% for each other chunk that matches: in
@@ -323,17 +345,19 @@ export default function MethodPage() {
           <Term term={`Recall in top ${DEPTH}`}>the share of the answer key in the pipeline&apos;s first {DEPTH} results.</Term>
           <Term term="Precision in top 10 and top 30">
             the share of the first 10 or 30 places held by answer-key people. A shorter list counts its empty places as
-            misses.
+            misses. Answer keys hold 12 to 78 people, so on a small one precision in the top 30 cannot reach 100%.
           </Term>
           <Term term="Latency">
-            median and 95th percentile, end to end per search, on the machine that ran the benchmark. It leaves out pacing
-            to a provider&apos;s rate limit, waits after requests the provider refused, and the spend ledger&apos;s
-            bookkeeping.
+            median and 95th percentile, end to end per search, on the machine that ran the benchmark, leaving out waits
+            for providers&apos; rate limits and the spend ledger&apos;s bookkeeping.
           </Term>
-          <Term term="Cost per search">what the search&apos;s paid calls cost at list prices, from the tokens each call reported.</Term>
+          <Term term="Cost per search">
+            what the search&apos;s paid calls cost, from the tokens each call reported: live calls at list prices, calls
+            through Anthropic&apos;s batch API at its half price.
+          </Term>
           <Term term="Agreement with the hidden facts">
             for the full funnels, how often the check&apos;s pass or fail on one criterion for one person matches the
-            hidden facts.
+            hidden facts, over the people checked. Checks that were refused or cut off are left out.
           </Term>
         </dl>
         <p className="mt-4 max-w-2xl leading-7 text-muted-foreground">
@@ -352,7 +376,6 @@ export default function MethodPage() {
           the reported numbers.
         </Lead>
         <ul className="mt-4 max-w-2xl list-disc space-y-2 pl-5 leading-7 text-muted-foreground">
-          <li>The funnel&apos;s depths and weights, and the review settings, were chosen on the dev briefs.</li>
           <li>
             The parser&apos;s prompt was tuned on the dev briefs only. Its first version was written by someone who had
             also read the test briefs; the three clauses that could not be traced to a dev brief were removed before any
@@ -367,12 +390,12 @@ export default function MethodPage() {
 
       <Section entry={section("models")}>
         <Lead>
-          The notes were written by {modelName(NOTES_MODEL)}. The models that judge people against a search, and the
-          spot check of the notes, are Claude, a different family, so they never judge their own model&apos;s writing.
+          The notes were written by {modelName(NOTES_MODEL)}. The criteria check in every search, and the spot check of
+          the notes, are Claude, a different family.
         </Lead>
         <p className="mt-4 max-w-2xl leading-7 text-muted-foreground">
-          Only the blind reading of each note, a check on the writer before a note is kept, uses the writer&apos;s own
-          model.
+          The writer&apos;s own model reads each note back blind before it is kept, and is one of the three judges in the
+          judge check, where it reads notes it wrote.
         </p>
         <ScrollBox label="Which model did what">
           <table className="w-full min-w-[32rem] text-left text-sm">
@@ -389,9 +412,14 @@ export default function MethodPage() {
               <ModelRow job="Read a search into criteria" model={modelName(PARSE_MODEL)} detail={`effort ${PARSE_EFFORT}`} />
               <ModelRow job="Criteria check, Full funnel (Haiku) and live search" model={modelName(CHECK_SETTINGS.haiku.model)} detail={`effort ${CHECK_SETTINGS.haiku.effort}, ${CHECK_SETTINGS.haiku.thinking} thinking`} />
               <ModelRow job="Criteria check, Full funnel (Sonnet)" model={modelName(CHECK_SETTINGS.sonnet.model)} detail={`effort ${CHECK_SETTINGS.sonnet.effort}, ${CHECK_SETTINGS.sonnet.thinking} thinking`} />
+              <ModelRow
+                job="Judge check"
+                model={[CHECK_SETTINGS.haiku.model, CHECK_SETTINGS.sonnet.model, NOTES_MODEL].map(modelName).join(", ")}
+                detail={`Claude by batch, with the pipelines' settings; DeepSeek live, thinking at ${JUDGE_HIVE_THINKING.effort} effort`}
+              />
               <ModelRow job="Embed chunks and searches" model={EMBEDDING_MODEL} detail={`Voyage AI, ${EMBEDDING_DIMENSIONS} dimensions`} />
               <ModelRow job="Rerank, in Hybrid + rerank" model={RERANK_MODEL} detail="Voyage AI" />
-              <ModelRow job="Draft the briefs" model="An LLM" detail="each reviewed by the author; the rules and answer keys are code" />
+              <ModelRow job="Draft the briefs" model="A Claude model" detail="each reviewed by the author" />
             </tbody>
           </table>
         </ScrollBox>
@@ -402,7 +430,7 @@ export default function MethodPage() {
         <p className="mt-4 max-w-2xl leading-7 text-muted-foreground">
           The version of Claude&apos;s API this project uses no longer accepts a temperature, so parsing and the criteria
           check run at the model&apos;s default. Latency comes only from live calls: a pipeline whose model calls went
-          through Anthropic&apos;s batch API, at half price, shows its latency as not measured.
+          through Anthropic&apos;s batch API shows its latency as not measured.
         </p>
         <Suspense fallback={null}>
           <BatchPipelines />
@@ -413,8 +441,9 @@ export default function MethodPage() {
         <Lead>Every live search is logged, with its query.</Lead>
         <p className="mt-4 max-w-2xl leading-7 text-muted-foreground">
           A search on the <Link href="/search" className="text-primary underline-offset-4 hover:underline">Search page</Link>{" "}
-          records the access link&apos;s label, the query, the time, how it ended, its latency and its cost. Nothing else
-          about the visitor, such as an IP address, is stored.
+          records the access link&apos;s label, the query, the time, how it ended, its latency and its cost. A search
+          refused for a limit only raises that link&apos;s count of refusals for the day. Each link also records when it
+          was first and last opened. Nothing else about the visitor, such as an IP address, is stored.
         </p>
       </Section>
 
@@ -427,17 +456,29 @@ export default function MethodPage() {
           </li>
           <li>Many matches are planted, so how common they are in this firm says nothing about a real one.</li>
           <li>
+            Code makes sure every tested fact is somewhere in the visible record, in a field or a note. A real CRM often
+            lacks the fact altogether.
+          </li>
+          <li>
+            The parser reads a search into the same fields the briefs&apos; rules are built from, a closer fit than real
+            searches would give.
+          </li>
+          <li>
             The structured lane&apos;s title patterns cover every title form in the firm&apos;s visible records, so it reads
             titles better than it would in a real, messier CRM.
           </li>
-          <li>Each company has one funding stage and owner for all time, which real companies do not.</li>
+          <li>No brief asks for a soft quality such as &ldquo;a strong leader&rdquo;: only hidden facts are tested.</li>
           <li>
-            Only facts that exist as hidden facts are tested: no brief asks for a soft quality such as &ldquo;a strong
-            leader&rdquo;.
+            The briefs were drafted with a Claude model, the family that also checks people, so their wording may suit
+            it.
           </li>
           <li>
-            The test set is {testBriefs.length} briefs in {FAMILIES.size} families, so a family&apos;s score rests on a
-            handful of briefs.
+            The baselines had one constant tuned on the dev briefs, Vector&apos;s match threshold; the funnel had a full
+            tuning pass on them.
+          </li>
+          <li>
+            Pipeline scores carry no intervals. With {testBriefs.length} test briefs in {FAMILIES.size} families, a gap
+            of a few points, or a family&apos;s score, may be chance.
           </li>
           <li>Latency was measured on one machine against one database, and moves with their load.</li>
         </ul>
