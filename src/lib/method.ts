@@ -1,8 +1,8 @@
-import { sql, type Kysely } from "kysely";
+import type { Kysely } from "kysely";
 import { z } from "zod";
 import { factAgreement } from "./criteria-truth";
 import type { SiteDatabase } from "./db";
-import { CHECK_DEPTH } from "./full-funnel";
+import { REVIEWS } from "./full-funnel";
 import { readJudgeChecks, type StoredJudge } from "./judge-score";
 import { pipelineLabel } from "./pipelines";
 import { mean, median } from "./results";
@@ -91,7 +91,7 @@ export async function readMethodRun(site: Kysely<SiteDatabase>): Promise<MethodR
     // Over the first people of each brief, which every full funnel checked in the same order, so
     // Haiku's adaptive review is compared with Sonnet's on the same people.
     const detail = SearchDetail.parse(row.detail);
-    const firstChecked = { ...detail, checked: detail.checked.slice(0, CHECK_DEPTH) };
+    const firstChecked = { ...detail, checked: detail.checked.slice(0, REVIEWS.fixed.depth) };
     for (const field of factAgreement(firstChecked, CriteriaTruth.parse(row.criteria_truth))) {
       total.agree += field.agree;
       total.scored += field.scored;
@@ -112,8 +112,7 @@ export async function readMethodRun(site: Kysely<SiteDatabase>): Promise<MethodR
 }
 
 // Null for a run that saved no replays. A run that saved them for some scored briefs and not others
-// is an error, not a run without the comparison. recall_by_depth is read through to_jsonb, as the
-// Results page reads it, so on a database from before its column it reads as null.
+// is an error, not a run without the comparison.
 async function readReviews(
   site: Kysely<SiteDatabase>,
   runId: number,
@@ -122,7 +121,7 @@ async function readReviews(
 ): Promise<ReviewComparison | null> {
   const rows = await site
     .selectFrom("bench.result as result")
-    .select(["latency_ms", sql<unknown>`to_jsonb(result) -> 'recall_by_depth'`.as("recall_by_depth")])
+    .select(["latency_ms", "recall_by_depth"])
     .where("run_id", "=", runId)
     .where("pipeline", "=", HAIKU)
     .where("brief_id", "in", briefIds)

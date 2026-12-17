@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { CHECK_SETTINGS } from "@/lib/criteria-check";
 import { formatLatency, formatUsd } from "@/lib/format";
-import { CHECK_DEPTH } from "@/lib/full-funnel";
+import { REVIEWS } from "@/lib/full-funnel";
 import type { Rate, StoredJudge } from "@/lib/judge-score";
 import type { CheckAgreement, MethodData, MethodRun, ReviewComparison } from "@/lib/method";
 import { NOTES_MODEL } from "@/lib/notes-hive";
@@ -34,7 +34,7 @@ function Agreement({ run, agreement }: { run: MethodRun; agreement: CheckAgreeme
   return (
     <>
       <p className="max-w-2xl leading-7 text-muted-foreground">
-        Run {run.runId}, the published run, {briefWords(run)}: each verdict on one criterion for the first {CHECK_DEPTH}{" "}
+        Run {run.runId}, the published run, {briefWords(run)}: each verdict on one criterion for the first {REVIEWS.fixed.depth}{" "}
         people of each brief, the same people for both models. Refused, cut-off or failed checks and criteria whose truth
         cannot be told are left out. A misread brief or a company detail missing from the record also counts against
         the check, so this is not judging skill alone.
@@ -68,11 +68,11 @@ function Reviews({ run, reviews }: { run: MethodRun; reviews: ReviewComparison }
     <>
       <p className="max-w-2xl leading-7 text-muted-foreground">
         Run {run.runId}, the published run, {briefWords(run)}, scored twice over the same verdicts: fixed review is the
-        first {CHECK_DEPTH} people, adaptive reads on until matches run out. The Results page&apos;s Full funnel (Haiku)
-        is adaptive; Full funnel (Sonnet) checked the same first {CHECK_DEPTH}, so compare it with the fixed column.
+        first {REVIEWS.fixed.depth} people, adaptive reads on until matches run out. The Results page&apos;s Full funnel (Haiku)
+        is adaptive; Full funnel (Sonnet) checked the same first {REVIEWS.fixed.depth}, so compare it with the fixed column.
         People never checked count as not passing.
         {sweep &&
-          ` The checks past the first ${CHECK_DEPTH}, down to ${sweep.depth}, cost ${formatUsd(sweep.costUsd)} over all ${run.briefs} briefs${sweep.api === "batch" ? ", at batch price" : ""}.`}
+          ` The checks past the first ${REVIEWS.fixed.depth}, down to ${sweep.depth}, cost ${formatUsd(sweep.costUsd)} over all ${run.briefs} briefs${sweep.api === "batch" ? ", at batch price" : ""}.`}
       </p>
       <Table label="Fixed against adaptive review" head={["Measure", "Fixed review", "Adaptive review"]}>
         {rows.map(([name, fixedValue, adaptiveValue]) => (

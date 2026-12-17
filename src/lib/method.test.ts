@@ -1,7 +1,7 @@
 import { sql, type Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Database, SiteDatabase } from "./db";
-import { CHECK_DEPTH } from "./full-funnel";
+import { REVIEWS } from "./full-funnel";
 import { loadMethodData, readMethodRun } from "./method";
 import type { CriteriaTruth, SearchDetail } from "./search-detail";
 import { openTestDatabases } from "./test-database";
@@ -17,7 +17,6 @@ const detail: SearchDetail = {
   checked: [1, 2].map((personId) => ({
     personId,
     rank: personId,
-    rerankScore: 0.5,
     outcome: "checked" as const,
     problem: null,
     results: [
@@ -41,8 +40,6 @@ describe("what the Method page reads", () => {
   let close: () => Promise<void>;
   beforeEach(async () => {
     ({ owner, site, close } = await openTestDatabases());
-    // The column comes with the review-depth migration, which this database may not have yet.
-    await sql`alter table bench.result add column if not exists recall_by_depth jsonb`.execute(owner);
   });
   afterEach(async () => {
     await close();
@@ -82,12 +79,11 @@ describe("what the Method page reads", () => {
           usage: "[]",
           detail: JSON.stringify(detail),
           criteria_truth: null,
+          recall_by_depth: brief.replays
+            ? JSON.stringify({ points: [{ reviewed: 10, recall: 0.5 }, { reviewed: 500, recall: 1 }], ...brief.replays })
+            : null,
         })
         .execute();
-      if (brief.replays) {
-        const replay = { points: [{ reviewed: 10, recall: 0.5 }, { reviewed: 500, recall: 1 }], ...brief.replays };
-        await sql`update bench.result set recall_by_depth = ${JSON.stringify(replay)}::jsonb where run_id = ${run.id} and brief_id = ${brief.id}`.execute(owner);
-      }
     }
     return run.id;
   }
@@ -99,13 +95,13 @@ describe("what the Method page reads", () => {
 
   it("counts the criteria check's agreement over the first people of each brief, the same for both models", async () => {
     const id = await publishRun([{ id: "T1", latencyMs: 1_000 }]);
-    // Haiku read one person past the first CHECK_DEPTH and got both criteria wrong on them.
+    // Haiku read one person past the fixed review and got both criteria wrong on them.
     const [right, wrong] = detail.checked;
     if (!right || !wrong) throw new Error("The fixture checks two people");
-    const haikuChecked = [...Array.from({ length: CHECK_DEPTH }, (_, i) => ({ ...right, personId: i + 1 })), { ...wrong, personId: CHECK_DEPTH + 1 }];
+    const haikuChecked = [...Array.from({ length: REVIEWS.fixed.depth }, (_, i) => ({ ...right, personId: i + 1 })), { ...wrong, personId: REVIEWS.fixed.depth + 1 }];
     const haikuTruth: CriteriaTruth = [
-      ...Array.from({ length: CHECK_DEPTH }, (_, i) => ({ personId: i + 1, truth: [true, true] })),
-      { personId: CHECK_DEPTH + 1, truth: [false, true] },
+      ...Array.from({ length: REVIEWS.fixed.depth }, (_, i) => ({ personId: i + 1, truth: [true, true] })),
+      { personId: REVIEWS.fixed.depth + 1, truth: [false, true] },
     ];
     await sql`update bench.result set detail = ${JSON.stringify({ ...detail, checked: haikuChecked })}::jsonb,
       criteria_truth = ${JSON.stringify(haikuTruth)}::jsonb where run_id = ${id}`.execute(owner);
@@ -130,14 +126,14 @@ describe("what the Method page reads", () => {
       .execute();
     const run = await readMethodRun(site);
     expect(run?.agreement).toEqual([
-      { label: "Full funnel (Haiku)", agree: 2 * CHECK_DEPTH, scored: 2 * CHECK_DEPTH, falsePass: 0, falseFail: 0 },
+      { label: "Full funnel (Haiku)", agree: 2 * REVIEWS.fixed.depth, scored: 2 * REVIEWS.fixed.depth, falsePass: 0, falseFail: 0 },
       { label: "Full funnel (Sonnet)", agree: 2, scored: 4, falsePass: 1, falseFail: 1 },
     ]);
     expect(run?.reviews).toBeNull();
   });
 
   const replays = (fixed: number, adaptive: number, reviewed: number) => ({
-    fixed: { reviewed: CHECK_DEPTH, recallAt100: fixed, precisionAt10: 0.5, precisionAt30: 0.25, rPrecision: fixed / 2 },
+    fixed: { reviewed: REVIEWS.fixed.depth, recallAt100: fixed, precisionAt10: 0.5, precisionAt30: 0.25, rPrecision: fixed / 2 },
     adaptive: { reviewed, recallAt100: adaptive, precisionAt10: 0.8, precisionAt30: 0.4, rPrecision: adaptive / 2 },
   });
 
@@ -147,7 +143,7 @@ describe("what the Method page reads", () => {
       { id: "T2", latencyMs: 20_000, replays: replays(0.7, 1, 200) },
     ]);
     expect((await readMethodRun(site))?.reviews).toEqual({
-      fixed: { recallAt100: 0.6, precisionAt10: 0.5, precisionAt30: 0.25, rPrecision: 0.3, reviewed: CHECK_DEPTH },
+      fixed: { recallAt100: 0.6, precisionAt10: 0.5, precisionAt30: 0.25, rPrecision: 0.3, reviewed: REVIEWS.fixed.depth },
       adaptive: { recallAt100: 0.95, precisionAt10: 0.8, precisionAt30: 0.4, rPrecision: 0.475, reviewed: 160, medianLatencyMs: 15_000 },
       sweep: null,
     });
