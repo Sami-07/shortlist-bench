@@ -4,6 +4,7 @@ import { PipelineDiagram } from "@/components/pipeline-diagram";
 import { QualityCostChart } from "@/components/quality-cost-chart";
 import { ReviewDepthChart } from "@/components/review-depth-chart";
 import { formatDate, formatLatency, formatUsd } from "@/lib/format";
+import { pipelineLabel } from "@/lib/pipelines";
 import { formatPercent, type Comparison, type PipelineSummary, type ResultsView as View } from "@/lib/results";
 
 // The size the full benchmark is planned at. A published run on a smaller firm says so.
@@ -242,7 +243,7 @@ function PipelineTable({ view }: { view: View }) {
                     <td className={cell}>{rPrecision(depth.fixed.rPrecision)}</td>
                     <td className={cell}>—</td>
                     <td className={cell}>—</td>
-                    <td className="py-3 text-right">—</td>
+                    <td className="py-3 text-right">{depth.fixed.costUsd === null ? "—" : formatUsd(depth.fixed.costUsd)}</td>
                   </tr>
                 )}
               </Fragment>
@@ -264,16 +265,18 @@ function PipelineTable({ view }: { view: View }) {
           {view.keysOverStoredDepth.length > 0
             ? ` A dash means it cannot be known: ${view.keysOverStoredDepth.join(", ")} ` +
               `${view.keysOverStoredDepth.length === 1 ? "has" : "have"} more than 100 true matches, ` +
-              "and only each search's top 100 is stored."
+              "and only each search's top 100 is stored, except by the full funnels, which keep their whole order."
             : view.pipelines.some((pipeline) => pipeline.rPrecision === null) && " A dash means the run did not store it."}
         </Definition>
         {view.pipelines.some((pipeline) => pipeline.review !== null) && (
           <Definition term="Review">
             how many people the LLM check reads. The adaptive review reads on until pages of people stop yielding
-            matches; the fixed review reads the first 50.
+            matches; the fixed review reads the first 50. People nobody read count as not passing.
             {depth?.adaptive &&
               depth.fixed &&
-              " The fixed review's row is scored on the first 50 people of the same searches, so it has no latency or cost of its own."}
+              (depth.fixed.costUsd === null
+                ? " The fixed review's row is scored on the first 50 people of the same searches, so it has no latency of its own, and no cost: the run did not keep which person each check's call was about."
+                : " The fixed review's row is scored on the first 50 people of the same searches, so it has no latency of its own. Its cost is what checking those 50 people would have cost live, from each one's own check.")}
           </Definition>
         )}
         <Definition term="Latency">
@@ -283,7 +286,13 @@ function PipelineTable({ view }: { view: View }) {
           {view.pipelines.some((pipeline) => pipeline.medianLatencyMs === null) &&
             " It is not measured for a pipeline whose model calls went through the batch API: only live calls are timed."}
         </Definition>
-        <Definition term="Cost per search">what the search&apos;s paid calls cost at list prices, averaged.</Definition>
+        <Definition term="Cost per search">
+          what the search&apos;s paid calls cost at list prices, averaged.
+          {depth?.adaptive &&
+            ` ${pipelineLabel(depth.pipeline)} pays the live price for everyone its adaptive review read, ${Math.round(depth.adaptive.reviewed)} people a search on average.`}
+          {view.pipelines.some((pipeline) => pipeline.pipeline === "full_funnel_sonnet" && pipeline.medianLatencyMs === null) &&
+            ` ${pipelineLabel("full_funnel_sonnet")} checked its first 50 people through the batch API, at half the live price.`}
+        </Definition>
       </dl>
     </>
   );

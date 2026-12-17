@@ -75,7 +75,7 @@ function Reviews({ run, reviews }: { run: MethodRun; reviews: ReviewComparison }
         {(fixed.rPrecision === null || adaptive.rPrecision === null) &&
           ` R-precision is not known when a brief's answer key holds more than the ${STORED_DEPTH} people a search stores.`}
         {sweep &&
-          ` The checks past the first ${REVIEWS.fixed.depth}, down to ${sweep.depth}, cost ${formatUsd(sweep.costUsd)} over all ${run.briefs} briefs${sweep.api === "batch" ? ", at batch price" : ""}.`}
+          ` The checks from where adaptive review stopped down to ${sweep.depth} people a brief cost ${formatUsd(sweep.costUsd)} over all ${run.briefs} briefs${sweep.api === "batch" ? ", at batch price" : ""}.`}
       </p>
       <Table label="Fixed against adaptive review" head={["Measure", "Fixed review", "Adaptive review"]}>
         {rows.map(([name, fixedValue, adaptiveValue]) => (

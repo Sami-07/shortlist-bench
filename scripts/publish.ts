@@ -22,7 +22,7 @@ const findings = values.findings === undefined ? undefined : Findings.parse(JSON
 
 const db = connectDatabase(databaseUrl.value);
 try {
-  await publishRun(db, runId, findings);
+  await publishRun(db, runId, { findings });
   console.log(`Run ${runId} is now the published run${findings ? `, with ${findings.length} findings` : ""}.`);
 } finally {
   await db.destroy();

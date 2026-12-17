@@ -1,13 +1,14 @@
+import { createHash } from "node:crypto";
 import type { Kysely } from "kysely";
 import { z } from "zod";
-import type { CriteriaChecker, PersonCheck } from "./criteria-check";
+import { checkRequest, type CheckSettings, type CriteriaChecker, type PersonCheck } from "./criteria-check";
 import type { PipelineDatabase } from "./db";
 import type { Criterion } from "./funnel-criteria";
 import { FUNNEL_SETTINGS, funnel, type FunnelDeps, type FunnelRequest, type FunnelSettings } from "./funnel";
 import type { RankedPerson } from "./hybrid";
 import type { CheckedPerson, SearchDetail } from "./search-detail";
 import type { ProviderCall } from "./spend";
-import { readRecords } from "./visible-record";
+import { readRecords, type VisibleRecord } from "./visible-record";
 
 // How the criteria check reads the funnel's ranking: in pages of pageSize people, in the funnel's
 // order, the people of a page checked at the same time. It stops at the end of a page once the last
@@ -48,6 +49,22 @@ export function reviewDone(review: Review, criteria: Criterion[], checks: Person
   return failedInARow >= review.pageSize * review.emptyPages;
 }
 
+// The final ranking of a review that read the first `reviewed` people of the funnel's order: those
+// of them who passed come first, then everyone else, each in the funnel's order, as fullFunnel
+// ranks. Nobody past the review passes.
+export function reviewRanking(order: number[], passes: Set<number>, reviewed: number): number[] {
+  const passed = new Set(order.slice(0, reviewed).filter((id) => passes.has(id)));
+  return [...order.filter((id) => passed.has(id)), ...order.filter((id) => !passed.has(id))];
+}
+
+// A hash of the check requests a review could send, one for each person it can reach: the
+// benchmark's batch step rebuilds them and must get the same hash, so its checks send what the
+// live review would have, whatever else in the code has changed.
+export function checkRequestsHash(settings: CheckSettings, query: string, criteria: Criterion[], records: VisibleRecord[]): string {
+  const requests = records.map((record) => checkRequest(settings, query, criteria, record));
+  return createHash("sha256").update(JSON.stringify(requests)).digest("hex");
+}
+
 // The full funnel: the funnel's retrieval, then a model checks the top people against the
 // criteria, and those who pass every must-have criterion come first.
 export async function fullFunnel(
@@ -66,14 +83,15 @@ export async function fullFunnel(
   const readStarted = deps.clock();
   const records = await readRecords(db, reachable.map((person) => person.personId));
   const readMs = deps.clock() - readStarted;
+  const reachableRecords = reachable.map((person) => {
+    const record = records.get(person.personId);
+    if (!record) throw new Error(`Person ${person.personId} has no visible record`);
+    return record;
+  });
   const run = await deps.checker.check(
     request.query,
     found.criteria,
-    reachable.map((person) => {
-      const record = records.get(person.personId);
-      if (!record) throw new Error(`Person ${person.personId} has no visible record`);
-      return record;
-    }),
+    reachableRecords,
     deps.onCheck,
     { size: review.pageSize, done: (checks) => reviewDone(review, found.criteria, checks) },
   );
@@ -102,6 +120,7 @@ export async function fullFunnel(
       lanes: found.lanes,
       checked,
       reachable: reachable.map((person) => person.personId),
+      requestsHash: checkRequestsHash(deps.checker.settings, request.query, found.criteria, reachableRecords),
       timing: { retrievalMs: found.latencyMs, readMs, checkMs: run.latencyMs },
     },
     latencyMs: found.latencyMs + readMs + run.latencyMs,

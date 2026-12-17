@@ -147,6 +147,7 @@ const reviewScores = (reviewed: number, recallAt100: number, rPrecision: number 
   precisionAt10: 0.5,
   precisionAt30: 0.4,
   rPrecision,
+  costUsd: null,
 });
 
 describe("recall by review depth", () => {
@@ -179,8 +180,8 @@ describe("recall by review depth", () => {
         { reviewed: 10, recall: 0.30000000000000004 },
         { reviewed: 50, recall: 0.7 },
       ],
-      fixed: { reviewed: 45, recallAt100: 0.7, precisionAt10: 0.5, precisionAt30: 0.4, rPrecision: null },
-      adaptive: { reviewed: 40, recallAt100: 0.8, precisionAt10: 0.5, precisionAt30: 0.4, rPrecision: 0.5 },
+      fixed: { reviewed: 45, recallAt100: 0.7, precisionAt10: 0.5, precisionAt30: 0.4, rPrecision: null, costUsd: null },
+      adaptive: { reviewed: 40, recallAt100: 0.8, precisionAt10: 0.5, precisionAt30: 0.4, rPrecision: 0.5, costUsd: null },
     });
   });
 
@@ -244,13 +245,13 @@ describe("R-precision", () => {
     expect(vector?.rPrecision).toBeNull();
   });
 
-  it("names the briefs whose answer key is larger than the 100 people stored, and refuses an R-precision for them", () => {
+  it("names the briefs whose answer key is larger than the 100 people stored, and keeps the R-precision a full funnel worked out from its whole order", () => {
     const score = (keySize: number): Score => ({ recall: 0.5, p10: 0.5, latencyMs: 10, costUsd: 0, keySize });
-    const run = runOf([brief("T1", "test", 1), brief("T2", "test", 1)], { T1: { keyword: score(140) }, T2: { keyword: score(12) } });
-    expect(shapeResults(run, noExtras).keysOverStoredDepth).toEqual(["T1"]);
-    expect(() => shapeResults(run, { ...noExtras, rPrecision: [{ briefId: "T1", pipeline: "keyword", rPrecision: 0.5 }] })).toThrow(
-      "Run 7 has an R-precision for brief T1, whose answer key holds more than the 100 people stored",
-    );
+    const run = runOf([brief("T1", "test", 1), brief("T2", "test", 1)], { T1: { full_funnel_haiku: score(140) }, T2: { full_funnel_haiku: score(12) } });
+    const extras = { ...noExtras, rPrecision: [{ briefId: "T1", pipeline: "full_funnel_haiku", rPrecision: 0.5 }, { briefId: "T2", pipeline: "full_funnel_haiku", rPrecision: 0.25 }] };
+    const shaped = shapeResults(run, extras);
+    expect(shaped.keysOverStoredDepth).toEqual(["T1"]);
+    expect(shaped.pipelines.find((row) => row.pipeline === "full_funnel_haiku")?.rPrecision).toBe(0.375);
   });
 });
 

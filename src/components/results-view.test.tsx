@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { PublishedRun } from "@/lib/bench";
+import { formatUsd } from "@/lib/format";
 import { shapeResults, type ReviewScores, type RunExtras } from "@/lib/results";
 import { ResultsView } from "./results-view";
 import { ReviewDepthChart } from "./review-depth-chart";
@@ -44,6 +45,7 @@ const scores = (reviewed: number, recallAt100: number): ReviewScores => ({
   precisionAt10: 0.5,
   precisionAt30: 0.4,
   rPrecision: 0.6,
+  costUsd: null,
 });
 
 const render = (run: PublishedRun, extras: RunExtras) =>
@@ -104,10 +106,29 @@ describe("the Results page", () => {
     expect(html).toContain("Fixed review, which live search runs: the first 50 people, 50 per search");
   });
 
+  it("shows what the fixed review's 50 people cost to check, or says why it cannot", () => {
+    const withCost = (costUsd: number | null) =>
+      render(runOf(["full_funnel_haiku"]), {
+        ...noExtras,
+        recallByDepth: [{ briefId: "T1", pipeline: "full_funnel_haiku", recallByDepth: { points: [], fixed: { ...scores(50, 0.9), costUsd }, adaptive: { ...scores(30, 0.7), costUsd: 0.2 } } }],
+      });
+    const fixedRow = (html: string) => /Fixed review of the first 50, as live search runs<\/span><\/th>(.*?)<\/tr>/.exec(html)?.[1] ?? "";
+
+    const known = withCost(0.0123);
+    expect(fixedRow(known)).toContain(`>${formatUsd(0.0123)}</td>`);
+    expect(known).toContain("Its cost is what checking those 50 people would have cost live, from each one&#x27;s own check.");
+    expect(known).toContain("Full funnel (Haiku) pays the live price for everyone its adaptive review read, 30 people a search on average.");
+    expect(known).toContain("People nobody read count as not passing.");
+
+    const unknown = withCost(null);
+    expect(fixedRow(unknown)).toMatch(/>—<\/td>$/);
+    expect(unknown).toContain("and no cost: the run did not keep which person each check&#x27;s call was about.");
+  });
+
   it("explains a dash for R-precision: a key larger than the 100 people stored, or a run that did not store it", () => {
     const run = runOf(["keyword"]);
     const large = { ...run, results: run.results.map((result) => ({ ...result, answerKeySize: 140 })) };
-    expect(render(large, noExtras)).toContain("T1 has more than 100 true matches, and only each search&#x27;s top 100 is stored.");
+    expect(render(large, noExtras)).toContain("T1 has more than 100 true matches, and only each search&#x27;s top 100 is stored, except by the full funnels, which keep their whole order.");
     expect(render(run, noExtras)).toContain("A dash means the run did not store it.");
   });
 

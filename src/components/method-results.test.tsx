@@ -37,8 +37,8 @@ describe("the Method page's stored results", () => {
         ...run,
         agreement: [{ label: "Full funnel (Haiku)", agree: 90, scored: 100, falsePass: 6, falseFail: 4 }],
         reviews: {
-          fixed: { recallAt100: 0.8, precisionAt10: 0.9, precisionAt30: 0.7, rPrecision: 0.62, reviewed: 50 },
-          adaptive: { recallAt100: 0.85, precisionAt10: 0.9, precisionAt30: 0.7, rPrecision: 0.78, reviewed: 164, medianLatencyMs: null },
+          fixed: { recallAt100: 0.8, precisionAt10: 0.9, precisionAt30: 0.7, rPrecision: 0.62, reviewed: 50, costUsd: null },
+          adaptive: { recallAt100: 0.85, precisionAt10: 0.9, precisionAt30: 0.7, rPrecision: 0.78, reviewed: 164, costUsd: null, medianLatencyMs: null },
           sweep: { depth: 500, api: "batch", costUsd: 1.2 },
         },
       },
@@ -69,8 +69,8 @@ describe("the Method page's stored results", () => {
       run: {
         ...run,
         reviews: {
-          fixed: { recallAt100: 0.8, precisionAt10: 0.9, precisionAt30: 0.7, rPrecision: 0.62, reviewed: 50 },
-          adaptive: { recallAt100: 0.85, precisionAt10: 0.9, precisionAt30: 0.7, rPrecision: 0.78, reviewed: 164, medianLatencyMs: 61_000 },
+          fixed: { recallAt100: 0.8, precisionAt10: 0.9, precisionAt30: 0.7, rPrecision: 0.62, reviewed: 50, costUsd: null },
+          adaptive: { recallAt100: 0.85, precisionAt10: 0.9, precisionAt30: 0.7, rPrecision: 0.78, reviewed: 164, costUsd: null, medianLatencyMs: 61_000 },
           sweep: { depth: 500, api: "live", costUsd: 2.3 },
         },
       },
@@ -90,8 +90,8 @@ describe("the Method page's stored results", () => {
       run: {
         ...run,
         reviews: {
-          fixed: { recallAt100: 0.8, precisionAt10: 0.9, precisionAt30: 0.7, rPrecision: null, reviewed: 50 },
-          adaptive: { recallAt100: 0.85, precisionAt10: 0.9, precisionAt30: 0.7, rPrecision: 0.78, reviewed: 164, medianLatencyMs: 61_000 },
+          fixed: { recallAt100: 0.8, precisionAt10: 0.9, precisionAt30: 0.7, rPrecision: null, reviewed: 50, costUsd: null },
+          adaptive: { recallAt100: 0.85, precisionAt10: 0.9, precisionAt30: 0.7, rPrecision: 0.78, reviewed: 164, costUsd: null, medianLatencyMs: 61_000 },
           sweep: null,
         },
       },

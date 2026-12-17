@@ -21,37 +21,43 @@ export const Findings = z.array(Finding).min(1).max(4);
 // Only each search's top 100 people are stored.
 export const STORED_DEPTH = 100;
 
-// Precision in the top R, where R is how many people the brief's answer key holds. With more than
-// the 100 people stored it cannot be known, so it is null rather than a guess.
-export function rPrecision(top100: number[], answerKey: number[]): number | null {
+// Precision in the top R, where R is how many people the brief's answer key holds. Only the first
+// knownDepth places of the ranking are known: a search's stored top 100, or more for a full funnel,
+// which keeps its whole order (Infinity once that order is the whole pool). With R past them it
+// cannot be known, so it is null rather than a guess.
+export function rPrecision(ranking: number[], answerKey: number[], knownDepth: number = STORED_DEPTH): number | null {
   if (answerKey.length === 0) throw new Error("R-precision is undefined for an empty answer key");
-  if (answerKey.length > STORED_DEPTH) return null;
+  if (answerKey.length > knownDepth) return null;
   const key = new Set(answerKey);
-  return top100.slice(0, answerKey.length).filter((id) => key.has(id)).length / answerKey.length;
+  return ranking.slice(0, answerKey.length).filter((id) => key.has(id)).length / answerKey.length;
 }
 
 const Share = z.number().min(0).max(1);
 
-// One review of a brief's ranking by the criteria check: how many people it read, and the scores
-// of the list it made.
+// One review of a brief's ranking by the criteria check: how many people it read, the scores of
+// the list it made, and what its search cost at live prices, retrieval and the checks of the people
+// it read. That cost is null when the run did not keep which person each check's call was about.
 export const ReviewScores = z.object({
   reviewed: z.number().int().min(0),
   recallAt100: Share,
   precisionAt10: Share,
   precisionAt30: Share,
   rPrecision: Share.nullable(),
+  costUsd: z.number().min(0).nullable().default(null),
 });
 export type ReviewScores = z.infer<typeof ReviewScores>;
 
-// One review averaged over briefs. R-precision is null unless every brief has one.
+// One review averaged over briefs. R-precision and cost are null unless every brief has one.
 export function averageReviews(scores: ReviewScores[]): ReviewScores {
   const rPrecisions = scores.flatMap((score) => score.rPrecision ?? []);
+  const costs = scores.flatMap((score) => score.costUsd ?? []);
   return {
     reviewed: mean(scores.map((score) => score.reviewed)),
     recallAt100: mean(scores.map((score) => score.recallAt100)),
     precisionAt10: mean(scores.map((score) => score.precisionAt10)),
     precisionAt30: mean(scores.map((score) => score.precisionAt30)),
     rPrecision: rPrecisions.length === scores.length ? mean(rPrecisions) : null,
+    costUsd: costs.length === scores.length ? mean(costs) : null,
   };
 }
 
@@ -198,13 +204,6 @@ export function shapeResults(run: PublishedRun, extras: RunExtras): ResultsView 
   const keysOverStoredDepth = briefs.filter((brief) => brief.answerKeySize > STORED_DEPTH).map((brief) => brief.id);
   const storedRPrecision = (pipeline: string, briefId: string) =>
     extras.rPrecision.find((row) => row.pipeline === pipeline && row.briefId === briefId)?.rPrecision ?? null;
-  for (const row of extras.rPrecision) {
-    if (keysOverStoredDepth.includes(row.briefId)) {
-      throw new Error(
-        `Run ${run.id} has an R-precision for brief ${row.briefId}, whose answer key holds more than the ${STORED_DEPTH} people stored`,
-      );
-    }
-  }
 
   const depth = reviewDepth(run.id, scored, extras);
   // The swept pipeline's own scores are its adaptive review's when it made one. The test plan has

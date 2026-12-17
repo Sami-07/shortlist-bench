@@ -162,8 +162,8 @@ describe("what the Method page reads", () => {
       { id: "T2", latencyMs: 20_000, replays: replays(0.7, 1, 200) },
     ]);
     expect((await readMethodRun(site))?.reviews).toEqual({
-      fixed: { recallAt100: 0.6, precisionAt10: 0.5, precisionAt30: 0.25, rPrecision: 0.3, reviewed: REVIEWS.fixed.depth },
-      adaptive: { recallAt100: 0.95, precisionAt10: 0.8, precisionAt30: 0.4, rPrecision: 0.475, reviewed: 160, medianLatencyMs: 15_000 },
+      fixed: { recallAt100: 0.6, precisionAt10: 0.5, precisionAt30: 0.25, rPrecision: 0.3, reviewed: REVIEWS.fixed.depth, costUsd: null },
+      adaptive: { recallAt100: 0.95, precisionAt10: 0.8, precisionAt30: 0.4, rPrecision: 0.475, reviewed: 160, costUsd: null, medianLatencyMs: 15_000 },
       sweep: null,
     });
 

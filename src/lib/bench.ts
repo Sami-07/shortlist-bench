@@ -6,10 +6,10 @@ import { CheckSettings, checkRequest, maxCheckCostUsd, type CriteriaChecker } fr
 import { factAgreement, searchTruth, truthFacts } from "./criteria-truth";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
 import type { HiddenFacts } from "./facts";
-import { REVIEWS, type Review } from "./full-funnel";
+import { REVIEWS, reviewRanking, type Review } from "./full-funnel";
 import { FUNNEL_SETTINGS, FunnelSettings } from "./funnel";
 import { PARSE_EFFORT, PARSE_MODEL, type QueryParser } from "./funnel-criteria";
-import { isFullFunnel, isPipelineName, pipelineLabel, search, type FullFunnelName, type PipelineName } from "./pipelines";
+import { isFullFunnel, isPipelineName, PIPELINE_NAMES, pipelineLabel, search, type FullFunnelName, type PipelineName } from "./pipelines";
 import { Findings, ModelAgreement, rPrecision, type Finding } from "./results";
 import { CriteriaTruth, SearchDetail } from "./search-detail";
 import { PROVIDER_CAP_USD, ProviderCall, usd } from "./spend";
@@ -53,13 +53,11 @@ const RunSettings = z.object({
   criteriaCheck: z
     .object({ pageSize: z.number().optional(), emptyPages: z.number().optional(), depth: z.number(), pipelines: z.record(z.string(), CheckSettings) })
     .optional(),
-  // What the Results page reads: the two full funnels that differ only in the model running the
-  // check, and the pipelines whose model calls went through the batch API.
-  modelComparison: z.tuple([z.string(), z.string()]).optional(),
+  // The pipelines whose model calls went through the batch API, whose latency is not measured.
   batchPipelines: z.array(z.string()).optional(),
   // Saved by pnpm bench:complete (src/lib/bench-complete.ts): how deep the Haiku check read every
-  // brief, through the batch API, and what those batch checks cost in all.
-  reviewSweep: z.object({ depth: z.number(), api: z.literal("batch"), costUsd: z.number() }).optional(),
+  // brief, through the batch API, what those batch checks cost in all, and the commit that ran them.
+  reviewSweep: z.object({ depth: z.number(), api: z.literal("batch"), costUsd: z.number(), commit: z.string() }).optional(),
   // Also saved by it: each full funnel's agreement with the hidden facts on each brief, over its
   // first 50 people, the same people for both models, so the two are compared like for like.
   modelAgreement: ModelAgreement.optional(),
@@ -100,6 +98,12 @@ export const WARM_UP_REVIEW: Review = { pageSize: 1, emptyPages: 1, depth: 1 };
 // to some people searches only them in every pipeline and scores against the part of each answer
 // key among them.
 export async function runBenchmark(connections: Connections, plan: BenchmarkPlan, log: (line: string) => void = () => {}): Promise<number> {
+  // Such a run could never be published: Sonnet's live row would be adaptive review's, which the
+  // test plan compares on nothing, and pnpm bench:complete adds Sonnet only to a run without it.
+  const review = plan.review ?? REVIEWS.adaptive;
+  if (plan.briefs.some((brief) => brief.set === "test") && plan.pipelines.includes("full_funnel_sonnet") && review.pageSize < review.depth) {
+    throw new Error("A test run cannot review adaptively on Sonnet: leave full_funnel_sonnet out, and pnpm bench:complete adds it by batch, or use --review fixed");
+  }
   return holdingBenchLock(connections.owner, async (owner) => {
     const firm = await owner.selectFrom("hidden.firm").select(["seed", "people"]).executeTakeFirst();
     if (!firm) throw new Error("There is no firm in the database: run pnpm generate first");
@@ -115,9 +119,6 @@ export async function runBenchmark(connections: Connections, plan: BenchmarkPlan
       briefs: plan.briefs.map(({ id, set, family, sentence }) => ({ id, set, family, sentence })),
       ...(usesFunnel(plan.pipelines) ? { funnel: funnelSettings() } : {}),
       ...criteriaCheckSettings(plan.pipelines, connections, plan.review ?? REVIEWS.adaptive),
-      ...(plan.pipelines.includes("full_funnel_haiku") && plan.pipelines.includes("full_funnel_sonnet")
-        ? { modelComparison: ["full_funnel_haiku", "full_funnel_sonnet"] as [string, string] }
-        : {}),
       batchPipelines: [],
       data: await dataHash(owner),
       resumedAt: [],
@@ -217,7 +218,7 @@ export async function readRun(owner: Kysely<Database>, runId: number): Promise<{
 // lock behind. work gets the locked connection and writes the run through it, so a run whose
 // connection drops, taking the lock with it, stops at its next write. It needs a connection that
 // keeps its session, as Supabase's session pooler on port 5432 does; the transaction pooler would not.
-async function holdingBenchLock<T>(owner: Kysely<Database>, work: (owner: Kysely<Database>) => Promise<T>): Promise<T> {
+export async function holdingBenchLock<T>(owner: Kysely<Database>, work: (owner: Kysely<Database>) => Promise<T>): Promise<T> {
   return owner.connection().execute(async (session) => {
     const { rows } = await sql<{ locked: boolean }>`select pg_try_advisory_lock(${BENCH_LOCK}::bigint) as locked`.execute(session);
     if (!rows[0]?.locked) throw new Error("Another benchmark is running against this database: wait for it to end, then run this again");
@@ -267,6 +268,15 @@ async function checkReady(owner: Kysely<Database>, settings: RunSettings): Promi
       throw new Error(`${missing} chunk ${missing === 1 ? "text" : "texts"} of the people in play ${missing === 1 ? "has" : "have"} no embedding: run pnpm embed for them first`);
     }
   }
+}
+
+// A full funnel's R-precision from its whole order, so it is known past the top 100 it stores: the
+// order is everyone its review could reach, and the whole pool when that is fewer than it could.
+export function wholeRPrecision(detail: SearchDetail, review: Review, answerKey: number[]): number | null {
+  const order = detail.reachable;
+  if (!order) throw new Error("The search did not keep its whole order");
+  const passes = new Set(detail.checked.filter((person) => person.passesMustHaves).map((person) => person.personId));
+  return rPrecision(reviewRanking(order, passes, detail.checked.length), answerKey, order.length < review.depth ? Infinity : order.length);
 }
 
 // The brief's answer key, cut to the people in play when the run is limited to some.
@@ -348,7 +358,7 @@ async function runSearches({ owner, pipeline, voyage, parse, checkers, hidden }:
             // Parsed on the way in, so only the shape the site reads is ever stored.
             detail: result.detail ? JSON.stringify(SearchDetail.parse(result.detail)) : null,
             criteria_truth: truth ? JSON.stringify(CriteriaTruth.parse(truth)) : null,
-            r_precision: rPrecision(ranking, key),
+            r_precision: result.detail?.reachable && review ? wholeRPrecision(result.detail, review, key) : rPrecision(ranking, key),
             // The Haiku full funnel's recall by review depth is saved by pnpm bench:complete, once
             // the people past where its review stopped have been checked too.
           })
@@ -423,17 +433,36 @@ function checkSummary(detail: SearchDetail, truth: CriteriaTruth): string {
 // database also enforces both rules: at most one published run, and only a finished run can be
 // published. A test run whose Haiku full funnel reviewed adaptively is published only once pnpm
 // bench:complete has added what the pages read beside the live searches.
-export async function publishRun(owner: Kysely<Database>, runId: number, findings?: Finding[]): Promise<void> {
+// What a published run must have searched: every test brief through every pipeline.
+export const WHOLE_RUN = { briefs: BRIEFS.filter((brief) => brief.set === "test").map((brief) => brief.id), pipelines: [...PIPELINE_NAMES] };
+
+// Publishes a finished run of the whole test set, on the whole firm, with its findings. whole is
+// what counts as the whole run, which only a test of the publishing itself makes smaller.
+export async function publishRun(
+  owner: Kysely<Database>,
+  runId: number,
+  { findings, whole = WHOLE_RUN }: { findings?: Finding[]; whole?: { briefs: string[]; pipelines: string[] } } = {},
+): Promise<void> {
   await owner.transaction().execute(async (trx) => {
     const run = await trx.selectFrom("bench.run").select(["status", "settings"]).where("id", "=", runId).executeTakeFirst();
     if (!run) throw new Error(`Run ${runId} does not exist`);
     if (run.status !== "finished") throw new Error(`Run ${runId} is ${run.status}, not finished, so it cannot be published`);
     const settings = RunSettings.parse(run.settings);
+    if (settings.people !== null) throw new Error(`Run ${runId} searched only a sample of the firm, so it cannot be published`);
+    if (settings.briefs.some((brief) => brief.set === "dev")) throw new Error(`Run ${runId} searched dev briefs, which were tuned on, so it cannot be published`);
     const adaptive = settings.criteriaCheck?.pageSize !== undefined && settings.criteriaCheck.pageSize < settings.criteriaCheck.depth;
-    if (settings.briefs.some((brief) => brief.set === "test") && settings.pipelines.includes("full_funnel_haiku") && adaptive && !settings.reviewSweep) {
+    if (settings.pipelines.includes("full_funnel_haiku") && adaptive && !settings.reviewSweep) {
       throw new Error(
         `Run ${runId} lacks its second step: the batch checks past adaptive review and Sonnet's. ` +
           `See what they cost with pnpm bench:complete ${runId} --plan --budget D, run them without --plan, then publish`,
+      );
+    }
+    const missingBriefs = whole.briefs.filter((id) => !settings.briefs.some((brief) => brief.id === id));
+    const missingPipelines = whole.pipelines.filter((name) => !settings.pipelines.includes(name));
+    if (missingBriefs.length > 0 || missingPipelines.length > 0) {
+      throw new Error(
+        `Run ${runId} searched ${whole.briefs.length - missingBriefs.length} of the ${whole.briefs.length} test briefs, ` +
+          `${missingPipelines.length === 0 ? "with every pipeline" : `without ${missingPipelines.join(", ")}`}: only a whole test run can be published`,
       );
     }
     if (findings) await trx.updateTable("bench.run").set({ findings: JSON.stringify(Findings.parse(findings)) }).where("id", "=", runId).execute();

@@ -1,6 +1,6 @@
 import { sql, type Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { foundIn, precisionAt, publishRun, readPublishedRun, recallAt, readRun, resumeBenchmark, runBenchmark } from "./bench";
+import { foundIn, precisionAt, publishRun, readPublishedRun, recallAt, readRun, resumeBenchmark, runBenchmark, WHOLE_RUN, wholeRPrecision } from "./bench";
 import { BRIEFS, type Brief } from "./briefs";
 import { CHECK_SETTINGS, type CriteriaChecker } from "./criteria-check";
 import type { Database, PipelineDatabase, SiteDatabase } from "./db";
@@ -52,6 +52,23 @@ describe("precisionAt", () => {
   });
 });
 
+describe("wholeRPrecision", () => {
+  // The full funnel read people 1 and 2 of its order and passed 2.
+  const checked = (personId: number) => ({ personId, rank: 0, outcome: "checked" as const, problem: null, results: [], passesMustHaves: personId === 2 });
+  const detail = (reachable: number[]) => ({ criteria: [], lanes: { structured: [], notes: [] }, checked: [checked(1), checked(2)], reachable });
+
+  it("is known past the stored top 100 from the full funnel's whole order", () => {
+    // Its ranking is 2, 1, 3, 4 ...: the top 101 is people 1 to 101, all in the answer key.
+    expect(wholeRPrecision(detail(range(1, 150)), REVIEWS.adaptive, range(1, 101))).toBe(1);
+    expect(wholeRPrecision(detail(range(1, 150)), REVIEWS.adaptive, [1, 3])).toBe(0.5);
+  });
+
+  it("is unknown past the order when the order is not the whole pool", () => {
+    expect(wholeRPrecision(detail(range(1, 500)), REVIEWS.adaptive, range(1, 501))).toBeNull();
+    expect(wholeRPrecision(detail(range(1, 150)), REVIEWS.adaptive, range(1, 501))).toBe(150 / 501);
+  });
+});
+
 describe("the benchmark harness", () => {
   let owner: Kysely<Database>;
   let pipeline: Kysely<PipelineDatabase>;
@@ -67,10 +84,12 @@ describe("the benchmark harness", () => {
 
   const t1 = BRIEFS.filter((brief) => brief.id === "T1");
   const plan = { briefs: t1, pipelines: ["keyword" as const], commit: "abc123", people: null };
+  // What counts as the whole run when these tests publish one: T1 through the pipelines given.
+  const wholeT1 = (...pipelines: string[]) => ({ whole: { briefs: ["T1"], pipelines } });
 
   it("runs every brief through every pipeline and saves the scored run with its settings", async () => {
     const runId = await runBenchmark({ owner, pipeline }, plan);
-    await publishRun(owner, runId);
+    await publishRun(owner, runId, wholeT1("keyword"));
 
     const run = await readPublishedRun(site);
     expect(run?.id).toBe(runId);
@@ -113,8 +132,8 @@ describe("the benchmark harness", () => {
     const first = await runBenchmark({ owner, pipeline }, plan);
     const second = await runBenchmark({ owner, pipeline }, plan);
 
-    await publishRun(owner, first);
-    await publishRun(owner, second);
+    await publishRun(owner, first, wholeT1("keyword"));
+    await publishRun(owner, second, wholeT1("keyword"));
 
     expect((await readPublishedRun(site))?.id).toBe(second);
     await expect(owner.updateTable("bench.run").set({ published: true }).execute()).rejects.toThrow();
@@ -156,7 +175,7 @@ describe("the benchmark harness", () => {
     losing = false;
     const logged: string[] = [];
     await resumeBenchmark({ owner, pipeline, voyage }, stopped?.id ?? 0, "abc123", (line) => logged.push(line));
-    await publishRun(owner, stopped?.id ?? 0);
+    await publishRun(owner, stopped?.id ?? 0, { whole: { briefs: ["T1", "T2"], pipelines: ["hybrid_rerank"] } });
 
     const run = await readPublishedRun(site);
     expect(run?.results.map((result) => [result.briefId, result.pipeline, result.recallAt100])).toEqual([
@@ -299,7 +318,8 @@ describe("the benchmark harness", () => {
       `Run ${runId} ran the criteria check with other settings than these`,
     );
     await owner.updateTable("bench.run").set({ status: "finished" }).where("id", "=", runId).execute();
-    await publishRun(owner, runId);
+    // Published by hand: a sample run is never published, but this checks what the site reads of a run.
+    await owner.updateTable("bench.run").set({ published: true }).where("id", "=", runId).execute();
 
     // Each full funnel's warm-up checks one person; its search of T1 checks both people in play.
     expect(reads).toEqual([1, 1, 2, 2]);
@@ -323,7 +343,6 @@ describe("the benchmark harness", () => {
     expect(run?.settings.people).toEqual([2, 3]);
     expect(run?.settings.funnel).toEqual({ ...FUNNEL_SETTINGS, parseModel: "claude-haiku-5-5", parseEffort: "low" });
     expect(run?.settings.criteriaCheck).toEqual({ ...REVIEWS.fixed, pipelines: { full_funnel_haiku: CHECK_SETTINGS.haiku, full_funnel_sonnet: CHECK_SETTINGS.sonnet } });
-    expect(run?.settings.modelComparison).toEqual(["full_funnel_haiku", "full_funnel_sonnet"]);
     // What the Results page reads beside the scores: no batched pipeline, every result's R-precision
     // (T1's answer key here is Mei Tanaka (3) alone, so it is whether she ranks first), and no recall
     // by review depth, which pnpm bench:complete adds once it has checked past the live review.
@@ -370,7 +389,8 @@ describe("the benchmark harness", () => {
     };
     const connections = { owner, pipeline, voyage, parse, checkers: { full_funnel_haiku: checker, full_funnel_sonnet: { ...checker, settings: CHECK_SETTINGS.sonnet } }, hidden: fixture };
 
-    await expect(runBenchmark(connections, { ...plan, pipelines: ["full_funnel_sonnet"] })).rejects.toThrow(
+    const d1 = BRIEFS.filter((brief) => brief.id === "D1");
+    await expect(runBenchmark(connections, { ...plan, briefs: d1, pipelines: ["full_funnel_sonnet"] })).rejects.toThrow(
       /^A review of up to 500 people on .+ reserves at least \$.+ a search, more than Anthropic's cap of \$15\.00/,
     );
     expect(await owner.selectFrom("bench.run").select("id").execute()).toEqual([]);
@@ -400,9 +420,8 @@ describe("the benchmark harness", () => {
 
   it("saves the people of a limited run in id order, so the order they were given in cannot hint at the answer key", async () => {
     const runId = await runBenchmark({ owner, pipeline }, { ...plan, people: [3, 1, 2] });
-    await publishRun(owner, runId);
 
-    expect((await readPublishedRun(site))?.settings.people).toEqual([1, 2, 3]);
+    expect((await readRun(owner, runId))?.settings.people).toEqual([1, 2, 3]);
   });
 
   it("refuses, before saving anything, a limited run with a brief that has nobody among the people given", async () => {
@@ -431,20 +450,45 @@ describe("the benchmark harness", () => {
     };
     const runId = await runBenchmark({ owner, pipeline, voyage, parse, checkers: { full_funnel_haiku: checker }, hidden: fixture }, { ...plan, pipelines: ["full_funnel_haiku"] });
 
-    await expect(publishRun(owner, runId)).rejects.toThrow(`Run ${runId} lacks its second step: the batch checks past adaptive review and Sonnet's. See what they cost with pnpm bench:complete ${runId} --plan`);
+    const whole = wholeT1("full_funnel_haiku").whole;
+    await expect(publishRun(owner, runId, { whole })).rejects.toThrow(`Run ${runId} lacks its second step: the batch checks past adaptive review and Sonnet's. See what they cost with pnpm bench:complete ${runId} --plan`);
     expect(await readPublishedRun(site)).toBeNull();
 
-    await sql`update bench.run set settings = settings || '{"reviewSweep": {"depth": 300, "api": "batch", "costUsd": 0.5}}'::jsonb where id = ${runId}`.execute(owner);
+    await sql`update bench.run set settings = settings || '{"reviewSweep": {"depth": 300, "api": "batch", "costUsd": 0.5, "commit": "def456"}}'::jsonb where id = ${runId}`.execute(owner);
     const finding = { title: "Checking people one by one finds more of them", body: "Written by hand from the run." };
-    await expect(publishRun(owner, runId, Array.from({ length: 5 }, () => finding))).rejects.toThrow();
+    await expect(publishRun(owner, runId, { whole, findings: Array.from({ length: 5 }, () => finding) })).rejects.toThrow();
     const withExtraKey = { ...finding, note: "an extra key" };
-    await expect(publishRun(owner, runId, [withExtraKey])).rejects.toThrow();
-    await expect(publishRun(owner, runId, [{ ...finding, body: " " }])).rejects.toThrow();
+    await expect(publishRun(owner, runId, { whole, findings: [withExtraKey] })).rejects.toThrow();
+    await expect(publishRun(owner, runId, { whole, findings: [{ ...finding, body: " " }] })).rejects.toThrow();
     expect(await readPublishedRun(site)).toBeNull();
 
-    await publishRun(owner, runId, [finding]);
+    await publishRun(owner, runId, { whole, findings: [finding] });
 
     expect((await readPublishedRun(site))?.id).toBe(runId);
     expect((await readRunExtras(site, runId)).findings).toEqual([finding]);
+  });
+
+  it("publishes only a whole test run of the whole firm", async () => {
+    const t1Run = await runBenchmark({ owner, pipeline }, plan);
+    await expect(publishRun(owner, t1Run)).rejects.toThrow(`Run ${t1Run} searched 1 of the ${WHOLE_RUN.briefs.length} test briefs, without vector, hybrid, hybrid_rerank, funnel, full_funnel_haiku, full_funnel_sonnet: only a whole test run can be published`);
+    await expect(publishRun(owner, t1Run, wholeT1("keyword", "vector"))).rejects.toThrow(`Run ${t1Run} searched 1 of the 1 test briefs, without vector`);
+
+    const sample = await runBenchmark({ owner, pipeline }, { ...plan, people: [1, 2, 3] });
+    await expect(publishRun(owner, sample, wholeT1("keyword"))).rejects.toThrow(`Run ${sample} searched only a sample of the firm`);
+
+    await owner.insertInto("hidden.answer_key").values({ brief_id: "D1", person_id: 1 }).onConflict((conflict) => conflict.doNothing()).execute();
+    const withDev = await runBenchmark({ owner, pipeline }, { ...plan, briefs: [...t1, ...BRIEFS.filter((brief) => brief.id === "D1")] });
+    await expect(publishRun(owner, withDev, wholeT1("keyword"))).rejects.toThrow(`Run ${withDev} searched dev briefs, which were tuned on`);
+    expect(await readPublishedRun(site)).toBeNull();
+  });
+
+  it("refuses, before spending anything, a test run whose Sonnet full funnel would review adaptively", async () => {
+    const checker: CriteriaChecker = { settings: CHECK_SETTINGS.sonnet, check: async () => ({ checks: [], calls: [], latencyMs: 0 }) };
+    const sonnetRun = { ...plan, pipelines: ["full_funnel_sonnet" as const], review: REVIEWS.adaptive };
+
+    await expect(runBenchmark({ owner, pipeline, checkers: { full_funnel_sonnet: checker }, hidden: fixture }, sonnetRun)).rejects.toThrow(
+      "A test run cannot review adaptively on Sonnet: leave full_funnel_sonnet out, and pnpm bench:complete adds it by batch, or use --review fixed",
+    );
+    expect(await owner.selectFrom("bench.run").select("id").execute()).toEqual([]);
   });
 });
