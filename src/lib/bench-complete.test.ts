@@ -443,15 +443,15 @@ describe("completing a run by the batch API", () => {
 
     const lines = await planBenchmark(owner, { briefs: BRIEFS.filter((brief) => brief.id === "T1"), pipelines: ["full_funnel_haiku"], review: REVIEWS.adaptive, depth: 300 });
 
-    // One brief and one warm-up search; adaptive review expected to read 189 and at most 500, and
+    // One brief and one warm-up search; adaptive review expected to read 189 and at most 1,000, and
     // the warm-up one person; the sweep from 189 down to 300 at half the live price.
-    const stepOne = { expected: 2 * 0.00025 + 190 * liveCall.costUsd, most: 2 * 0.00025 + 501 * liveCall.costUsd };
+    const stepOne = { expected: 2 * 0.00025 + 190 * liveCall.costUsd, most: 2 * 0.00025 + 1001 * liveCall.costUsd };
     expect(lines).toEqual([
       "A run of 1 briefs through full_funnel_haiku, reviewing adaptively, from 1 stored searches. At most: each search and check as dear as the dearest stored.",
       "  Step one, live:",
       `    Voyage, for searches and query embeddings: expected ${usd(2 * voyageCost)}, at most ${usd(2 * voyageCost)}`,
       `    Parsing the briefs on Anthropic: expected ${usd(0.0005)}, at most ${usd(0.0005)}`,
-      `    Checks, 189 people a brief expected, as adaptive review read on the dev briefs, 500 at most: expected ${usd(190 * liveCall.costUsd)}, at most ${usd(501 * liveCall.costUsd)}`,
+      `    Checks, 189 people a brief expected, as adaptive review read on the dev briefs, 1000 at most: expected ${usd(190 * liveCall.costUsd)}, at most ${usd(1001 * liveCall.costUsd)}`,
       "  Step two, pnpm bench:complete, by batch at half price:",
       `    Haiku, from where adaptive review stopped down to 300 a brief: expected ${usd((111 * liveCall.costUsd) / 2)}, at most ${usd((300 * liveCall.costUsd) / 2)}`,
       `    Sonnet, the first 50 people of each brief, at Haiku's tokens at Sonnet's price, likely low, as nothing Sonnet spent by batch is stored: expected ${usd(50 * sonnetPerCheck)}, at most ${usd(50 * sonnetPerCheck)}`,

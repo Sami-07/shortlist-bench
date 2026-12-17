@@ -27,9 +27,9 @@ export const FunnelSettings = z.object({
 export type FunnelSettings = z.infer<typeof FunnelSettings>;
 
 export const FUNNEL_SETTINGS: FunnelSettings = {
-  structuredDepth: 500,
-  notesDepth: 500,
-  poolSize: 500,
+  structuredDepth: 1000,
+  notesDepth: 1000,
+  poolSize: 1000,
   mergeK: 60,
   structuredWeight: 2,
   boost: { mustHave: 1, niceToHave: 0.5, unknownShare: 0.5 },

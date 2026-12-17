@@ -64,8 +64,8 @@ describe("wholeRPrecision", () => {
   });
 
   it("is unknown past the order when the order is not the whole pool", () => {
-    expect(wholeRPrecision(detail(range(1, 500)), REVIEWS.adaptive, range(1, 501))).toBeNull();
-    expect(wholeRPrecision(detail(range(1, 150)), REVIEWS.adaptive, range(1, 501))).toBe(150 / 501);
+    expect(wholeRPrecision(detail(range(1, REVIEWS.adaptive.depth)), REVIEWS.adaptive, range(1, REVIEWS.adaptive.depth + 1))).toBeNull();
+    expect(wholeRPrecision(detail(range(1, 150)), REVIEWS.adaptive, range(1, REVIEWS.adaptive.depth + 1))).toBe(150 / (REVIEWS.adaptive.depth + 1));
   });
 });
 
@@ -391,7 +391,7 @@ describe("the benchmark harness", () => {
 
     const d1 = BRIEFS.filter((brief) => brief.id === "D1");
     await expect(runBenchmark(connections, { ...plan, briefs: d1, pipelines: ["full_funnel_sonnet"] })).rejects.toThrow(
-      /^A review of up to 500 people on .+ reserves at least \$.+ a search, more than Anthropic's cap of \$15\.00/,
+      /^A review of up to 1000 people on .+ reserves at least \$.+ a search, more than Anthropic's cap of \$15\.00/,
     );
     expect(await owner.selectFrom("bench.run").select("id").execute()).toEqual([]);
 

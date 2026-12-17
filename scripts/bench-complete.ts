@@ -10,7 +10,7 @@ import { saveMissesAfterRun } from "../src/lib/misses";
 nextEnv.loadEnvConfig(process.cwd(), true);
 
 const usage =
-  "Usage: pnpm bench:complete <run id> --budget D [--depth 300|500] [--plan]\n" +
+  "Usage: pnpm bench:complete <run id> --budget D [--depth 300|500|1000] [--plan]\n" +
   "  Completes a finished run by the batch API, at half price: Haiku on the people adaptive review did not read,\n" +
   "  down to --depth (default 300) on every brief, and Sonnet on the first 50 people of each brief.\n" +
   "  --budget  the most completing this run may spend on Anthropic in total, across all tries (ledger job bench-complete-<run id>)\n" +

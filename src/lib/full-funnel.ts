@@ -20,11 +20,11 @@ export type Review = z.infer<typeof Review>;
 
 // The two reviews tuned on the dev briefs (docs/tuning.md). Fixed checks the top 50 at once: live
 // search and the stored examples use it, for the visitor's wait and the daily limit. Adaptive, the
-// benchmark's default, goes on in pages of 10 until 40 people judged in a row fail, up to 500: it finds
+// benchmark's default, goes on in pages of 10 until 40 people judged in a row fail, up to 1,000: it finds
 // more right people on broad searches, but reviews nearly four times as many, one page after another.
 export const REVIEWS = {
   fixed: { pageSize: 50, emptyPages: 1, depth: 50 },
-  adaptive: { pageSize: 10, emptyPages: 4, depth: 500 },
+  adaptive: { pageSize: 10, emptyPages: 4, depth: 1000 },
 } satisfies Record<string, Review>;
 
 // onCheck receives each checked person's result as soon as it is done.

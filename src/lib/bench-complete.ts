@@ -22,10 +22,10 @@ import { readRecords } from "./visible-record";
 // batch is sent once, whatever stops the job: run it again and it picks each one up by its id.
 
 // How deep the Haiku check reads every brief: 300 (where fixed review matched adaptive review on
-// the dev briefs, docs/tuning.md), or 500, adaptive review's own limit.
-export const SWEEP_DEPTHS = [300, 500] as const;
+// the dev briefs, docs/tuning.md), 500, adaptive review's limit before, or 1,000, its own limit.
+export const SWEEP_DEPTHS = [300, 500, 1000] as const;
 // The fixed reviews the review-depth chart shows, as deep as the sweep goes.
-const POINTS = [10, 20, 30, 50, 100, 150, 200, 250, 300, 400, 500];
+const POINTS = [10, 20, 30, 50, 100, 150, 200, 250, 300, 400, 500, 750, 1000];
 // The fixed review, which Sonnet's checks and the model comparison use: the first 50 people.
 const FIRST = REVIEWS.fixed.depth;
 const HAIKU = "full_funnel_haiku";

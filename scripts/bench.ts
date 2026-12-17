@@ -21,12 +21,12 @@ nextEnv.loadEnvConfig(process.cwd(), true);
 
 const usage =
   "Usage: pnpm bench [--set dev|test] [--family N] [--brief ID] [--pipeline keyword,vector,...] [--sample] [--review fixed|adaptive] [--budget D] [--parse-budget D] [--check-budget D] [--voyage-tier free|1]\n" +
-  "       pnpm bench --plan [--set dev|test] [--family N] [--brief ID] [--pipeline keyword,vector,...] [--review fixed|adaptive] [--depth 300|500]\n" +
+  "       pnpm bench --plan [--set dev|test] [--family N] [--brief ID] [--pipeline keyword,vector,...] [--review fixed|adaptive] [--depth 300|500|1000]\n" +
   "       pnpm bench --resume <run id> [--budget D] [--parse-budget D] [--check-budget D] [--voyage-tier free|1]\n" +
   "  --brief        one brief by its id, such as D7, alone or with --set and --family that include it\n" +
   `  --pipeline     one or more of ${PIPELINE_NAMES.join(", ")} (default: all)\n` +
   "  --sample       search only the 200 people of the notes sample, and score against their part of each answer key\n" +
-  "  --review       how the full funnels' criteria check reads each ranking: adaptive (pages of 10 until 40 people judged in a row fail, up to 500; the default) or fixed (the top 50, as live search checks)\n" +
+  "  --review       how the full funnels' criteria check reads each ranking: adaptive (pages of 10 until 40 people judged in a row fail, up to 1,000; the default) or fixed (the top 50, as live search checks)\n" +
   "  --resume       carry on a run that stopped part way, running only the searches it has no result for, with the same code\n" +
   "  --budget       the most the bench may spend in total, across all its runs; needed when a pipeline calls Voyage\n" +
   "  --parse-budget the most the funnels' query parsing may spend on Anthropic in total, across all runs; needed for a funnel\n" +

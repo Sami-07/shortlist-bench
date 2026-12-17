@@ -196,7 +196,7 @@ function missReason({ rule, firm, detail, funnel, passHardFilters }: MissInput, 
     if (filters.length > 0 && !passHardFilters.has(personId)) {
       const kept =
         `None of their work-history rows passes the funnel's hard filters (${filters.map(describe).join(" and ")}), so the search by profile fields ` +
-        `could not return them, and the search of notes and text did not rank them in its first ${funnel.notesDepth}.`;
+        `could not return them, and the search of notes and text did not rank them in its first ${funnel.notesDepth.toLocaleString("en-US")}.`;
       return { reason: "hard_filter", detail: stale ? `${kept} ${STALE}` : kept };
     }
   }
@@ -215,7 +215,7 @@ function missReason({ rule, firm, detail, funnel, passHardFilters }: MissInput, 
   if (detail && funnel) {
     return {
       reason: "below_cutoff",
-      detail: `The search by profile fields did not rank them in its first ${funnel.structuredDepth}, nor the search of notes and text in its first ${funnel.notesDepth}, so they were not in the final ranking.`,
+      detail: `The search by profile fields did not rank them in its first ${funnel.structuredDepth.toLocaleString("en-US")}, nor the search of notes and text in its first ${funnel.notesDepth.toLocaleString("en-US")}, so they were not in the final ranking.`,
     };
   }
   return {

@@ -256,10 +256,10 @@ export default function MethodPage() {
           </Term>
           <Term term="Funnel retrieval">
             {modelName(PARSE_MODEL)} reads the sentence into criteria. A structured lane over work-history rows and company
-            records keeps its top {FUNNEL_SETTINGS.structuredDepth}; a notes lane, Vector with no filter,
-            keeps its top {FUNNEL_SETTINGS.notesDepth}, finding facts told only in notes. Reciprocal rank fusion (constant{" "}
+            records keeps its top {FUNNEL_SETTINGS.structuredDepth.toLocaleString("en-US")}; a notes lane, Vector with no filter,
+            keeps its top {FUNNEL_SETTINGS.notesDepth.toLocaleString("en-US")}, finding facts told only in notes. Reciprocal rank fusion (constant{" "}
             {FUNNEL_SETTINGS.mergeK}), the structured lane weighing {FUNNEL_SETTINGS.structuredWeight} to the notes
-            lane&apos;s 1, merges them into a pool of {FUNNEL_SETTINGS.poolSize}. A must-have past search keeps only people with a past-search line. No reranker: on
+            lane&apos;s 1, merges them into a pool of {FUNNEL_SETTINGS.poolSize.toLocaleString("en-US")}. A must-have past search keeps only people with a past-search line. No reranker: on
             the dev briefs it did not beat the merged order.
           </Term>
           <Term term="Full funnel (Haiku and Sonnet)">
@@ -273,11 +273,11 @@ export default function MethodPage() {
           <Term term="Adaptive and fixed review">
             The benchmark&apos;s Full funnel (Haiku) checks pages of {REVIEWS.adaptive.pageSize} until{" "}
             {REVIEWS.adaptive.pageSize * REVIEWS.adaptive.emptyPages} people judged in a row fail, or{" "}
-            {REVIEWS.adaptive.depth} people. Reviewing until matches run out was the author&apos;s design going in; tuning
+            {REVIEWS.adaptive.depth.toLocaleString("en-US")} people. Reviewing until matches run out was the author&apos;s design going in; tuning
             cut the stop from 5 empty pages to {REVIEWS.adaptive.emptyPages}, as the fifth found one more right person
             across the dev briefs for 24 more checks a brief. One similarity or rerank-score cut for every search was
             tested and dropped: scores sit on a different scale for each brief. Full funnel (Sonnet) and live search check
-            the top {REVIEWS.fixed.depth} at once: on Sonnet, adaptive would reserve more than the spending cap; live, its
+            the top {REVIEWS.fixed.depth} at once: on Sonnet, one adaptive search could cost more than the spending cap; live, its
             check would take about 2 minutes against 13 seconds, past the {SEARCH_TIME_LIMIT_MS / 1000}-second limit.
           </Term>
         </dl>

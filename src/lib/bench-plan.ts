@@ -14,7 +14,8 @@ import { PROVIDER_CAP_USD, ProviderCall, spentUsd, usd } from "./spend";
 // What a test run should cost, worked out before any of it is paid for, from the searches stored
 // in finished runs: pnpm bench --plan. It prints totals only, so it shows nothing about a test brief.
 
-// How many people adaptive review read a brief on the dev briefs, on average (docs/tuning.md).
+// How many people adaptive review read a brief on the dev briefs, on average, when it could read 500
+// (docs/tuning.md). At 1,000 a replay with a perfect check read 8 more a brief, so this runs a little low.
 const ADAPTIVE_READ_ON_DEV = 189;
 // pnpm bench:complete sends its checks in parts of this many people, so the most any one part can
 // reserve stays small beside what is left under the cap.
