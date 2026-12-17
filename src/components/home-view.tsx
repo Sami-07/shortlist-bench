@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { EvidenceQuote } from "@/components/evidence-quote";
+import { RunFigures } from "@/components/results-view";
 import type { StoredExample } from "@/lib/examples";
 import { formatPercent, type Comparison, type ResultsView as View } from "@/lib/results";
 
@@ -23,6 +24,8 @@ export function HomeView({ view, examples }: { view: View; examples: StoredExamp
   const firstFiftyTop = view.reviewDepth?.fixed?.rPrecision ?? null;
   return (
     <>
+      <RunFigures view={view} />
+
       <Section title="What this is">
         <p>
           A synthetic executive search firm of {view.firmPeople.toLocaleString("en-US")} people, with profiles,
@@ -82,11 +85,11 @@ export function HomeView({ view, examples }: { view: View; examples: StoredExamp
           {/* The cause rests on the reasons written after reading this run's wrong matches. */}
           {wrong && wrong.acceptedWrongly > 0 && (
             <Point status={null}>
-              Of everyone it accepted, {formatPercent(1 - wrong.acceptedWrongly / wrong.accepted)} were right, and in{" "}
-              {wrong.searchesNoneWrong} of the {wrong.searches} searches all of them were. Most of the others came from
-              one search, &ldquo;ran marketing at a healthtech company&rdquo;: it counted marketing directors too, while
-              our answer list counts only VPs and above. A next step is to ask the recruiter which they mean before
-              searching.
+              Of everyone it accepted, {formatPercent(1 - wrong.acceptedWrongly / wrong.accepted)} were right. In{" "}
+              {wrong.searchesNoneWrong} of the {wrong.searches} searches, it did not accept a single wrong person. Most
+              of the wrong ones came from one search, &ldquo;ran marketing at a healthtech company&rdquo;: it counted
+              marketing directors too, while our answer list counts only VPs and above. A next step is to ask the
+              recruiter which they mean before searching.
             </Point>
           )}
           {depthVerdict && (

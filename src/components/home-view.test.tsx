@@ -113,6 +113,8 @@ describe("the home page", () => {
     const shown = render(unsettledCheck);
 
     expect(shown).toContain("A synthetic executive search firm of 12,345 people");
+    expect(shown).toContain("30 test searches");
+    expect(shown).toContain("search methods compared");
     expect(shown).toContain("Share of the right people found in the first 100 results, over the 30 test searches.");
     expect(shown).toContain("Hybrid search keyword and meaning search together 47%");
     expect(shown).toContain("Criteria search splits the sentence into criteria, then searches jobs and notes 71%");
@@ -142,7 +144,7 @@ describe("the home page", () => {
     const withAccepted = { ...run, settings: { ...run.settings, accepted: { totals: { full_funnel_haiku: totals }, reasons } } };
     const shown = text(renderToStaticMarkup(<HomeView view={shapeResults(withAccepted, extras)} examples={[]} />));
 
-    expect(shown).toContain("Of everyone it accepted, 78% were right, and in 17 of the 30 searches all of them were.");
+    expect(shown).toContain("Of everyone it accepted, 78% were right. In 17 of the 30 searches, it did not accept a single wrong person.");
     expect(render(unsettledCheck)).not.toContain("Of everyone it accepted");
   });
 

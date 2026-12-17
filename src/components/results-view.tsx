@@ -136,7 +136,7 @@ function Term({ children }: { children: ReactNode }) {
   return <span className="font-medium text-foreground">{children}</span>;
 }
 
-function RunFigures({ view }: { view: View }) {
+export function RunFigures({ view }: { view: View }) {
   const figures = [
     view.sampledPeople === null
       ? { value: view.firmPeople, label: "synthetic people in the firm" }
