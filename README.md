@@ -276,9 +276,11 @@ a search ranks chunks without rebuilding them (see [docs/providers.md](docs/prov
 **Vector pipeline.** Every chunk is embedded once with Voyage's `voyage-4` at 512 dimensions and stored as a 16-bit
 `halfvec`, keyed by the SHA-256 of its text, so a chunk stored again under a new id, as the notes job does, keeps its
 embedding (the size and the key are explained in [docs/providers.md](docs/providers.md)). A search embeds the
-recruiter's sentence as a query and scores every chunk by cosine similarity. People are scored the way Keyword scores
-them: their best chunk, plus 10% for each other chunk that matches, where a chunk matches when its similarity is at
-least `MATCH_SIMILARITY` in `src/lib/pipelines.ts`, set on the dev set. `pnpm embed` is resumable: it embeds only texts
+recruiter's sentence as a query and scores each person by their best chunk's cosine similarity. It first reads a
+512-bit string kept beside each embedding, the sign of each of its numbers, and scores in full only the 6,000 chunks
+whose signs differ least from the query's; on the dev briefs that keeps every person of exact scoring's top 100.
+Unlike Keyword, it adds nothing for a person's other close chunks (see [docs/providers.md](docs/providers.md) for why
+and the measurements). `pnpm embed` is resumable: it embeds only texts
 with no embedding yet, a batch at a time, so a stopped run carries on and a second run pays nothing.
 
 **Hybrid pipeline.** Keyword's and Vector's rankings of people fused with reciprocal rank fusion in one database

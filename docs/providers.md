@@ -250,7 +250,7 @@ it leaves `visible.chunk` unaltered.
 (3.90 bytes a token), $0.0066 at list price, 17 requests in about 22 minutes at the free tier's limit. Running it again
 embedded nothing and made no call.
 
-**When a chunk matches in Vector (`MATCH_SIMILARITY`), set on the dev set.** On the sample, a dev brief's sentence has
+**When a chunk matched in Vector (`MATCH_SIMILARITY`, removed in migration `0015_lighter_search`).** On the sample, a dev brief's sentence has
 a median cosine similarity of 0.24 to 0.35 with the sample's chunks, a 99th percentile of 0.45 to 0.65 and a best of
 0.55 to 0.72. Scored on the 10 dev briefs over the sample (each brief has exactly 6 answer-key people there):
 
@@ -285,8 +285,8 @@ lane):
 On the full firm the bonus does not help. For D2 and D9, 3 to 4% of all chunks reach 0.55, so a person with many
 loosely similar chunks outranks one with a single close match; D2's precision in the top 10 falls from 0.8 to 0.5. At
 0.65 so few chunks match that the bonus hardly ever applies: no bonus at all scored about the same, within one person
-in 100 top-10 places, while 0.55 loses 9 of them in Vector. The value is 0.65, not removed, so the scoring rule stays
-the one Keyword uses.
+in 100 top-10 places, while 0.55 loses 9 of them in Vector. Migration `0015_lighter_search` removed the bonus from
+Vector (see below).
 
 **Search over the full firm (measured 2026-12-16, 84,260 chunks).** Before migration `0008_chunk_search`, a dev
 search took 3 to 19 seconds in Keyword, 0.8 to 54 seconds in Vector and 4 to 20 seconds in Hybrid, measured in the
@@ -344,34 +344,75 @@ free 500, and it would make the results approximate. It is not worth it at this 
 
 **Vector reads the signs of each embedding first (migration `0015_lighter_search`, measured 2026-12-17).** Once the
 firm was full, Vector took 5 to 8 seconds when the database had been idle and 1.3 seconds at best. It read all 94 MB
-of `chunk_embedding` on every search, and Postgres 17 reads a table larger than a quarter of `shared_buffers` (224 MB on
-the free plan, so 56 MB) through a ring of 256 kB of buffers, so none of it stayed in memory. `visible.embedding_sign`
-now keeps the sign of each of an embedding's 512 numbers (`binary_quantize`, the rule Voyage uses for its own binary
-embeddings), 11 MB with a 5.6 MB key, filled by triggers on `chunk_embedding`. Vector reads it whole, picks the 6,000
-chunks whose signs differ least from the query's (each difference weighed by the size of the query's number there),
-and scores those with their full embedding, which it reaches through the primary key, so they stay in memory.
+of `chunk_embedding` on every search, and Postgres reads a table larger than a quarter of `shared_buffers` (224 MB on
+the free plan, so 56 MB) through a small ring of buffers, so none of it stayed in memory. `visible.embedding_sign` now
+keeps the sign of each of an embedding's 512 numbers (`binary_quantize`, the rule Voyage uses for its own binary
+embeddings), filled by triggers on `chunk_embedding`. Vector reads it whole, takes the 6,000 chunks with the fewest
+signs unlike the query's (`bit_count` of the two signs XORed, ties broken by `body_hash`), and scores only those with
+their full embedding, each read through the primary key in a subquery. With a join there, a reviewer saw the planner pick
+a hash join over a full read of `chunk_embedding` at `random_page_cost` 4 on a test database; the subquery reads by key
+on the local copy at 1.1 and at 4, with and without statistics. The people filter is an `exists`: as an `in`, a filter
+of 15,000 people made a hash too large for `work_mem`, and the plan compared every sign with every filtered chunk (it
+had not ended after 10 minutes), where `exists` looks each one up by key (0.3 seconds). The real database has `random_page_cost` 1.1 for the owner and the pipeline login.
 
-Measured on a local copy of the visible tables (PGlite, Postgres 19 with pgvector 0.8.7, `shared_buffers` 224 MB),
-Vector at depth 500, counting 8 kB blocks; "exact" compares the top people with the old Vector on the 10 dev briefs
-and on 120 query-like vectors made from them (sums of two briefs, and briefs with noise):
+How near this is to scoring every chunk, by the share of exact best-chunk scoring's top 10 / 100 / 200 / 500 people it
+keeps, on a local copy of the visible tables (PGlite, Postgres 19, pgvector 0.8.7). Dev: the 10 dev briefs. Other: 110
+unlike queries (40 single chunks, 30 sums of two unrelated chunks, 20 sums of four, 20 random directions). The filter
+is 3,000 random people. "Weighed" counts each unlike sign by the size of the query's number there, in 16 steps:
 
-| Vector | Added storage | Read, idle database | Read, warm | Time, warm (local) | Top 200 kept (dev / other) | Top 500 kept |
-| --- | --- | --- | --- | --- | --- | --- |
-| Before: every embedding | 0 | 100 MB | 93 MB on Postgres 17 (ring) | 0.6 to 0.7 s | 100% | 100% |
-| Plain sign distance, 5,000 scored in full | 17 MB | about 55 MB | 0 | 0.1 s | 99.7% / 97.8% | 97.3% / 94.1% |
-| **Weighed sign distance, 6,000 scored in full** | **17 MB** | **60 MB, 4 MB by the 5th search** | **0** | **0.2 to 0.3 s** | **100% / 99.9%** | **99.8% / 99.3%** |
+| First step | Scored in full | Dev | Other | Dev, filter | Other, filter |
+| --- | --- | --- | --- | --- | --- |
+| Plain | 2,000 | 1.00 / 0.976 / 0.956 / 0.872 | 0.90 / 0.855 / 0.825 / 0.756 | 1.00 / 0.999 / 0.990 / 0.939 | 0.97 / 0.948 / 0.937 / 0.903 |
+| Plain | 4,000 | 1.00 / 0.995 / 0.993 / 0.958 | 0.94 / 0.909 / 0.893 / 0.859 | 1.00 / 1.000 / 0.999 / 0.990 | 0.99 / 0.980 / 0.974 / 0.964 |
+| **Plain** | **6,000** | **1.00 / 1.000 / 0.999 / 0.981** | **0.95 / 0.932 / 0.920 / 0.899** | **1.00 / 1.000 / 1.000 / 0.998** | **1.00 / 0.992 / 0.989 / 0.984** |
+| Plain | 8,000 | 1.00 / 1.000 / 1.000 / 0.990 | 0.96 / 0.947 / 0.937 / 0.922 | 1.00 / 1.000 / 1.000 / 1.000 | 1.00 / 0.997 / 0.996 / 0.993 |
+| Weighed | 2,000 | 1.00 / 0.999 / 0.996 / 0.962 | 0.96 / 0.922 / 0.902 / 0.854 | 1.00 / 1.000 / 1.000 / 0.985 | 0.99 / 0.974 / 0.967 / 0.945 |
+| Weighed | 4,000 | 1.00 / 1.000 / 1.000 / 0.994 | 0.98 / 0.953 / 0.944 / 0.921 | 1.00 / 1.000 / 1.000 / 0.999 | 1.00 / 0.992 / 0.989 / 0.981 |
+| Weighed | 6,000 | 1.00 / 1.000 / 1.000 / 0.998 | 0.99 / 0.968 / 0.962 / 0.947 | 1.00 / 1.000 / 1.000 / 1.000 | 1.00 / 0.998 / 0.997 / 0.993 |
+| Weighed | 8,000 | 1.00 / 1.000 / 1.000 / 0.999 | 0.99 / 0.978 / 0.972 / 0.961 | 1.00 / 1.000 / 1.000 / 1.000 | 1.00 / 1.000 / 0.999 / 0.998 |
 
-Recall in the top 100 is the same as before for every dev family. Vectors cut to 256 dimensions were not tried:
-Voyage's documentation describes cutting Matryoshka embeddings for `voyage-4-large`, not for `voyage-4`. An HNSW index
-(about 110 to 130 MB) would not fit under the 430 MB this project keeps to.
+Plain at 6,000 is the smallest that keeps every dev brief's top 100 (one person of the top 200 differs, in one brief).
+Most of what it misses among the other queries is in random directions, which no sentence embeds to (0.66 of the top
+100 kept); on single chunks it keeps 1.000, on sums of two 0.995, on sums of four 0.973 (weighed: 1.000, 0.999,
+0.999). Weighing is more accurate on mixed queries but takes a second pass over the query's numbers that is harder to
+follow, and the dev briefs score the same either way.
 
-**Notes that name a company (same migration).** The funnel's structured lane reads a job out of a note that names a
-company its work history lacks. Found through `chunk_search`'s text index with the name as a phrase, that matched
-profiles too, and joining to `visible.chunk` to keep notes read every note's text: 59 to 107 MB from an idle database
-on the local copy, for companies of one industry up to every company. `chunk_note_words`, a text index over notes alone
-(10 MB), finds the notes holding every word of the name (`plainto_tsquery`), which it can answer without reading the
-text again, before `position()` checks the exact name as before: the same rows for every company, 9 to 40 MB read
-once and none after, and 3 to 5 times faster.
+Measured on the same copy, Vector at depth 100 on the dev briefs:
+
+| Vector | Read after a restart | Read once warm | Time, warm (local) |
+| --- | --- | --- | --- |
+| Before: every embedding | 100 MB | 91 MB (the ring) | 0.63 to 0.70 s |
+| After: 6,000 scored in full | 60 MB (11 MB of signs, 6 MB of `chunk_search_hash`, 44 MB through the key) | 0 | 0.18 to 0.19 s |
+
+Dev scores by family are unchanged from exact best-chunk scoring (precision in the top 10 / top 30 / recall in the top
+100: Vector 0.54 / 0.380 / 0.521, Hybrid 0.47 / 0.350 / 0.466 on the copy). Vectors cut to 256 dimensions were not
+tried: Voyage's documentation describes cutting Matryoshka embeddings for `voyage-4-large`, not for `voyage-4`.
+
+**A person's best chunk alone, in Vector (same migration).** Vector used to add 10% for each other chunk at 0.65 or
+more, as Keyword adds 10% for each other chunk that shares a word. Counting those chunks needs every chunk scored,
+which the first step above avoids, and on queries close to many chunks the bonus moves most of the ranking: with and
+without it, the top 100 share 0.16 to 0.67 of their people on 20 single chunks used as queries, and 0.07 to 0.49 on 20
+sums of two. The bonus did not help on the full firm (the sweep above: 0.54 /
+0.380 / 0.521 without it against 0.53 / 0.373 / 0.521 in Vector), so Vector dropped it. Keyword keeps it: a chunk
+matches a word or not, and a person whose chunks match more of the sentence's words is the better match, while a
+cosine similarity already grades how close the best chunk is. Keyword also finds every matching chunk through its text
+index anyway, so counting them costs nothing.
+
+**Notes that name a company (same migration).** Finding the notes that name a company through `chunk_search`'s text
+index with the name as a phrase matched profiles too, and joining to `visible.chunk` to keep notes read every note's
+text: 78 to 110 MB from an idle database on the local copy, for companies of one industry up to every company.
+`chunk_note_words`, a text index over notes alone, finds the notes holding every word of the name (`plainto_tsquery`)
+before the whole-word pattern checks the name as before: the same notes for each of the copy's 3,000 companies, 23 to
+52 MB read once and none after, and 2.6 to 3.3 times faster from an idle database. No query uses it until the funnel's note seats do.
+
+Storage added by the migration, on the local copy (the real database held 324 MB before it):
+
+| Relation | Size |
+| --- | --- |
+| `visible.embedding_sign` | 11 MB |
+| its primary key | 5.6 MB |
+| `chunk_note_words` | 10 MB |
+| **In all** | **27 MB** |
 
 ## Supabase
 
