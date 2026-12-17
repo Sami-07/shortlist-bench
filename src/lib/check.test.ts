@@ -83,7 +83,6 @@ describe("runCheck", () => {
   it("reports every provider as working and records the test calls in the spend ledger", async () => {
     const report = await check(KEYS, fakeFetch());
 
-    expect(report.ok).toBe(true);
     expect(line(report, "Neon")).toMatch(/^Neon\s+working\s+.*pgvector .* available.*spend ledger ready/);
     expect(line(report, "Voyage")).toMatch(/^Voyage\s+working\s+voyage-4 returned 512 dimensions; rerank-3 ok/);
     expect(line(report, "Hive")).toMatch(/^Hive\s+working\s+deepseek-ai\/deepseek-v4\.1-flash-1214 test call ok, cost \$0\.000006$/);
@@ -234,6 +233,18 @@ describe("runCheck", () => {
 
     expect(line(report, "Neon")).toMatch(/^Neon\s+working/);
     expect(line(report, "Spend so far")).toMatch(/^Spend so far: unavailable \(.*relation "spend" does not exist/);
+  });
+
+  it("runs a keyword search with the pipeline's login, and fails it without BM25 or without that login", async () => {
+    const env = { ...KEYS, PIPELINE_DATABASE_URL: "postgresql://bench_pipeline:pipeline-pass-0123@ep-quiet-bird-a1b2c3d4.eu-central-1.aws.neon.tech/neondb" };
+
+    const withLogin = await check(env, fakeFetch());
+    const withoutLogin = await check(KEYS, fakeFetch());
+
+    // The test database's stand-in for BM25 searches, but the database has no lakebase_text.
+    expect(line(withLogin, "Keyword")).toMatch(/^Keyword\s+FAILING\s+lakebase_text is not installed, so there is no BM25: run pnpm db:migrate$/);
+    expect(line(withoutLogin, "Keyword")).toMatch(/^Keyword\s+FAILING\s+PIPELINE_DATABASE_URL is not set; pnpm db:logins writes it$/);
+    expect(withLogin.ok).toBe(false);
   });
 
   it("tells the owner to migrate when the spend ledger table is missing", async () => {

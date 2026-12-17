@@ -438,6 +438,18 @@ migrations `0001` to `0016` were applied. Measured on 17 December 2026 unless a 
 - **Logins:** a role created with `login` and a password connects under its own name. `alter role ... password` takes
   only the password itself: Neon refuses a SCRAM verifier ("Neon only supports being given plaintext passwords"), so
   `pnpm db:logins` sends the password, never printing it.
+- **BM25** ([lakebase_text](https://neon.com/docs/extensions/lakebase-text)): version 0.1.3, installed in the
+  `extensions` schema by migration `0017_bm25`, with a `lakebase_bm25` index on `visible.chunk_search` (2.3 seconds to
+  build, 8 MB). `words <@> to_bm25query(query, index)` is a text's BM25 score negated, with the index's statistics,
+  which vacuum brings up to date. An index scan ordered by it stops at `lakebase_bm25.default_limit` texts (1,000 by
+  default, 65,535 at most), so Keyword scores every text that shares a word with the query, found through the text
+  index; on one sentence that was 36,852 texts, with the same scores as the index scan. `to_bm25query` names its type
+  without a schema, so `keyword_people` runs with `extensions` as its search path. The extension's functions need
+  granting to the pipeline login, as 0002 revoked execute on everything this login creates.
+- **Keyword and Hybrid with BM25**, as the pipeline login in a transaction that was rolled back, for "VPs of
+  Engineering at fintech companies in London", in the database only: Keyword's top 200 in 0.18 to 0.19 seconds, and
+  Hybrid (lanes 200 deep, top 100) in 0.25 seconds warm and 2.8 seconds the first time. With `ts_rank` the same
+  searches took 0.06 and 0.12 seconds, but "VPs" then matched no text, so they had fewer texts to rank.
 
 ## Supabase
 

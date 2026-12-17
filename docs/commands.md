@@ -10,7 +10,7 @@ command prints a key.
 | `pnpm typecheck` | Type-checks everything |
 | `pnpm lint` | Lints everything |
 | `pnpm test` | Runs the tests. They make no network calls: the database is an in-process Postgres (PGlite) |
-| `pnpm check` | Checks Neon, Voyage AI, Hive (DeepSeek V4.1 Flash) and the Anthropic API with the keys in `.env.local` |
+| `pnpm check` | Checks Neon, Voyage AI, Hive (DeepSeek V4.1 Flash) and the Anthropic API with the keys in `.env.local`, and that the pipeline login can run a keyword search with BM25 |
 | `pnpm db:migrate` | Brings the database schema up to date |
 | `pnpm db:logins` | Gives the `bench_pipeline`, `bench_site` and `bench_live` roles a login with a random password and writes `PIPELINE_DATABASE_URL`, `SITE_DATABASE_URL` and `LIVE_DATABASE_URL` to `.env.local`, without printing them. A login whose variable is already set is only checked. Each must be refused hidden facts and access keys |
 | `pnpm generate --size N [--seed S]` | Replaces the fictional firm in the database with N people from seed S (default 1), and stores each brief's answer key |

@@ -75,6 +75,16 @@ describe("pipelines", () => {
     expect(score(after, 2)).toBeLessThan(score(before, 2) * 1.5);
   });
 
+  it("Keyword reads a plural of a word in capitals as the word, so VPs finds the VPs, within the people asked for", async () => {
+    await writeFirm(owner, fixture, BRIEFS);
+    const ids = async (query: string, people?: number[]) =>
+      (await search(pipeline, { pipeline: "keyword", query, limit: 10, people })).people.map((person) => person.personId);
+
+    expect(await ids("VPs")).toEqual([1, 3]);
+    expect(await ids("VPs")).toEqual(await ids("VP"));
+    expect(await ids("VPs", [3, 4])).toEqual([3]);
+  });
+
   it("returns at most the requested number of people, with timing and usage", async () => {
     await writeFirm(owner, fixture, BRIEFS);
 

@@ -5,7 +5,7 @@ import { Migrator } from "kysely/migration";
 import { describe, expect, it } from "vitest";
 import { migrateToLatest, migrations, type Database } from "./db";
 import { PROVIDER_CAP_USD } from "./spend";
-import { openTestDatabases } from "../test-helpers/test-database";
+import { migrateTestDatabase, openTestDatabases } from "../test-helpers/test-database";
 
 const RESERVE_SPEND = "reserve_spend('anthropic', 'job', 'model', 0.01, 15, 1)";
 type Limits = { total_usd: number; day_usd: number; anthropic_cap_usd: number };
@@ -24,7 +24,7 @@ describe("database permissions", () => {
       alter default privileges in schema public grant all on functions to anon, authenticated;
     `);
     const db = new Kysely<Database>({ dialect: new PGliteDialect({ pglite }) });
-    await migrateToLatest(db);
+    await migrateTestDatabase(db);
 
     for (const role of ["anon", "authenticated"]) {
       for (const statement of [
@@ -203,6 +203,7 @@ describe("database permissions", () => {
     `.execute(owner);
 
     expect(rows).toEqual([
+      { name: "bm25_score", definer: false },
       { name: "fill_chunk_search", definer: false },
       { name: "fill_embedding_sign", definer: false },
       { name: "hybrid_people", definer: false },
@@ -210,6 +211,13 @@ describe("database permissions", () => {
       { name: "vector_people", definer: false },
     ]);
     await close();
+  });
+
+  it("refuses to migrate a database without lakebase_text, so Keyword can rank with nothing but BM25", async () => {
+    const db = new Kysely<Database>({ dialect: new PGliteDialect({ pglite: await PGlite.create({ extensions: { vector } }) }) });
+
+    await expect(migrateToLatest(db)).rejects.toMatchObject({ cause: { message: expect.stringContaining('"lakebase_text"') } });
+    await db.destroy();
   });
 
   it("gives every embedding stored before migration 0015 its signs, and every one stored after", async () => {
@@ -221,7 +229,7 @@ describe("database permissions", () => {
     const embedding = (first: number) => `[${[first, ...new Array<number>(511).fill(-1)].join(",")}]`;
     await db.insertInto("visible.chunk_embedding").values({ body_hash: Buffer.alloc(32, 1), embedding: embedding(1) }).execute();
 
-    await migrateToLatest(db);
+    await migrateTestDatabase(db);
     await db.insertInto("visible.chunk_embedding").values({ body_hash: Buffer.alloc(32, 2), embedding: embedding(-1) }).execute();
 
     const signs = await db.selectFrom("visible.embedding_sign").select([sql<string>`encode(body_hash, 'hex')`.as("hash"), sql<string>`signs::text`.as("signs")]).orderBy("body_hash").execute();

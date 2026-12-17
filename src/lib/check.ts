@@ -1,7 +1,7 @@
 import { sql, type Kysely } from "kysely";
 import { z } from "zod";
 import type { Database } from "./db";
-import { PROVIDER_VARIABLE, readProviderEnv, type Provider } from "./env";
+import { PROVIDER_VARIABLE, readDatabaseUrl, readProviderEnv, type Provider } from "./env";
 import { ANTHROPIC_VERSION } from "./http";
 import { anthropicCostUsd, deepseekCostUsd, voyageCostUsd } from "./prices";
 import { PROVIDER_CAP_USD, paidCall, spentUsd, usd, type Job, type PaidCallSpec } from "./spend";
@@ -36,6 +36,8 @@ export async function runCheck({ env, fetch, connect }: CheckDeps): Promise<{ ok
 
   const databaseEnv = readProviderEnv("neon", env);
   const db = databaseEnv.ok ? connect(databaseEnv.value) : null;
+  const pipelineUrl = readDatabaseUrl("PIPELINE_DATABASE_URL", env);
+  const pipeline = pipelineUrl.ok ? connect(pipelineUrl.value) : null;
   try {
     let ledger: Kysely<Database> | null = null;
     if (!databaseEnv.ok) {
@@ -44,6 +46,11 @@ export async function runCheck({ env, fetch, connect }: CheckDeps): Promise<{ ok
       const neon = await attempt(() => checkNeon(db));
       if (neon.ok) ledger = db;
       report("Neon", neon);
+    }
+    if (!pipelineUrl.ok) {
+      report("Keyword", { ok: false, detail: `${pipelineUrl.problem}; pnpm db:logins writes it` });
+    } else if (pipeline) {
+      report("Keyword", await attempt(() => checkKeyword(pipeline)));
     }
 
     const probes: [Provider, string, (http: Http, key: string) => Promise<Outcome>][] = [
@@ -76,6 +83,7 @@ export async function runCheck({ env, fetch, connect }: CheckDeps): Promise<{ ok
     }
   } finally {
     await db?.destroy();
+    await pipeline?.destroy();
   }
 
   return { ok: outcomes.every((o) => o.ok), lines: lines.map((line) => redact(line, env)) };
@@ -96,6 +104,19 @@ async function checkNeon(db: Kysely<Database>): Promise<Outcome> {
   const summary = `${version}, pgvector ${row.pgvector} available, ${size}`;
   if (!row.ledger_ready) return { ok: false, detail: `${summary}; spend ledger missing: run pnpm db:migrate` };
   return { ok: true, detail: `${summary}, spend ledger ready` };
+}
+
+// A keyword search through the pipeline's own login. A database without lakebase_text cannot be
+// migrated, but the tests' stand-in for BM25 searches without it, so this asks for the extension too.
+async function checkKeyword(pipeline: Kysely<Database>): Promise<Outcome> {
+  const { rows } = await sql<{ bm25: string | null; people: number }>`
+    select (select extversion from pg_extension where extname = 'lakebase_text') as bm25,
+      (select count(*)::int from visible.keyword_people('VP Engineering', null, 10)) as people
+  `.execute(pipeline);
+  const row = rows[0];
+  if (!row) throw new Error("the database returned no row");
+  if (row.bm25 === null) return { ok: false, detail: "lakebase_text is not installed, so there is no BM25: run pnpm db:migrate" };
+  return { ok: true, detail: `BM25 from lakebase_text ${row.bm25}; a search as bench_pipeline found ${row.people} people` };
 }
 
 type Http = (url: string, init: { method: "GET" | "POST"; headers: Record<string, string>; body?: unknown }) => Promise<unknown>;
@@ -312,9 +333,9 @@ function describe(error: unknown): string {
 // Strings under 8 characters are skipped: replacing them would garble ordinary words, and no
 // real API key is that short.
 function redact(line: string, env: Record<string, string | undefined>): string {
-  const secrets = [env.ANTHROPIC_API_KEY, env.DEEPSEEK_API_KEY, env.VOYAGE_API_KEY, env.DATABASE_URL];
-  const databaseUrl = env.DATABASE_URL;
-  if (databaseUrl && URL.canParse(databaseUrl)) {
+  const secrets = [env.ANTHROPIC_API_KEY, env.DEEPSEEK_API_KEY, env.VOYAGE_API_KEY, env.DATABASE_URL, env.PIPELINE_DATABASE_URL];
+  for (const databaseUrl of [env.DATABASE_URL, env.PIPELINE_DATABASE_URL]) {
+    if (!databaseUrl || !URL.canParse(databaseUrl)) continue;
     const password = new URL(databaseUrl).password;
     secrets.push(password);
     try {

@@ -1211,6 +1211,70 @@ export const migrations: Record<string, Migration> = {
       await sql`alter table bench.result add column r_precision double precision`.execute(db);
     },
   },
+  // Keyword scores texts with BM25 (docs/pipelines.md), from Neon's lakebase_text extension with its
+  // default settings. The index holds the word statistics BM25 needs: how many texts hold each word,
+  // and how long texts are. PGlite cannot have the extension, so tests run a stand-in for this
+  // migration alone (src/test-helpers/test-database.ts); without lakebase_text it fails.
+  "0017_bm25": {
+    async up(db) {
+      await sql`set local lock_timeout = '5s'`.execute(db);
+      await sql`create extension lakebase_text with schema extensions`.execute(db);
+      await sql`create index chunk_search_bm25 on visible.chunk_search using lakebase_bm25 (words)`.execute(db);
+      // 0002 revoked execute from everyone on functions this login creates, the extension's included.
+      // The <@> operator runs the second function.
+      await sql`grant execute on function extensions.to_bm25query(tsvector, regclass) to bench_pipeline`.execute(db);
+      await sql`
+        grant execute on function extensions._lakebase_bm25_evaluate_tsvector(tsvector, extensions.bm25query_tsvector)
+        to bench_pipeline`.execute(db);
+      // A text's BM25 score for the query's words. <@> gives it negated, for sorting an index scan.
+      await sql`
+        create function visible.bm25_score(words tsvector, query tsvector) returns double precision
+        language sql stable as $$
+          select -(words operator(extensions.<@>) extensions.to_bm25query(query, 'visible.chunk_search_bm25'))
+        $$`.execute(db);
+      await sql`grant execute on function visible.bm25_score(tsvector, tsvector) to bench_pipeline`.execute(db);
+    },
+  },
+  // Keyword as in 0008, with each matching text scored by BM25 in place of ts_rank. Every text that
+  // shares a word with the query is scored, through the text index: an index scan ordered by BM25
+  // would stop at lakebase_bm25.default_limit texts.
+  //
+  // to_bm25query names its type without a schema, so the extensions schema must be on the search
+  // path where it runs. Setting it here rather than on bm25_score lets Postgres inline bm25_score
+  // into this query: on Neon a search took 0.18 s this way and 0.28 s the other.
+  "0018_keyword_bm25": {
+    async up(db) {
+      // The query alone loses the plural s after a word in capitals, as in "VPs" or "CTOs": the
+      // stemmer keeps "VPs" as "vps", which no text holds, while "VP" is in 11,194 of them.
+      await sql`
+        create or replace function visible.keyword_people(query text, people integer[], max_people integer)
+        returns table (person_id integer, score double precision)
+        language sql stable set search_path = extensions as $$
+          with query_words as (
+            select to_tsvector('english', regexp_replace(query, '\\m([A-Z]{2,})s\\M', '\\1', 'g')) as words
+          ),
+          terms as (
+            select (
+              select string_agg(format('%L', lexeme), ' | ')
+              from unnest(tsvector_to_array(query_words.words)) as lexeme
+            )::tsquery as terms
+            from query_words
+          ),
+          scored as materialized (
+            select chunk.person_id, visible.bm25_score(chunk.words, query_words.words) as score
+            from visible.chunk_search as chunk, terms, query_words
+            where chunk.words @@ terms.terms
+              and (people is null or chunk.person_id = any(people))
+          )
+          select scored.person_id,
+            max(scored.score)::float8 * (1 + 0.1 * (count(*) - 1))::float8 as score
+          from scored
+          group by scored.person_id
+          order by score desc, scored.person_id
+          limit max_people
+        $$`.execute(db);
+    },
+  },
 };
 
 export async function migrateToLatest(db: Kysely<Database>): Promise<void> {

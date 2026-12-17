@@ -54,8 +54,15 @@ Scores are published as they come, including when they are lower than on the dev
 
 On 17 December 2026, still before any pipeline in the comparisons had run on a test brief, the funnel's two lanes and its pool went from 500 people
 deep to 1,000, and adaptive review's limit from 500 people to 1,000. The change came from a replay on the dev briefs
-only (docs/tuning.md, "Lanes and pool 1,000 deep"); no test brief was run, printed or scored for it. Nothing else in
-this plan changed.
+only (docs/tuning.md, "Lanes and pool 1,000 deep"); no test brief was run, printed or scored for it.
+
+On 17 December 2026, also before any pipeline in the comparisons had run on a test brief, Keyword's scoring changed
+from Postgres's built-in ranking (`ts_rank`) to BM25 with its default settings, to make the baseline stronger and
+fairer ([pipelines.md](pipelines.md#keyword-the-legacy-baseline)). Hybrid and Hybrid + rerank use Keyword's ranking,
+so they changed with it; Hybrid is in comparison 2. The funnels do not use Keyword. Keyword's five trial runs above
+used the old ranking.
+
+Nothing else in this plan changed.
 
 ## What the run stores for this
 

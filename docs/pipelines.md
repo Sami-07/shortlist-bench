@@ -12,17 +12,27 @@ that receives each person's check as soon as it is done, and optionally a clock.
 usage come out, and for the funnel its criteria and lanes. Usage lists every paid call with its tokens, cost and
 time, and each goes through the spend ledger.
 
-Search runs as functions in the `visible` schema (`keyword_people`, `vector_people`, `hybrid_people`), each granted to
-the pipeline login by name and running with its rights, so they read the visible record and nothing else.
+Search runs as functions in the `visible` schema (`keyword_people` with `bm25_score`, `vector_people`, `hybrid_people`),
+each granted to the pipeline login by name and running with its rights, so they read the visible record and nothing
+else.
 
 ## Keyword (the legacy baseline)
 
 Postgres full-text search over chunks: for now one profile chunk per
 person, holding a context line, the headline, the location and the whole visible work history with each company's
-visible details, one chunk per past-search line, and one chunk per written note. A full recruiter sentence is reduced to its stemmed words joined with OR, because requiring every word would
-match almost nobody; `ts_rank` then ranks people who match more of the words, more often, first. A person scores their
-best chunk plus 10% for each other matching chunk. Each chunk's text vector is stored once, in `visible.chunk_search`, so
-a search ranks chunks without rebuilding them (see [providers.md](providers.md) for the timings).
+visible details, one chunk per past-search line, and one chunk per written note. A full recruiter sentence is reduced
+to its stemmed words, and every chunk holding at least one of them matches, because requiring every word would match
+almost nobody. Each matching chunk is scored with BM25, the ranking search engines such as Elasticsearch use by
+default, from Neon's `lakebase_text` extension with its default settings (k1 1.2, b 0.75). In plain words: a word
+counts for more the fewer chunks hold it, so "fintech" (in 2,869 chunks) outweighs "company" (in 7,219); each repeat
+of a word in a chunk adds less than the one before; and a match in a short chunk counts for more than the same match
+in a long one. The counts behind this come from a BM25 index over every chunk, which Postgres brings up to date when it
+vacuums the table. A person scores their
+best chunk plus 10% for each other matching chunk. Before stemming, the sentence loses the plural s after a word in
+capitals ("VPs" becomes "VP", "CTOs" becomes "CTO"): the stemmer keeps "VPs" as "vps", which no chunk holds. Until 17
+December 2026 Keyword ranked chunks with Postgres's built-in `ts_rank` instead ([test-plan.md](test-plan.md)). Each
+chunk's text vector is stored once, in `visible.chunk_search`, so a search scores chunks without rebuilding them (see
+[providers.md](providers.md) for the timings).
 
 ## Vector
 

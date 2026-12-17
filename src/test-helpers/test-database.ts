@@ -1,14 +1,35 @@
 import { PGlite, type Transaction } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite-pgvector";
-import { Kysely, PGliteDialect, PostgresAdapter, type CompiledQuery, type Dialect, type Driver } from "kysely";
-import { migrateToLatest, type Database, type LiveDatabase, type PipelineDatabase, type SiteDatabase } from "../lib/db";
+import { Kysely, PGliteDialect, PostgresAdapter, sql, type CompiledQuery, type Dialect, type Driver } from "kysely";
+import { Migrator } from "kysely/migration";
+import { migrations, type Database, type LiveDatabase, type PipelineDatabase, type SiteDatabase } from "../lib/db";
+
+// PGlite cannot have Neon's lakebase_text, so tests run every migration as it is but 0017_bm25, and
+// in its place this stand-in for its BM25 score, with the same signature and grant. It scores with
+// Postgres's ts_rank: any score that grows with the query's words a text holds will do to test what
+// is built on it. The real 0017 is tried on a database without lakebase_text in db.test.ts.
+export async function migrateTestDatabase(db: Kysely<Database>): Promise<void> {
+  const standIn = {
+    async up(migrating: Kysely<unknown>) {
+      await sql`
+        create function visible.bm25_score(words tsvector, query tsvector) returns double precision
+        language sql stable as $$
+          select ts_rank(words, (select string_agg(format('%L', lexeme), ' | ') from unnest(tsvector_to_array(query)) as lexeme)::tsquery)::float8
+        $$`.execute(migrating);
+      await sql`grant execute on function visible.bm25_score(tsvector, tsvector) to bench_pipeline`.execute(migrating);
+    },
+  };
+  const migrator = new Migrator({ db, provider: { getMigrations: async () => ({ ...migrations, "0017_bm25": standIn }) } });
+  const { error } = await migrator.migrateToLatest();
+  if (error) throw new Error("Test database migration failed", { cause: error });
+}
 
 // In-process Postgres with pgvector for tests, so they make no network calls.
 // Pass a directory to keep the data on disk and reopen it later, as a restart would.
 export async function openTestDatabase(dataDir?: string): Promise<Kysely<Database>> {
   const pglite = await PGlite.create({ dataDir, extensions: { vector } });
   const db = new Kysely<Database>({ dialect: new PGliteDialect({ pglite }) });
-  await migrateToLatest(db);
+  await migrateTestDatabase(db);
   return db;
 }
 
@@ -64,7 +85,7 @@ export async function openCuttableTestDatabase(): Promise<{ db: Kysely<Database>
     createQueryCompiler: () => inner.createQueryCompiler(),
   };
   const db = new Kysely<Database>({ dialect });
-  await migrateToLatest(db);
+  await migrateTestDatabase(db);
   return { db, cut: (when, count = 1) => cuts.push(...Array.from({ length: count }, () => when)), cutsLeft: () => cuts.length };
 }
 
@@ -91,7 +112,7 @@ export async function openTestDatabases(): Promise<{
       createQueryCompiler: () => shared.createQueryCompiler(),
     },
   });
-  await migrateToLatest(owner);
+  await migrateTestDatabase(owner);
   const asRole = <DB>(role: "bench_pipeline" | "bench_site" | "bench_live") => {
     const inRole = <T>(run: (tx: Transaction) => Promise<T>) =>
       pglite.transaction(async (tx) => {

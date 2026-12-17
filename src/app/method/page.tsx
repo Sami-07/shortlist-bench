@@ -237,8 +237,10 @@ export default function MethodPage() {
             the CRM&apos;s record of each company.
           </Term>
           <Term term="Keyword">
-            Postgres full-text search over every chunk, stemmed words joined with OR: requiring all matches almost nobody.
-            A person scores their best chunk plus 10% for each other chunk that shares a word.
+            Full-text search over every chunk: a chunk matches if it shares any stemmed word with the sentence, since
+            requiring all matches almost nobody. BM25 scores each match: a rare word counts for more than a common one,
+            a repeated word adds less each time, and a short chunk counts for more than a long one with the same match. A
+            person scores their best chunk plus 10% for each other chunk that shares a word.
           </Term>
           <Term term="Vector">
             Cosine similarity between the sentence and each person&apos;s best chunk, after a first pass over every

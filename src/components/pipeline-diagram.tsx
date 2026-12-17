@@ -2,7 +2,7 @@ import { PIPELINE_NAMES, type PipelineName } from "@/lib/pipelines";
 
 type Stage = { name: string; detail: string };
 
-const KEYWORD: Stage = { name: "Keyword search", detail: "Postgres full-text search over every chunk of a person's record" };
+const KEYWORD: Stage = { name: "Keyword search", detail: "Full-text search over every chunk of a person's record, ranked by BM25" };
 const VECTOR: Stage = { name: "Vector search", detail: "Embedding similarity between the search and every chunk" };
 const FUSE: Stage = { name: "Fuse rankings", detail: "Reciprocal rank fusion of the keyword and vector rankings" };
 const RERANK: Stage = { name: "Rerank", detail: "A reranker reads each of the top 100 people's whole record" };
