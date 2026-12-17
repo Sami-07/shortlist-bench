@@ -365,10 +365,10 @@ three steps, then two more; the two differ only in the model that checks.
 4. **Check.** The pool is checked in pages, in the funnel's order, the people of a page at the same time (`Review`,
    saved with the run as `criteriaCheck`). The review stops at the end of a page once the last people it judged,
    as many as a set number of pages holds, all failed a must-have, or at a set depth; a person whose check was refused,
-   cut off or got no answer was not judged and counts neither way. There are two (`REVIEWS`), and every caller names one: **fixed** is one page of
-   the top 50, which live search and the stored examples use; **adaptive**, the benchmark's default, goes on in pages of 10
-   until 30 people judged in a row fail, up to 500. On the dev briefs
-   adaptive found far more right people on broad searches, but reviewed about three times as many and, a page at a
+   cut off or got no answer was not judged and counts neither way. There are two (`REVIEWS`): **fixed** is one page of
+   the top 50, which live search and the stored examples ask for by name; **adaptive**, the benchmark's default, goes on in pages of 10
+   until 40 people judged in a row fail, up to 500. On the dev briefs
+   adaptive found far more right people on broad searches, but reviewed nearly four times as many and, a page at a
    time, took several times as long ([docs/tuning.md](docs/tuning.md)). Each person is read from the
    visible record (`src/lib/visible-record.ts`): profile, notes oldest first with their dates, past-search lines, and
    the CRM's record of every company a note or past-search line names, as whole words, that the work history does not.
@@ -474,7 +474,7 @@ read as null.
 model live), and saves `recall_by_depth` on the Haiku full funnel's rows (`recallByDepth` in `src/lib/bench.ts`). It
 is worked out from the search itself: had the check stopped after the first n people, those of them it passed would
 come first and everyone else would follow in the funnel's order. Points go every 10 people, as deep as every search of
-the run is sure to review: 10 to 50 in fixed mode, 10 to 30 in adaptive. A review inside the funnel's top 100 cannot
+the run is sure to review: 10 to 50 in fixed mode, 10 to 40 in adaptive. A review inside the funnel's top 100 cannot
 change who is in the top 100, so a fixed review's points are all equal; only reviewing past 100 raises them. Nothing
 fills `findings` yet.
 
