@@ -27,8 +27,6 @@ function runOf(briefs: Brief[], scores: Record<string, Record<string, Score>>): 
         precisionAt30: score.p30 ?? 0,
         latencyMs: score.latencyMs,
         costUsd: score.costUsd,
-        usage: [],
-        rankedPersonIds: [],
         stoppedAtLimit: false,
       })),
     ),

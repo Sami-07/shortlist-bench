@@ -1,4 +1,4 @@
-import type { Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
 import { z } from "zod";
 import type { PublishedRun } from "./bench";
 import type { SiteDatabase } from "./db";
@@ -93,7 +93,11 @@ export type RunExtras = {
 // 0013) and R-precision (0016), and which pipelines ran by batch. A run saved before any of them
 // holds nulls there, or no such setting, and the page shows what it has.
 export async function readRunExtras(site: Kysely<SiteDatabase>, runId: number): Promise<RunExtras> {
-  const run = await site.selectFrom("bench.run").select(["findings", "settings"]).where("id", "=", runId).executeTakeFirst();
+  const run = await site
+    .selectFrom("bench.run")
+    .select(["findings", sql<unknown>`settings->'batchPipelines'`.as("batch_pipelines")])
+    .where("id", "=", runId)
+    .executeTakeFirst();
   if (!run) throw new Error(`Run ${runId} does not exist`);
   const rows = await site
     .selectFrom("bench.result")
@@ -108,7 +112,7 @@ export async function readRunExtras(site: Kysely<SiteDatabase>, runId: number): 
         : [{ briefId: row.brief_id, pipeline: row.pipeline, recallByDepth: RecallByDepth.parse(row.recall_by_depth) }],
     ),
     rPrecision: rows.flatMap((row) => (row.r_precision === null ? [] : [{ briefId: row.brief_id, pipeline: row.pipeline, rPrecision: Share.parse(row.r_precision) }])),
-    batchPipelines: z.object({ batchPipelines: z.array(z.string()).default([]) }).parse(run.settings).batchPipelines,
+    batchPipelines: z.array(z.string()).nullable().parse(run.batch_pipelines) ?? [],
   };
 }
 

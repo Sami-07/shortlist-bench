@@ -32,8 +32,6 @@ function runOf(pipelines: string[], people: number[] | null = null): PublishedRu
       precisionAt30: 0.2,
       latencyMs: 900,
       costUsd: 0.01,
-      usage: [],
-      rankedPersonIds: [],
       stoppedAtLimit: false,
     })),
   };

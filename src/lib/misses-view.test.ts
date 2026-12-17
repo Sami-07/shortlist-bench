@@ -25,8 +25,6 @@ function runOf(briefs: Brief[], sizes: Record<string, number>, scores: Record<st
         precisionAt30: 0,
         latencyMs: 1,
         costUsd: 0,
-        usage: [],
-        rankedPersonIds: [],
         stoppedAtLimit: false,
       })),
     ),

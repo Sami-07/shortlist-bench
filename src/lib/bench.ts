@@ -12,7 +12,7 @@ import { PARSE_EFFORT, PARSE_MODEL, type QueryParser } from "./funnel-criteria";
 import { isFullFunnel, isPipelineName, PIPELINE_NAMES, pipelineLabel, search, type FullFunnelName, type PipelineName } from "./pipelines";
 import { Findings, ModelAgreement, rPrecision, type Finding } from "./results";
 import { CriteriaTruth, SearchDetail } from "./search-detail";
-import { PROVIDER_CAP_USD, ProviderCall, usd } from "./spend";
+import { PROVIDER_CAP_USD, usd } from "./spend";
 import type { Voyage } from "./voyage";
 
 // How many people each pipeline returns per brief: recall is measured in the top 100.
@@ -498,13 +498,13 @@ export type PublishedRun = {
     precisionAt30: number;
     latencyMs: number;
     costUsd: number;
-    usage: ProviderCall[];
-    rankedPersonIds: number[];
     // Whether a full funnel's adaptive review stopped at its limit (SearchDetail.stoppedAtLimit).
     stoppedAtLimit: boolean;
   }[];
 };
 
+// Read on every view of Results and Misses, so it reads only what they show: a search's detail is
+// hundreds of kilobytes, and the pages need one field of it.
 export async function readPublishedRun(site: Kysely<SiteDatabase>): Promise<PublishedRun | null> {
   const run = await site
     .selectFrom("bench.run")
@@ -514,7 +514,18 @@ export async function readPublishedRun(site: Kysely<SiteDatabase>): Promise<Publ
   if (!run) return null;
   const results = await site
     .selectFrom("bench.result")
-    .selectAll()
+    .select([
+      "brief_id",
+      "pipeline",
+      "answer_key_size",
+      "found_in_top_100",
+      "recall_at_100",
+      "precision_at_10",
+      "precision_at_30",
+      "latency_ms",
+      "cost_usd",
+      sql<boolean>`coalesce((detail->>'stoppedAtLimit')::boolean, false)`.as("stopped_at_limit"),
+    ])
     .where("run_id", "=", run.id)
     .orderBy("brief_id")
     .orderBy("pipeline")
@@ -533,9 +544,7 @@ export async function readPublishedRun(site: Kysely<SiteDatabase>): Promise<Publ
       precisionAt30: row.precision_at_30,
       latencyMs: row.latency_ms,
       costUsd: row.cost_usd,
-      usage: z.array(ProviderCall).parse(row.usage),
-      rankedPersonIds: row.ranked_person_ids,
-      stoppedAtLimit: row.detail !== null && SearchDetail.pick({ stoppedAtLimit: true }).parse(row.detail).stoppedAtLimit === true,
+      stoppedAtLimit: row.stopped_at_limit,
     })),
   };
 }

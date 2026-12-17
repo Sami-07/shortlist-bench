@@ -116,12 +116,38 @@ describe("the benchmark harness", () => {
         precisionAt30: 1 / 30,
         latencyMs: expect.any(Number),
         costUsd: 0,
-        usage: [],
-        rankedPersonIds: [3, 2, 1],
         stoppedAtLimit: false,
       },
     ]);
     expect(run?.results[0]?.latencyMs).toBeGreaterThan(0);
+  });
+
+  it("reads of the published run only the columns the Results and Misses pages show, not each search's whole detail", async () => {
+    const runId = await runBenchmark({ owner, pipeline }, plan);
+    await sql`update bench.result set detail = '{"stoppedAtLimit": true, "checked": []}'::jsonb where run_id = ${runId}`.execute(owner);
+    await publishRun(owner, runId, wholeT1("keyword"));
+    // The columns of every row the reads get back from the database.
+    const watching = () => {
+      const columns = new Set<string>();
+      const watched = site.withPlugin({
+        transformQuery: ({ node }) => node,
+        transformResult: async ({ result }) => {
+          for (const row of result.rows) for (const column of Object.keys(row)) columns.add(column);
+          return result;
+        },
+      });
+      return { columns, watched };
+    };
+
+    const published = watching();
+    const run = await readPublishedRun(published.watched);
+    const extras = watching();
+    await readRunExtras(extras.watched, runId);
+
+    expect(run?.results.map((result) => result.stoppedAtLimit)).toEqual([true]);
+    for (const unread of ["detail", "usage", "ranked_person_ids", "criteria_truth"]) expect(published.columns).not.toContain(unread);
+    // The run's settings are read once, with the run; the extras need only which pipelines ran by batch.
+    expect(extras.columns).not.toContain("settings");
   });
 
   it("shows nothing until a run is published", async () => {
@@ -350,18 +376,17 @@ describe("the benchmark harness", () => {
     const extras = await readRunExtras(site, runId);
     expect(extras.batchPipelines).toEqual([]);
     expect(extras.recallByDepth).toEqual([]);
+    const rankings = await owner.selectFrom("bench.result").select(["pipeline", "ranked_person_ids", "usage"]).where("run_id", "=", runId).orderBy("pipeline").execute();
     expect(extras.rPrecision.toSorted((a, b) => a.pipeline.localeCompare(b.pipeline))).toEqual(
-      (run?.results ?? []).map((result) => ({ briefId: "T1", pipeline: result.pipeline, rPrecision: result.rankedPersonIds[0] === 3 ? 1 : 0 })),
+      rankings.map((result) => ({ briefId: "T1", pipeline: result.pipeline, rPrecision: result.ranked_person_ids[0] === 3 ? 1 : 0 })),
     );
     expect(extras.rPrecision.find((row) => row.pipeline === "full_funnel_haiku")?.rPrecision).toBe(0);
     expect(run?.results.map((result) => [result.briefId, result.pipeline, result.answerKeySize])).toEqual(
       PIPELINE_NAMES.toSorted().map((name) => ["T1", name, 1]),
     );
-    for (const result of run?.results ?? []) {
-      expect(result.rankedPersonIds.toSorted()).toEqual([2, 3]);
-      expect(result.recallAt100).toBe(1);
-    }
-    expect(run?.results.find((result) => result.pipeline === "hybrid_rerank")?.usage).toEqual([
+    for (const result of run?.results ?? []) expect(result.recallAt100).toBe(1);
+    for (const result of rankings) expect(result.ranked_person_ids.toSorted()).toEqual([2, 3]);
+    expect(rankings.find((result) => result.pipeline === "hybrid_rerank")?.usage).toEqual([
       expect.objectContaining({ provider: "voyage", model: "voyage-4", inputTokens: expect.any(Number), costUsd: expect.any(Number) }),
       expect.objectContaining({ provider: "voyage", model: "rerank-3", inputTokens: expect.any(Number), costUsd: expect.any(Number) }),
     ]);
