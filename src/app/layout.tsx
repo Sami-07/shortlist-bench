@@ -44,7 +44,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               <a href="https://abdulsami.dev" className="font-medium text-primary underline-offset-4 hover:underline">
                 Abdul Sami
               </a>
-              , previously lead founding engineer at Roger (YC S24).
+              .
             </p>
           </div>
         </footer>
