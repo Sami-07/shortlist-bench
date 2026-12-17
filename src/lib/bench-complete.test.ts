@@ -131,7 +131,7 @@ describe("completing a run by the batch API", () => {
 
   const job = (budgetUsd: number) => ({ name: "bench-complete", budgetUsd, log: () => {}, quiet: true });
   const options = (budgetUsd = 5, commit = "abc123", withoutSonnet = false) => ({ depth: 300, commit, folder, job: job(budgetUsd), withoutSonnet });
-  const spend = () => owner.selectFrom("spend").select(["model", "settled_at"]).where("job", "=", "bench-complete").orderBy("id").execute();
+  const spend = () => owner.selectFrom("spend").select(["model", "settled_at"]).where("job", "=", "bench-complete").orderBy("model").orderBy("id").execute();
   const liveCall = { provider: "anthropic" as const, model: "claude-haiku-5-5", inputTokens: 3000, outputTokens: 400, cacheReadTokens: 2000, cacheWriteTokens: 0, costUsd: 0.0004, latencyMs: 2000, excludedMs: 0 };
   const haikuCall = anthropicCostUsd("claude-haiku-5-5", usage, "batch");
   const sonnetCall = anthropicCostUsd("claude-sonnet-5-5", usage, "batch");
