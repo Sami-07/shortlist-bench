@@ -1095,13 +1095,10 @@ export const migrations: Record<string, Migration> = {
       await sql`grant select on bench.judge_check to bench_site`.execute(db);
     },
   },
-  // Vector read all 94 MB of embeddings on every search. Postgres reads a table larger than a
-  // quarter of shared_buffers through a small ring of buffers, so on the free plan none of it
-  // stayed in memory and every search read it from disk. visible.embedding_sign keeps the sign of
-  // each of an embedding's 512 numbers, the way Voyage makes its own binary embeddings: 11 MB,
-  // which stays in memory. Vector reads it whole to pick the nearest chunks, then scores only
-  // those with their full embedding, which it reaches through an index and so keeps in memory too.
-  // docs/providers.md has the measurements.
+  // Vector read every embedding on each search, and Postgres reads a table over a quarter of
+  // shared_buffers through a small ring of buffers, so none of it stayed in memory. It now reads the
+  // signs of each embedding's 512 numbers, a table small enough to stay there, and the full
+  // embeddings of only the nearest chunks (docs/providers.md).
   "0015_lighter_search": {
     async up(db) {
       await sql`set local lock_timeout = '5s'`.execute(db);
@@ -1111,10 +1108,8 @@ export const migrations: Record<string, Migration> = {
           signs bit(512) not null
         )`.execute(db);
       await sql`grant select on visible.embedding_sign to bench_pipeline`.execute(db);
-      // 0002 revoked execute from everyone on functions this login creates, pgvector's included:
-      // Vector takes the query's signs and reads the query's numbers as an array.
+      // 0002 revoked execute from everyone on functions this login creates, pgvector's included.
       await sql`grant execute on function extensions.binary_quantize(extensions.halfvec) to bench_pipeline`.execute(db);
-      await sql`grant execute on function extensions.halfvec_to_float4(extensions.halfvec, integer, boolean) to bench_pipeline`.execute(db);
 
       // The embed step only ever inserts embeddings, and deletes those no chunk holds, which the
       // foreign key carries over. An update is kept in step too.
@@ -1145,67 +1140,64 @@ export const migrations: Record<string, Migration> = {
         select body_hash, extensions.binary_quantize(embedding) from visible.chunk_embedding`.execute(db);
       await sql`analyze visible.embedding_sign`.execute(db);
 
-      // The same people and scores as before, but only the 6,000 chunks nearest by their signs are
-      // scored with their full embedding. Nearest means the fewest signs that differ from the
-      // query's, each one weighed by how large the query's number is there, in 16 steps of its
-      // largest: bit_count adds up one bit of that step at a time. On the 10 dev briefs this kept
-      // every one of the top 200 people and 99.8% of the top 500; on 120 queries made from them,
-      // 99.9% and 99.3%.
+      // A person scores their best chunk alone, and only the 6,000 chunks whose signs differ least
+      // from the query's are scored in full (docs/providers.md); body_hash settles ties, so results
+      // never change between runs. A subquery, not a join, reads each embedding, so always by its key,
+      // and exists, unlike in, never rescans every filtered chunk for each sign when memory is short.
+      await sql`drop function visible.hybrid_people(text, extensions.halfvec, double precision, integer[], integer, integer)`.execute(db);
+      await sql`drop function visible.vector_people(extensions.halfvec, double precision, integer[], integer)`.execute(db);
       await sql`
-        create or replace function visible.vector_people(
-          query_embedding extensions.halfvec(512), match_similarity double precision, people integer[], max_people integer
-        )
+        create function visible.vector_people(query_embedding extensions.halfvec(512), people integer[], max_people integer)
         returns table (person_id integer, score double precision)
         language sql stable as $$
-          with step as (
-            select dimension, coalesce(least(15, floor(abs(value) / nullif(max(abs(value)) over (), 0) * 16)), 0)::integer as step
-            from unnest(query_embedding::real[]) with ordinality as query(value, dimension)
-          ),
-          query as (
-            select extensions.binary_quantize(query_embedding) as signs,
-              string_agg((step & 1)::text, '' order by dimension)::bit(512) as step_1,
-              string_agg(((step >> 1) & 1)::text, '' order by dimension)::bit(512) as step_2,
-              string_agg(((step >> 2) & 1)::text, '' order by dimension)::bit(512) as step_4,
-              string_agg(((step >> 3) & 1)::text, '' order by dimension)::bit(512) as step_8
-            from step
-          ),
-          nearest as materialized (
+          with nearest as (
             select sign.body_hash
             from visible.embedding_sign as sign
-            cross join query
-            cross join lateral (select sign.signs # query.signs as differ) as differ
             where people is null
-              or sign.body_hash in (select chunk.body_hash from visible.chunk_search as chunk where chunk.person_id = any(people))
-            order by bit_count(query.step_1 & differ.differ) + 2 * bit_count(query.step_2 & differ.differ)
-              + 4 * bit_count(query.step_4 & differ.differ) + 8 * bit_count(query.step_8 & differ.differ)
+              or exists (select from visible.chunk_search as chunk where chunk.body_hash = sign.body_hash and chunk.person_id = any(people))
+            order by bit_count(sign.signs # extensions.binary_quantize(query_embedding)), sign.body_hash
             limit 6000
           ),
-          similarity as materialized (
-            select embedding.body_hash,
-              1 - (embedding.embedding operator(extensions.<=>) query_embedding) as similarity
+          similarity as (
+            select nearest.body_hash,
+              (
+                select 1 - (embedding.embedding operator(extensions.<=>) query_embedding)
+                from visible.chunk_embedding as embedding
+                where embedding.body_hash = nearest.body_hash
+              ) as similarity
             from nearest
-            join visible.chunk_embedding as embedding on embedding.body_hash = nearest.body_hash
-          ),
-          scored as (
-            select chunk.person_id, similarity.similarity
-            from visible.chunk_search as chunk
-            join similarity on similarity.body_hash = chunk.body_hash
-            where people is null or chunk.person_id = any(people)
           )
-          select scored.person_id,
-            max(scored.similarity)::float8
-              * (1 + 0.1 * greatest(count(*) filter (where scored.similarity >= match_similarity) - 1, 0))::float8 as score
-          from scored
-          group by scored.person_id
-          order by score desc, scored.person_id
+          select chunk.person_id, max(similarity.similarity)::float8 as score
+          from visible.chunk_search as chunk
+          join similarity on similarity.body_hash = chunk.body_hash
+          where people is null or chunk.person_id = any(people)
+          group by chunk.person_id
+          order by score desc, chunk.person_id
           limit max_people
         $$`.execute(db);
+      await sql`
+        create function visible.hybrid_people(query text, query_embedding extensions.halfvec(512), people integer[], lane_depth integer, max_people integer)
+        returns table (person_id integer, score double precision)
+        language sql stable as $$
+          with lanes as (
+            select keyword.person_id, row_number() over (order by keyword.score desc, keyword.person_id) as rank
+            from visible.keyword_people(query, people, lane_depth) as keyword
+            union all
+            select vector.person_id, row_number() over (order by vector.score desc, vector.person_id) as rank
+            from visible.vector_people(query_embedding, people, lane_depth) as vector
+          )
+          select lanes.person_id, sum(1.0 / (60 + lanes.rank))::float8 as score
+          from lanes
+          group by lanes.person_id
+          order by score desc, lanes.person_id
+          limit max_people
+        $$`.execute(db);
+      await sql`grant execute on function visible.vector_people(extensions.halfvec, integer[], integer) to bench_pipeline`.execute(db);
+      await sql`grant execute on function visible.hybrid_people(text, extensions.halfvec, integer[], integer, integer) to bench_pipeline`.execute(db);
 
-      // The funnel's structured lane reads a job out of a note that names a company. Through
-      // chunk_search it found every chunk naming the company, profiles too, then read every note's
-      // text to keep the notes: 60 to 110 MB from disk. This index holds notes alone, and matching
-      // every word of the name in it needs no second look at the text. Building it locks
-      // visible.chunk against writes, though not reads, until the commit, so it comes last.
+      // For finding the notes that name a company (the funnel's note seats) without reading every
+      // note's text: chunk_search's index holds profiles too. Building it locks visible.chunk against
+      // writes, though not reads, until the commit, so it comes last.
       await sql`create index chunk_note_words on visible.chunk using gin (to_tsvector('english', body)) where kind = 'note'`.execute(db);
     },
   },

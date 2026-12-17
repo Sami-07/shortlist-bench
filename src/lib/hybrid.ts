@@ -6,18 +6,12 @@ import type { Voyage } from "./voyage";
 // Vector, Hybrid and the reranker for the pipelines of those names; the funnel's notes lane uses
 // Vector. The funnel does not rerank.
 
-// A chunk counts as matching a query in Vector when its cosine similarity is at least this, the
-// way a chunk matches in Keyword when it shares a word: each matching chunk past a person's best
-// adds 10%. Set on the dev set over the full firm, where the bonus did not help: 0.65 scored the
-// same as no bonus at all, and 0.55 scored worse (docs/providers.md).
-export const MATCH_SIMILARITY = 0.65;
-
 export type RankedPerson = { personId: number; score: number };
 
 // People ranked by how close their chunks' embeddings are to the query's.
 export async function vector(db: Kysely<PipelineDatabase>, search: { embedding: string; people: number[] | null; limit: number }) {
   const { rows } = await sql<{ person_id: number; score: number }>`
-    select * from visible.vector_people(${search.embedding}::extensions.halfvec, ${MATCH_SIMILARITY}, ${search.people}::integer[], ${search.limit})
+    select * from visible.vector_people(${search.embedding}::extensions.halfvec, ${search.people}::integer[], ${search.limit})
   `.execute(db);
   return rows;
 }
@@ -29,8 +23,7 @@ export async function hybrid(
 ) {
   const { rows } = await sql<{ person_id: number; score: number }>`
     select * from visible.hybrid_people(
-      ${search.query}, ${search.embedding}::extensions.halfvec, ${MATCH_SIMILARITY}, ${search.people}::integer[],
-      ${search.laneDepth}, ${search.limit}
+      ${search.query}, ${search.embedding}::extensions.halfvec, ${search.people}::integer[], ${search.laneDepth}, ${search.limit}
     )
   `.execute(db);
   return rows;

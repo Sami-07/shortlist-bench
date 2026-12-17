@@ -98,7 +98,7 @@ describe("pipelines", () => {
     expect(strict).toEqual([]);
   });
 
-  it("Vector scores a person by their best chunk plus 10% for each other matching chunk", async () => {
+  it("Vector scores a person by their best chunk alone, however many of their chunks match", async () => {
     await writeFirm(owner, fixture, BRIEFS);
     const note = "Wants to lead a platform team next";
     await owner
@@ -115,47 +115,72 @@ describe("pipelines", () => {
     const result = await search(pipeline, { pipeline: "vector", query: note, limit: 10 }, { voyage });
 
     expect(result.people.slice(0, 2).map((person) => person.personId)).toEqual([2, 4]);
-    expect(result.people[0]?.score).toBeCloseTo(1.1, 2);
+    expect(result.people[0]?.score).toBeCloseTo(1.0, 2);
     expect(result.people[1]?.score).toBeCloseTo(1.0, 2);
   });
 
-  it("Vector ranks people as scoring every chunk with its full embedding would, though it scores only the nearest 6,000 so", async () => {
-    // 1,600 people with 4 chunks each, and random embeddings, so 400 chunks are never scored in full.
+  it("Vector finds the people whose chunks are nearest the query among more chunks than it scores in full, with or without a filter", async () => {
+    // 1,975 people with four random chunks each, then 100 with one chunk close to the query, stored
+    // last: 8,000 chunks, of which Vector scores 6,000 in full.
     await sql`select setseed(0.42)`.execute(owner);
-    await sql`insert into visible.person (id, name, headline, location) select id, 'Person ' || id, 'Headline', 'Berlin' from generate_series(1, 1600) as id`.execute(owner);
+    const query = (await sql<{ embedding: string }>`select (select array_agg(random() - 0.5) from generate_series(1, 512))::real[]::extensions.halfvec::text as embedding`.execute(owner)).rows[0]?.embedding;
+    await sql`insert into visible.person (id, name, headline, location) select id, 'Person ' || id, 'Headline', 'Berlin' from generate_series(1, 2075) as id`.execute(owner);
     await sql`
       insert into visible.chunk (person_id, kind, note_seq, body)
-      select person, 'note', seq, 'Note ' || seq || ' on person ' || person from generate_series(1, 1600) as person, generate_series(1, 4) as seq`.execute(owner);
+      select person, 'note', seq, 'Note ' || seq || ' on person ' || person from generate_series(1, 1975) as person, generate_series(1, 4) as seq`.execute(owner);
     await sql`
       insert into visible.chunk_embedding (body_hash, embedding)
       select chunk.body_hash, (select array_agg(random() - 0.5) from generate_series(1, 512) where chunk.chunk_id > 0)::real[]::extensions.halfvec
       from visible.chunk_search as chunk`.execute(owner);
-    const query = sql`(select array_agg(random() - 0.5) from generate_series(1, 512))::real[]::extensions.halfvec`;
-    const queryEmbedding = (await sql<{ embedding: string }>`select ${query}::text as embedding`.execute(owner)).rows[0]?.embedding;
-    // Today's Vector before migration 0015: every chunk scored with its full embedding.
+    await sql`insert into visible.chunk (person_id, kind, note_seq, body) select person, 'note', 1, 'Note on person ' || person from generate_series(1976, 2075) as person`.execute(owner);
+    await sql`
+      insert into visible.chunk_embedding (body_hash, embedding)
+      select chunk.body_hash, (
+        select array_agg(value + 0.3 * (random() - 0.5)) from unnest(${query}::extensions.halfvec::real[]) as value where chunk.chunk_id > 0
+      )::real[]::extensions.halfvec
+      from visible.chunk_search as chunk where chunk.person_id > 1975`.execute(owner);
     const everyChunk = (people: number[] | null) =>
       sql<{ person_id: number; score: number }>`
-        with scored as (
-          select chunk.person_id, 1 - (embedding.embedding operator(extensions.<=>) ${queryEmbedding}::extensions.halfvec) as similarity
-          from visible.chunk_search as chunk
-          join visible.chunk_embedding as embedding on embedding.body_hash = chunk.body_hash
-          where ${people}::integer[] is null or chunk.person_id = any(${people}::integer[])
-        )
-        select person_id, max(similarity)::float8 * (1 + 0.1 * greatest(count(*) filter (where similarity >= 0.05) - 1, 0))::float8 as score
-        from scored
-        group by person_id
-        order by score desc, person_id
-        limit 200`.execute(owner);
+        select chunk.person_id, max(1 - (embedding.embedding operator(extensions.<=>) ${query}::extensions.halfvec))::float8 as score
+        from visible.chunk_search as chunk
+        join visible.chunk_embedding as embedding on embedding.body_hash = chunk.body_hash
+        where ${people}::integer[] is null or chunk.person_id = any(${people}::integer[])
+        group by chunk.person_id
+        order by score desc, chunk.person_id
+        limit 100`.execute(owner);
     const vector = (people: number[] | null) =>
-      sql<{ person_id: number; score: number }>`
-        select * from visible.vector_people(${queryEmbedding}::extensions.halfvec, 0.05, ${people}::integer[], 200)`.execute(pipeline);
+      sql<{ person_id: number; score: number }>`select * from visible.vector_people(${query}::extensions.halfvec, ${people}::integer[], 100)`.execute(pipeline);
 
-    for (const people of [null, Array.from({ length: 400 }, (_, i) => 3 * i + 1)]) {
+    // The filter holds 100 people with random chunks, which a search of everyone would mostly not score.
+    for (const people of [null, Array.from({ length: 100 }, (_, i) => 19 * i + 1)]) {
       const expected = (await everyChunk(people)).rows;
       const found = (await vector(people)).rows;
       expect(found.map((row) => row.person_id)).toEqual(expected.map((row) => row.person_id));
       found.forEach((row, i) => expect(row.score).toBeCloseTo(expected[i]?.score ?? 0, 9));
     }
+    expect((await vector(null)).rows.every((row) => row.person_id > 1975)).toBe(true);
+  });
+
+  it("Vector returns the same people however its embeddings are stored, when more chunks tie on their signs than it scores in full", async () => {
+    // Every number of every embedding is positive, as is every one of the query's, so the 6,001
+    // chunks tie in the first step and one of them is not scored in full.
+    await sql`select setseed(0.42)`.execute(owner);
+    await sql`insert into visible.person (id, name, headline, location) select id, 'Person ' || id, 'Headline', 'Berlin' from generate_series(1, 6001) as id`.execute(owner);
+    await sql`insert into visible.chunk (person_id, kind, note_seq, body) select person, 'note', 1, 'Note on person ' || person from generate_series(1, 6001) as person`.execute(owner);
+    await sql`
+      insert into visible.chunk_embedding (body_hash, embedding)
+      select chunk.body_hash, (select array_agg(0.01 + random()) from generate_series(1, 512) where chunk.chunk_id > 0)::real[]::extensions.halfvec
+      from visible.chunk_search as chunk`.execute(owner);
+    const query = `[${new Array<number>(512).fill(1).join(",")}]`;
+    const vector = async () =>
+      (await sql<{ person_id: number }>`select person_id from visible.vector_people(${query}::extensions.halfvec, null, 6001)`.execute(pipeline)).rows.map((row) => row.person_id);
+
+    const before = await vector();
+    // Storing the first embedding again stores its signs again, after all the others.
+    await sql`update visible.chunk_embedding set embedding = embedding where body_hash = (select body_hash from visible.embedding_sign order by ctid limit 1)`.execute(owner);
+
+    expect(before).toHaveLength(6000);
+    expect(await vector()).toEqual(before);
   });
 
   it("searches a person's notes as they stand after the notes are stored again", async () => {
