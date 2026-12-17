@@ -25,7 +25,7 @@ export const WorkedExample = z.object({
   ),
   // The visible record's work-history rows, oldest first.
   workHistory: z.array(z.object({ title: z.string(), company: z.string(), startYear: z.number(), endYear: z.number().nullable() })),
-  // The note planned to tell of the newest seat: its plan and its chunk exactly as stored.
+  // The first note planned to tell of the newest seat: its plan and its chunk exactly as stored.
   note: z.object({ writtenOn: z.string(), kind: z.enum(["note", "call"]), facts: z.array(z.string()), chunk: z.string() }),
   madeAt: z.string(),
 });
@@ -64,6 +64,8 @@ export async function makeWorkedExample(owner: Kysely<Database>, personId: numbe
     .select(["seq", sql<string>`to_char(written_on, 'YYYY-MM-DD')`.as("written_on"), "kind", "facts"])
     .where("person_id", "=", personId)
     .where(sql<boolean>`${newestSeat} = any(facts)`)
+    .orderBy("seq")
+    .limit(1)
     .executeTakeFirst();
   if (!plan) throw new Error(`No note of person ${personId} is planned to tell of their newest seat`);
   const chunk = await owner

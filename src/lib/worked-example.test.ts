@@ -52,6 +52,20 @@ describe("the Method page's worked example", () => {
     expect(example.note).toEqual({ writtenOn: "2020-02-03", kind: "call", facts: ["seat:2"], chunk: expect.stringContaining(MOVE_NOTE) });
   });
 
+  it("takes the first note that tells of the newest seat, however the plan was stored", async () => {
+    const twice = structuredClone(firm);
+    twice.notePlans[MEI - 1] = [
+      { seq: 2, writtenOn: "2021-05-06", kind: "note", recruiter: 0, facts: [{ kind: "seat", seat: 2 }] },
+      { seq: 1, writtenOn: "2020-02-03", kind: "call", recruiter: 0, facts: [{ kind: "seat", seat: 2 }] },
+    ];
+    await writeFirm(owner, twice, BRIEFS);
+    await saveNotes(owner, twice, MEI, [
+      { seq: 1, text: MOVE_NOTE },
+      { seq: 2, text: "Mei still VP eng at Kestrel Labs." },
+    ]);
+    expect((await makeWorkedExample(owner, MEI, "D7", NOW)).note.writtenOn).toBe("2020-02-03");
+  });
+
   it("refuses a test brief, someone outside the answer key and a profile that is not stale", async () => {
     const current = structuredClone(firm);
     current.visible.people[MEI - 1]?.workHistory.push({ companyId: 1, title: "VP Engineering", startYear: 2019, endYear: null });
@@ -62,11 +76,20 @@ describe("the Method page's worked example", () => {
     await expect(makeWorkedExample(owner, MEI, "D7", NOW)).rejects.toThrow("profile is not stale");
   });
 
-  // The stored example is a copy, so it must change when the brief does.
-  it("keeps the brief the code has", () => {
+  // The stored example is a snapshot of the database, so it must change when the brief does, and
+  // it must still tell the story the page tells.
+  it("keeps the brief the code has, and a stale profile whose newest seat only the note gives", () => {
     const example = WorkedExample.parse(stored);
     const brief = BRIEFS.find((known) => known.id === example.brief.id);
     expect(brief?.set).toBe("dev");
     expect(example.brief).toEqual({ id: brief?.id, sentence: brief?.sentence, rule: brief?.rule });
+
+    const newest = example.seats.at(-1);
+    expect(example.workHistory.length).toBeLessThan(example.seats.length);
+    expect(example.workHistory.map((row) => row.company)).not.toContain(newest?.company);
+    expect(example.note.facts).toContain(`seat:${example.seats.length}`);
+    expect(example.note.chunk.startsWith(`${example.person.name} · `)).toBe(true);
+    expect(example.note.chunk).toContain(newest?.company);
+    expect(Number.isNaN(Date.parse(example.madeAt))).toBe(false);
   });
 });
