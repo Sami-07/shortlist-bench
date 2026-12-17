@@ -4,8 +4,10 @@ import { RunFigures } from "@/components/results-view";
 import type { StoredExample } from "@/lib/examples";
 import { formatPercent, type Comparison, type ResultsView as View } from "@/lib/results";
 
-// The example the page walks through: its answer sits only in a recruiter's note.
-const EXAMPLE_BRIEF = "D3";
+// The example the page walks through: the person's profile is out of date, and a recruiter's note
+// names the company they work at now. What the page says of the two companies comes from their
+// records, and hybrid search's miss from its ranking of this practice search.
+const EXAMPLE = { briefId: "D9", person: "Elif Zhang" };
 
 // The home page's body, from the published run and the stored examples. A block whose data the
 // run does not hold is left out. Nothing here reads the run's written findings.
@@ -150,33 +152,33 @@ function Point({ children }: { children: ReactNode }) {
 // The first person the stored example found, what their profile shows, and the line of a
 // recruiter's note that answers the search. Left out when the example, or that line, is missing.
 function ExampleSearch({ examples }: { examples: StoredExample[] }) {
-  const example = examples.find((one) => one.briefId === EXAMPLE_BRIEF);
-  const person = example?.people[0];
+  const example = examples.find((one) => one.briefId === EXAMPLE.briefId);
+  const person = example?.people.find((one) => one.name === EXAMPLE.person);
   if (!example || !person) return null;
-  const criterion = example.detail.criteria.findIndex((one) => one.field === "relocation");
+  const criterion = example.detail.criteria.findIndex((one) => one.field === "years");
   const answer = example.detail.checked.find((one) => one.personId === person.personId)?.results[criterion];
   if (!answer?.pass || answer.quote === null || answer.source?.kind !== "note") return null;
-  // The profile's second line gives the person's city (src/lib/firm.ts writes it).
-  const city = person.parts.find((part) => part.evidence.kind === "profile")?.text.match(/^Location: (.+)$/m)?.[1];
   return (
     <Section title="One example search">
       <p className="text-lg font-medium text-foreground">&ldquo;{example.sentence}&rdquo;</p>
-      <p className="mt-2">The first person it returned was {person.name}.</p>
+      <p className="mt-2">One of the people it found is {person.name}.</p>
       <div className="mt-4 grid gap-4 text-sm sm:grid-cols-2">
         <div className="rounded-lg border p-4">
           <p className="font-medium text-foreground">Their profile</p>
           <p className="mt-2">{person.headline}</p>
-          {city && <p>{city}</p>}
-          <p className="mt-2">Nothing here says they would move.</p>
+          <p className="mt-2">That is a public company with over $500M revenue, so the profile does not fit.</p>
         </div>
         <div className="rounded-lg border border-primary/40 p-4">
           <p className="mb-2 font-medium text-foreground">A recruiter&apos;s note</p>
           <div className="text-foreground">
             <EvidenceQuote text={answer.quote} source={answer.source} />
           </div>
+          <p className="mt-2">That company is PE-backed, with $10-50M revenue, so they fit.</p>
         </div>
       </div>
-      <p className="mt-4">The search found that line and quoted it.</p>
+      <p className="mt-4">
+        The profile is out of date, and the note has the new job. Hybrid search left them out of its first 100 results.
+      </p>
     </Section>
   );
 }

@@ -59,17 +59,17 @@ function runOf(checkGain: (i: number) => number): { run: PublishedRun; extras: R
   return { run, extras };
 }
 
-const relocation: CriterionResult = { pass: true, quote: "Fine with relocating to Singapore", source: { kind: "note", date: "2026-05-21" }, partId: "note 2", unproven: false };
+const newJob: CriterionResult = { pass: true, quote: "She is now VP Customer Success at Umber Digital", source: { kind: "note", date: "2026-09-03" }, partId: "note 2", unproven: false };
 
-const exampleWith = (answer: CriterionResult, briefId = "D3"): StoredExample => ({
+const exampleWith = (answer: CriterionResult, briefId = "D9"): StoredExample => ({
   briefId,
-  family: 2,
-  sentence: "sales leaders open to moving to Singapore",
+  family: 6,
+  sentence: "customer success leaders at PE-backed companies with $10-50M revenue",
   pipeline: "full_funnel_haiku",
   detail: {
     criteria: [
-      { kind: "structured", field: "function", value: ["Sales"], mustHave: true },
-      { kind: "semantic", field: "relocation", value: ["Singapore"], mustHave: true },
+      { kind: "structured", field: "function", value: ["Customer Success"], mustHave: true },
+      { kind: "structured", field: "years", value: ["current"], mustHave: true },
     ],
     lanes: { structured: [], notes: [] },
     checked: [
@@ -78,7 +78,7 @@ const exampleWith = (answer: CriterionResult, briefId = "D3"): StoredExample => 
         rank: 1,
         outcome: "checked",
         problem: null,
-        results: [{ pass: true, quote: "VP of Sales", source: { kind: "profile" }, partId: "profile", unproven: false }, answer],
+        results: [{ pass: true, quote: "VP Customer Success", source: { kind: "profile" }, partId: "profile", unproven: false }, answer],
         passesMustHaves: answer.pass,
       },
     ],
@@ -86,11 +86,11 @@ const exampleWith = (answer: CriterionResult, briefId = "D3"): StoredExample => 
   people: [
     {
       personId: 4,
-      name: "Amara Okafor",
-      headline: "VP of Sales at Umber Digital",
+      name: "Elif Zhang",
+      headline: "VP Customer Success at Tidebeck Spark",
       parts: [
-        { id: "profile", evidence: { kind: "profile" }, heading: "the CRM's profile", text: "VP of Sales at Umber Digital\nLocation: Austin\nWork history:" },
-        { id: "note 2", evidence: { kind: "note", date: "2026-05-21" }, heading: "a recruiter's note", text: "Fine with relocating to Singapore. Expected pay $390k." },
+        { id: "profile", evidence: { kind: "profile" }, heading: "the CRM's profile", text: "VP Customer Success at Tidebeck Spark\nLocation: Boston\nWork history:" },
+        { id: "note 2", evidence: { kind: "note", date: "2026-05-21" }, heading: "a recruiter's note", text: "She is now VP Customer Success at Umber Digital. Expected pay $390k." },
       ],
     },
   ],
@@ -159,21 +159,21 @@ describe("the home page", () => {
   });
 
   it("walks through the stored example: the profile beside the note's line that answers the search", () => {
-    const shown = render(unsettledCheck, [exampleWith(relocation)]);
+    const shown = render(unsettledCheck, [exampleWith(newJob)]);
 
     expect(shown).toContain(
-      "One example search “sales leaders open to moving to Singapore” The first person it returned was Amara Okafor. " +
-        "Their profile VP of Sales at Umber Digital Austin Nothing here says they would move. " +
-        "A recruiter's note “Fine with relocating to Singapore” Note, 21 May 2026",
+      "One example search “customer success leaders at PE-backed companies with $10-50M revenue” One of the people it found is Elif Zhang. " +
+        "Their profile VP Customer Success at Tidebeck Spark That is a public company with over $500M revenue, so the profile does not fit. " +
+        "A recruiter's note “She is now VP Customer Success at Umber Digital” Note, 3 Sep 2026",
     );
   });
 
   it("leaves the example out, and draws the rest, when it is missing or its answer is not a proven note", () => {
     const fallbacks = [
       [],
-      [exampleWith(relocation, "D1")],
-      [exampleWith({ ...relocation, pass: false, quote: "Fine with relocating", source: null, partId: null, unproven: true })],
-      [exampleWith({ ...relocation, source: { kind: "profile" }, partId: "profile" })],
+      [exampleWith(newJob, "D1")],
+      [exampleWith({ ...newJob, pass: false, quote: "She is now VP", source: null, partId: null, unproven: true })],
+      [exampleWith({ ...newJob, source: { kind: "profile" }, partId: "profile" })],
     ];
     for (const examples of fallbacks) {
       const shown = render(unsettledCheck, examples);
