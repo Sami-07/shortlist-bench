@@ -2,11 +2,13 @@ import type { ReactNode } from "react";
 import { CHECK_SETTINGS } from "@/lib/criteria-check";
 import { formatLatency, formatUsd } from "@/lib/format";
 import { REVIEWS } from "@/lib/full-funnel";
+import { PARSE_MODEL } from "@/lib/funnel-criteria";
 import { HIVE_CHECK_SETTINGS } from "@/lib/judge-hive";
 import { SEARCH_TIME_LIMIT_MS } from "@/lib/live-search";
 import type { Rate, StoredJudge } from "@/lib/judge-score";
 import type { CheckAgreement, MethodData, MethodRun, ReviewComparison } from "@/lib/method";
 import { NOTES_MODEL } from "@/lib/notes-hive";
+import { pipelineLabel } from "@/lib/pipelines";
 import { formatPercent, STORED_DEPTH } from "@/lib/results";
 
 // A model's name as people know it, from the identifier its provider's API takes.
@@ -33,11 +35,15 @@ const briefWords = (run: MethodRun) => `${run.briefs} ${run.set === "test" ? "te
 const count = (value: number) => value.toLocaleString("en-US");
 
 function Agreement({ run, agreement }: { run: MethodRun; agreement: CheckAgreement[] }) {
+  const has = (pipeline: string) => agreement.some((row) => row.label === pipelineLabel(pipeline));
   return (
     <>
       <p className="max-w-2xl leading-7 text-muted-foreground">
         Run {run.runId}, the published run, {briefWords(run)}: each verdict on one criterion for the first {REVIEWS.fixed.depth}{" "}
-        people of each brief{agreement.length > 1 ? ", the same people for both models" : ""}. Refused, cut-off or failed checks and criteria whose truth
+        people of each brief{has("full_funnel_sonnet") ? ", the same people for Haiku and Sonnet" : ""}.
+        {has("full_funnel_deepseek") &&
+          ` ${pipelineLabel("full_funnel_deepseek")} read the brief into criteria and ranked people itself, so its first ${REVIEWS.fixed.depth} are its own, and its criteria can differ from Haiku's.`}{" "}
+        Refused, cut-off or failed checks and criteria whose truth
         cannot be told are left out. A misread brief or a company detail missing from the record also counts against
         the check, so this is not judging skill alone.
       </p>
@@ -198,13 +204,16 @@ export function FullFunnelTerms({ sonnet }: { sonnet: boolean }) {
       <Term term={sonnet ? "Full funnel (Haiku, DeepSeek and Sonnet)" : "Full funnel (Haiku and DeepSeek)"}>
         Funnel retrieval, then a criteria check: per call the model reads one person&apos;s whole record and gives each
         criterion pass or fail with a quote; a pass whose quote is not in the record becomes a fail. People who pass
-        every must-have come first, then the rest in the funnel&apos;s order. They differ only in the model that checks:{" "}
+        every must-have come first, then the rest in the funnel&apos;s order. The model that checks is{" "}
         {modelName(haiku.model)}, with an output limit of {count(haiku.maxTokens)} tokens
         {sonnet && `; ${modelName(sonnetSettings.model)}, with ${count(sonnetSettings.maxTokens)}`}; or{" "}
         {modelName(deepseek.model)} on Hive, thinking at {deepseek.effort} effort for up to{" "}
         {count(deepseek.maxThinkingTokens)} tokens, with an output limit of {count(deepseek.maxTokens)}, asked for its
-        answer as json in words, as in the judge check, since Hive offers no json schema. Each also reads the brief into
-        criteria itself, so their orders can differ slightly before any check.
+        answer as json in words, as in the judge check, since Hive offers no json schema. The checker is not the only
+        difference: each search reads the brief into criteria itself, and {modelName(PARSE_MODEL)} can read the same
+        sentence differently from one search to the next. So two full funnels can check different criteria for the same
+        brief, and rank people differently before any check.
+        {sonnet && ` In a test run, ${pipelineLabel("full_funnel_sonnet")} is checked by batch on Haiku's criteria and order.`}
       </Term>
       <Term term="Adaptive and fixed review">
         The benchmark&apos;s Full funnel (Haiku) and Full funnel (DeepSeek) check pages of {REVIEWS.adaptive.pageSize} until{" "}

@@ -296,7 +296,9 @@ export function shapeResults(run: PublishedRun, extras: RunExtras): ResultsView 
     title: `${pipelineLabel("full_funnel_deepseek")} against ${pipelineLabel("full_funnel_haiku")}, both with adaptive review`,
     metric: "R-precision",
     question:
-      "Whether a different checker ranks better. DeepSeek V4.1 Flash also wrote the recruiter notes the checkers read, so it may find its own wording easier; who truly matches comes from the hidden facts, not the notes.",
+      "Whether the full funnel ranks better with DeepSeek V4.1 Flash checking people than with Claude Haiku 5.5. " +
+      "The checker is not the only difference: each full funnel reads the brief into criteria itself, and the same sentence can be read differently from one search to the next, so the two can check different criteria for the same brief. " +
+      "DeepSeek V4.1 Flash also wrote the recruiter notes the checkers read, so it may find its own wording easier; who truly matches comes from the hidden facts, not the notes.",
   };
   const rPrecisionOf = (pipeline: string): Side => ({ name: pipelineLabel(pipeline), score: (briefId) => storedRPrecision(pipeline, briefId) });
   comparisons.push(
@@ -341,7 +343,7 @@ function reachOf(run: PublishedRun, briefs: ResultsView["briefs"]): ResultsView[
 }
 
 // The t value that leaves 0.625% in each tail with 29 degrees of freedom, for a 98.75% interval
-// over 30 paired briefs, so that four intervals hold together at 95%. scipy 1.14's
+// over 30 paired briefs, so that four intervals hold together at least 95% of the time. scipy 1.14's
 // t.ppf(0.99375, 29) gives 2.66320; a one-tailed table for 29 df has 0.00630 at 2.66, 0.00615 at 2.67.
 const T_98_75_29_DF = 2.6632;
 const INTERVAL_BRIEFS = 30;

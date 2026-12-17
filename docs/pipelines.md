@@ -133,9 +133,12 @@ lane and the criteria check see.
 ## Full funnel
 
 `full_funnel_haiku`, `full_funnel_sonnet` and `full_funnel_deepseek`, in `src/lib/full-funnel.ts`. The funnel's
-three steps, then two more; the three differ only in the model that checks: Claude Haiku 5.5, Claude Sonnet 5.5, or
-DeepSeek V4.1 Flash on Hive. Each also reads the brief into criteria itself, so their orders can differ slightly before
-any check.
+three steps, then two more. The model that checks is Claude Haiku 5.5, Claude Sonnet 5.5, or DeepSeek V4.1 Flash on
+Hive. The checker is not the only difference: each search reads the brief into criteria itself (step 1), and the
+parsing model can read the same sentence differently from one search to the next. So two full funnels can check
+different criteria for the same brief, and rank people differently before any check. In a test run the Sonnet funnel
+is the exception: `pnpm bench:complete` checks it on Haiku's criteria and order
+([benchmark.md](benchmark.md#a-test-run-in-two-steps)).
 
 4. **Check.** The pool is checked in pages, in the funnel's order, the people of a page at the same time (`Review`,
    saved with the run as `criteriaCheck`). The review stops at the end of a page once the last people it judged,

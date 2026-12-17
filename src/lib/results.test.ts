@@ -344,6 +344,8 @@ describe("the four comparisons", () => {
     const fourth = comparison(checkersRun(["full_funnel_haiku", "full_funnel_deepseek"]), extras, "Full funnel (DeepSeek) against Full funnel (Haiku), both with adaptive review");
 
     expect(fourth).toMatchObject({ metric: "R-precision", meanDifference: 0.125, interval: { settled: true } });
+    expect(fourth.question).toContain("Whether the full funnel ranks better with DeepSeek V4.1 Flash checking people than with Claude Haiku 5.5.");
+    expect(fourth.question).toContain("so the two can check different criteria for the same brief");
     expect(fourth.question).toContain("DeepSeek V4.1 Flash also wrote the recruiter notes the checkers read, so it may find its own wording easier");
     expect(fourth.question).toContain("who truly matches comes from the hidden facts, not the notes");
     expect(shapeResults(checkersRun(["full_funnel_haiku", "full_funnel_deepseek"]), extras).comparisons).toHaveLength(4);

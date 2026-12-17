@@ -161,7 +161,7 @@ describe("the Results page", () => {
     const run = runOf(["keyword", "funnel", "hybrid", "full_funnel_haiku", "full_funnel_deepseek"]);
     const html = render({ ...run, settings: { ...run.settings, sonnetLeftOut: true } }, noExtras);
     expect(headings(html)).toContain("Four comparisons fixed before the test");
-    expect(html).toContain("all four ranges hold together 95% of the time");
+    expect(html).toContain("all four ranges hold together at least 95% of the time");
     expect(html.match(/<li class="grid/g)).toHaveLength(4);
     expect(html).toContain("Full funnel (DeepSeek) against Full funnel (Haiku), both with adaptive review");
     expect(html).toContain("DeepSeek V4.1 Flash also wrote the recruiter notes the checkers read");

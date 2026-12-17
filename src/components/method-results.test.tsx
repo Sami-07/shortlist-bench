@@ -126,6 +126,23 @@ describe("the Method page without Sonnet", () => {
     expect(text(<table><tbody><CheckModelRows sonnet={false} /></tbody></table>)).not.toContain("Sonnet");
   });
 
+  it("says the full funnels can check different criteria for the same brief, not only with a different model", () => {
+    const terms = text(<dl><FullFunnelTerms sonnet={false} /></dl>);
+    expect(terms).toContain("The checker is not the only difference");
+    expect(terms).toContain("So two full funnels can check different criteria for the same brief");
+    expect(terms).not.toContain("differ only");
+    expect(text(<dl><FullFunnelTerms sonnet /></dl>)).toContain("Full funnel (Sonnet) is checked by batch on Haiku");
+  });
+
+  it("shows DeepSeek's agreement as over the first people of its own search", () => {
+    const row = (label: string) => ({ label, agree: 90, scored: 100, falsePass: 6, falseFail: 4 });
+    const agreement = [row("Full funnel (Haiku)"), row("Full funnel (Sonnet)"), row("Full funnel (DeepSeek)")];
+    const [agreed] = resultSections({ run: { ...run, sonnet: true, agreement }, judges: [], failed: false }).map((section) => text(section.body));
+    expect(agreed).toContain("the same people for Haiku and Sonnet.");
+    expect(agreed).toContain("Full funnel (DeepSeek) read the brief into criteria and ranked people itself, so its first 50 are its own");
+    expect(agreed).toContain("Full funnel (DeepSeek)9");
+  });
+
   it("says nothing of Sonnet in the reviews, and says in the judge check that it answers the model question", () => {
     const reviews = {
       fixed: { recallAt100: 0.8, precisionAt10: 0.9, precisionAt30: 0.7, rPrecision: 0.62, reviewed: 50, costUsd: null },
