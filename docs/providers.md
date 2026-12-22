@@ -216,8 +216,17 @@ Only the website's live search is traced. The benchmark, the stored examples and
   2026-12-22). The route therefore reads the processor from a global the instrumentation file sets.
 - **Plan.** Hobby is free and allows 50,000 units a month. A search that checks 50 people is 57 observations.
 
-Not yet checked against a real search: that the trace shows `live-search` as its root although Next.js's own request
-span, its parent, is not exported; and that the flush completes on Vercel when the visitor leaves mid-search.
+- **Reading traces back.** Langfuse Cloud removed `GET /api/public/traces` on 2026-11-16 (it answers 410). Observations
+  are read from `GET /api/public/v2/observations`, with `fields`, `fromStartTime` and `toStartTime`, and grouped by
+  `traceId`.
+
+Checked with one real search on a local production build on 2026-12-22: Langfuse held one trace of 57 observations in
+the shape above, each with the search's session, tag and `searchLogId`. It marks `live-search` as the trace's root
+although Next.js's own request span, its parent, is not exported. The observations' costs summed to $0.031912, the
+cost the page reported.
+
+Not yet checked: that the flush completes on Vercel, where the function is frozen once the response ends, and when the
+visitor leaves mid-search. Locally the processor's own timer would have sent the trace without it.
 
 ## Voyage AI
 
