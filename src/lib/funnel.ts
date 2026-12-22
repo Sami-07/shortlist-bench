@@ -72,9 +72,9 @@ export async function funnel(
         "structured-lane",
         async (lane) => {
           lane.update({ input: criteria });
-          const found = await structuredLane(db, criteria, people, settings);
-          lane.update({ output: { count: found.length, personIds: found.slice(0, 10).map((entry) => entry.personId) } });
-          return found;
+          const entries = await structuredLane(db, criteria, people, settings);
+          lane.update({ output: { count: entries.length, personIds: entries.slice(0, 10).map((entry) => entry.personId) } });
+          return entries;
         },
         { asType: "retriever" },
       );

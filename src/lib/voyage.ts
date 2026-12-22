@@ -181,8 +181,8 @@ export function voyageClient({ fetch, apiKey, ledger, job, tier, sleep = wait, n
     embed: (texts, inputType) =>
       startActiveObservation(
         `embed-${inputType}`,
-        async (embedding) => {
-          embedding.update({ model: EMBEDDING_MODEL, input: texts });
+        async (observation) => {
+          observation.update({ model: EMBEDDING_MODEL, input: texts });
           const { value, call } = await post(
             EMBEDDING_MODEL,
             "embeddings",
@@ -195,7 +195,7 @@ export function voyageClient({ fetch, apiKey, ledger, job, tier, sleep = wait, n
             throw new Error(`Voyage returned ${embeddings.length} embeddings for ${texts.length} texts, or not all of ${EMBEDDING_DIMENSIONS} dimensions`);
           }
           // The vectors stay out of the trace: they are large and say nothing a reader can use.
-          embedding.update({ output: { dimensions: EMBEDDING_DIMENSIONS }, usageDetails: { input: call.inputTokens }, costDetails: { total: call.costUsd } });
+          observation.update({ output: { dimensions: EMBEDDING_DIMENSIONS }, usageDetails: { input: call.inputTokens }, costDetails: { total: call.costUsd } });
           return { embeddings, call };
         },
         { asType: "embedding" },

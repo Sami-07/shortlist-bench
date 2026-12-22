@@ -191,7 +191,8 @@ Only the website's live search is traced. The benchmark, the stored examples and
   whether tracing is on. The processor itself reads `LANGFUSE_BASE_URL` and `LANGFUSE_TRACING_ENVIRONMENT`. Built
   without the keys it only warns and then fails every export, which is why the site does not build it then.
 - **What a search sends.** One trace, `live-search`: the query and how the search ended (outcome, people found,
-  checked and passed, latency, cost); the parse as a generation with its instructions, the query and the reply; each
+  checked and passed, latency, and its cost as the spend ledger counts it, the figure in `live.search`, which counts
+  a call that got no answer at its most); the parse as a generation with its instructions, the query and the reply; each
   lane with how many people it found and the first ten ids; the embedding with the query and never the vector; the
   merge; and the criteria check with one generation per person, each holding the request as sent (the instructions,
   the search's criteria and the person's visible record) and the model's reply. A Show more page is a trace of its

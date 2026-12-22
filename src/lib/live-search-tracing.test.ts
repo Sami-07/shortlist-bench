@@ -258,9 +258,11 @@ describe("a live search's trace", () => {
     const checks = spans.filter((span) => span.name === "check-person");
     const errors = checks.filter((span) => attribute(span, "level") === "ERROR");
     expect(checks).toHaveLength(4);
-    expect(errors.map((span) => attribute(span, "metadata.personId"))).toEqual(["3"]);
-    expect(attribute(errors[0] ?? rootOf(spans), "status_message")).toMatch(/^no answer: /);
-    expect(json(attribute(errors[0] ?? rootOf(spans), "metadata.outcome"))).toBe("failed");
+    const [error] = errors;
+    if (!error || errors.length !== 1) throw new Error(`${errors.length} checks were marked as errors`);
+    expect(attribute(error, "metadata.personId")).toBe("3");
+    expect(attribute(error, "status_message")).toMatch(/^no answer: /);
+    expect(json(attribute(error, "metadata.outcome"))).toBe("failed");
     expect(spans.filter((span) => span.status.code === SpanStatusCode.ERROR || (span.name !== "check-person" && attribute(span, "level") !== undefined))).toEqual([]);
     expect(json(attribute(rootOf(spans), "output"))).toMatchObject({ outcome: "done", checked: 4, passed: 0 });
     await close();
