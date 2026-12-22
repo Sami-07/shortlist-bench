@@ -101,6 +101,11 @@ not. Nothing else about the visitor, such as an IP address, is stored. Errors re
 a provider's words, and the host's log gets only the search's id and the kind of error, never the query or a
 provider's reply. The page says that searches are logged.
 
+When the Langfuse keys are set, each search and each Show more page is also sent to Langfuse as a trace: the query,
+every model call's request and reply, and their tokens and cost, with nothing about the visitor
+([providers.md](providers.md), Langfuse). The route sends it after the search is logged, in the same `after()`.
+Without the keys nothing is sent.
+
 The funnel ranks up to 1,000 people and a search checks the first 50, so **Show more** goes on down the same ranking.
 When a search ends done, it keeps its criteria and the funnel's whole order in `live.ranking` (migration
 `0020_show_more`), with how many of it the search checked and how many have been checked since. The order comes from
@@ -164,6 +169,9 @@ Live search needs four more, each from `.env.local`, the two database URLs again
 
 - `PIPELINE_DATABASE_URL` and `LIVE_DATABASE_URL`, for searching and for keys, the log and the ledger.
 - `ANTHROPIC_API_KEY` and `VOYAGE_API_KEY`. They stay on the server: only the route handler reads them.
+
+Tracing is optional: `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` switch it on, `LANGFUSE_BASE_URL` is the region's address, and
+`LANGFUSE_TRACING_ENVIRONMENT` names the environment its traces are filed under.
 
 Live search assumes the Voyage account has a payment method (Tier 1): without one, Voyage allows 3 requests a minute,
 too few for visitors searching at the same time. The site never needs `DATABASE_URL` or `DEEPSEEK_API_KEY`.

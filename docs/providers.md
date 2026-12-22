@@ -176,6 +176,48 @@ Only the Jev check ([jev-check.md](jev-check.md)) uses it: `POST https://api.typ
 docs.typesafe.ai/models (read 2026-12-17): an introductory $0.021 per million input tokens through 2026-12-31; output
 tokens are free. The ledger records it as provider `typesafe`, with no cap in code beyond the job's own budget.
 
+## Langfuse (tracing live search)
+
+Sources, read in December 2026: [token and cost tracking](https://langfuse.com/docs/observability/features/token-and-cost-tracking),
+the installed SDK's own source (`@langfuse/tracing` and `@langfuse/otel` 6.2.0) and the server's
+(`OtelIngestionProcessor.ts` and `calculateModelUsageCosts.ts` in github.com/langfuse/langfuse).
+
+Langfuse Cloud, Europe region (`https://cloud.langfuse.com`), next to the site's functions and database in Frankfurt.
+Only the website's live search is traced. The benchmark, the stored examples and every script are not.
+
+- **Off without keys.** `src/instrumentation.ts` registers an OpenTelemetry tracer provider with Langfuse's span
+  processor only when `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are both set, on the Node.js runtime. Without
+  them nothing is registered and every observation the code creates is a no-op, so the steps of a search never ask
+  whether tracing is on. The processor itself reads `LANGFUSE_BASE_URL` and `LANGFUSE_TRACING_ENVIRONMENT`. Built
+  without the keys it only warns and then fails every export, which is why the site does not build it then.
+- **What a search sends.** One trace, `live-search`: the query and how the search ended (outcome, people found,
+  checked and passed, latency, cost); the parse as a generation with its instructions, the query and the reply; each
+  lane with how many people it found and the first ten ids; the embedding with the query and never the vector; the
+  merge; and the criteria check with one generation per person, each holding the request as sent (the instructions,
+  the search's criteria and the person's visible record) and the model's reply. A Show more page is a trace of its
+  own, `live-page`, with its check. Both carry the session `live-search-<id of the search>`, so a search and its pages
+  read as one session, and the id of their own row in `live.search` as the metadata `searchLogId`. Nothing about the
+  visitor is sent: no user id, key label or address.
+- **Errors.** A step that throws is marked as an error with the error's message, which can quote the first 300
+  characters of a provider's reply. A check that got no answer is an error on that person's generation alone.
+  Langfuse reads an OpenTelemetry error status as the level `ERROR`.
+- **Tokens.** Each model call sends Anthropic's four counts under `input`, `output`, `cache_read_input_tokens` and
+  `cache_creation_input_tokens`. Langfuse stores these keys as given, treats each token as counted under exactly one
+  of them and sums them into the total, and Anthropic's `input_tokens` already leaves the cached tokens out.
+- **Cost.** Each call sends the cost this project computes for it (`src/lib/prices.ts`) as `total`. A cost that is
+  sent takes priority over one Langfuse would infer from its own model prices, and a total alone is accepted, so the
+  figures in Langfuse are the spend ledger's and no model has to be defined there.
+- **Sending.** The processor batches. A Vercel function is frozen once its response ends, so the search route
+  flushes the processor in `after()`, once the search is logged. A flush that fails is logged as the search's id and
+  the kind of error, and changes nothing the visitor is sent. The processor's request timeout is 5 seconds.
+- **One copy of the processor.** Next.js loads the instrumentation file apart from the routes: a route that imports
+  it gets a second copy of the module, in which nothing was registered (seen on a production build of Next.js 16.5.1,
+  2026-12-22). The route therefore reads the processor from a global the instrumentation file sets.
+- **Plan.** Hobby is free and allows 50,000 units a month. A search that checks 50 people is 57 observations.
+
+Not yet checked against a real search: that the trace shows `live-search` as its root although Next.js's own request
+span, its parent, is not exported; and that the flush completes on Vercel when the visitor leaves mid-search.
+
 ## Voyage AI
 
 Sources: [pricing](https://docs.voyageai.com/docs/pricing),

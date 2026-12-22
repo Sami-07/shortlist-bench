@@ -1,3 +1,4 @@
+import { startActiveObservation } from "@langfuse/tracing";
 import { z } from "zod";
 import {
   AVAILABILITIES,
@@ -11,7 +12,7 @@ import {
   STAGES,
 } from "./facts";
 import { ANTHROPIC_VERSION, sendWithRetry } from "./http";
-import { anthropicCostUsd } from "./prices";
+import { anthropicCostUsd, anthropicUsageDetails } from "./prices";
 import { paidCall, type Job, type Ledger, type ProviderCall } from "./spend";
 
 export const PARSE_MODEL = "claude-haiku-5-5";
@@ -158,61 +159,69 @@ const CriteriaReply = z.object({
 // API, or a response that is not a message, is the provider's failure, not the query's, so it
 // throws a plain Error.
 export function queryParser(deps: QueryParserDeps): QueryParser {
-  return async (query) => {
-    const body = JSON.stringify({
-      model: PARSE_MODEL,
-      max_tokens: MAX_REPLY_TOKENS,
-      output_config: { effort: PARSE_EFFORT, format: { type: "json_schema", schema: CRITERIA_SCHEMA } },
-      system: INSTRUCTIONS,
-      messages: [{ role: "user", content: `Search: ${JSON.stringify(query)}` }],
-    });
-    // A token is never shorter than one byte, so the request's bytes bound its input tokens.
-    const inputBound = Buffer.byteLength(body, "utf8") + SCHEMA_PROMPT_ALLOWANCE;
-    const maxCostUsd = anthropicCostUsd(PARSE_MODEL, { input_tokens: inputBound, output_tokens: MAX_REPLY_TOKENS }, "standard");
-    const fail = (reason: string) => new QueryParseError(`Could not parse the query ${JSON.stringify(query)}: ${reason}`);
+  return (query) =>
+    startActiveObservation(
+      "parse-query",
+      async (generation) => {
+        const messages = [{ role: "user", content: `Search: ${JSON.stringify(query)}` }];
+        generation.update({ model: PARSE_MODEL, modelParameters: { max_tokens: MAX_REPLY_TOKENS, effort: PARSE_EFFORT }, input: { system: INSTRUCTIONS, messages } });
+        const body = JSON.stringify({
+          model: PARSE_MODEL,
+          max_tokens: MAX_REPLY_TOKENS,
+          output_config: { effort: PARSE_EFFORT, format: { type: "json_schema", schema: CRITERIA_SCHEMA } },
+          system: INSTRUCTIONS,
+          messages,
+        });
+        // A token is never shorter than one byte, so the request's bytes bound its input tokens.
+        const inputBound = Buffer.byteLength(body, "utf8") + SCHEMA_PROMPT_ALLOWANCE;
+        const maxCostUsd = anthropicCostUsd(PARSE_MODEL, { input_tokens: inputBound, output_tokens: MAX_REPLY_TOKENS }, "standard");
+        const fail = (reason: string) => new QueryParseError(`Could not parse the query ${JSON.stringify(query)}: ${reason}`);
 
-    const started = performance.now();
-    // A request that fails throws inside the paid call, so it stays counted at its maximum cost.
-    const ledgerSpec = { provider: "anthropic" as const, model: PARSE_MODEL, maxCostUsd };
-    const { message, latencyMs, costUsd } = await paidCall(deps.ledger, deps.job, ledgerSpec, async () => {
-      const posted = performance.now();
-      const headers = { "x-api-key": deps.apiKey, "anthropic-version": ANTHROPIC_VERSION };
-      const response = await sendWithRetry(deps.fetch, ANTHROPIC_URL, headers, body, {
-        retries: MAX_RETRIES,
-        retryOn: (status) => status === 429 || status >= 500,
-        timeoutMs: CALL_TIMEOUT_MS,
-      });
-      const latencyMs = performance.now() - posted - response.rateLimitedMs;
-      const failed = `Parsing the query ${JSON.stringify(query)} failed`;
-      if (response.status !== 200) throw new Error(`${failed}: the API answered HTTP ${response.status}: ${response.text.slice(0, 300)}`);
-      const parsed = MessageReply.safeParse(safeJson(response.text));
-      if (!parsed.success) throw new Error(`${failed}: the API's response is not a message`);
-      const costUsd = anthropicCostUsd(PARSE_MODEL, parsed.data.usage, "standard");
-      return { value: { message: parsed.data, latencyMs, costUsd }, costUsd };
-    });
+        const started = performance.now();
+        // A request that fails throws inside the paid call, so it stays counted at its maximum cost.
+        const ledgerSpec = { provider: "anthropic" as const, model: PARSE_MODEL, maxCostUsd };
+        const { message, latencyMs, costUsd } = await paidCall(deps.ledger, deps.job, ledgerSpec, async () => {
+          const posted = performance.now();
+          const headers = { "x-api-key": deps.apiKey, "anthropic-version": ANTHROPIC_VERSION };
+          const response = await sendWithRetry(deps.fetch, ANTHROPIC_URL, headers, body, {
+            retries: MAX_RETRIES,
+            retryOn: (status) => status === 429 || status >= 500,
+            timeoutMs: CALL_TIMEOUT_MS,
+          });
+          const latencyMs = performance.now() - posted - response.rateLimitedMs;
+          const failed = `Parsing the query ${JSON.stringify(query)} failed`;
+          if (response.status !== 200) throw new Error(`${failed}: the API answered HTTP ${response.status}: ${response.text.slice(0, 300)}`);
+          const parsed = MessageReply.safeParse(safeJson(response.text));
+          if (!parsed.success) throw new Error(`${failed}: the API's response is not a message`);
+          const costUsd = anthropicCostUsd(PARSE_MODEL, parsed.data.usage, "standard");
+          return { value: { message: parsed.data, latencyMs, costUsd }, costUsd };
+        });
 
-    const { usage } = message;
-    const call: ProviderCall = {
-      provider: "anthropic",
-      model: PARSE_MODEL,
-      inputTokens: usage.input_tokens + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0),
-      outputTokens: usage.output_tokens,
-      costUsd,
-      latencyMs,
-      excludedMs: performance.now() - started - latencyMs,
-    };
-    if (message.stop_reason !== "end_turn") throw fail(`the model stopped with ${message.stop_reason ?? "no reason"}`);
-    const text = message.content.find((block) => block.type === "text")?.text ?? "";
-    const reply = CriteriaReply.safeParse(safeJson(text));
-    if (!reply.success) throw fail("the reply is not a list of criteria");
-    if (reply.data.criteria.length === 0) throw fail("the model found no criteria in it");
-    const criteria = reply.data.criteria.map((item) => {
-      const criterion = readCriterion(item);
-      if (typeof criterion === "string") throw fail(criterion);
-      return criterion;
-    });
-    return { criteria, call };
-  };
+        const { usage } = message;
+        const call: ProviderCall = {
+          provider: "anthropic",
+          model: PARSE_MODEL,
+          inputTokens: usage.input_tokens + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0),
+          outputTokens: usage.output_tokens,
+          costUsd,
+          latencyMs,
+          excludedMs: performance.now() - started - latencyMs,
+        };
+        const text = message.content.find((block) => block.type === "text")?.text ?? "";
+        generation.update({ output: text, usageDetails: anthropicUsageDetails(usage), costDetails: { total: costUsd } });
+        if (message.stop_reason !== "end_turn") throw fail(`the model stopped with ${message.stop_reason ?? "no reason"}`);
+        const reply = CriteriaReply.safeParse(safeJson(text));
+        if (!reply.success) throw fail("the reply is not a list of criteria");
+        if (reply.data.criteria.length === 0) throw fail("the model found no criteria in it");
+        const criteria = reply.data.criteria.map((item) => {
+          const criterion = readCriterion(item);
+          if (typeof criterion === "string") throw fail(criterion);
+          return criterion;
+        });
+        return { criteria, call };
+      },
+      { asType: "generation" },
+    );
 }
 
 // Checks one criterion from the model against its field, and writes listed values as the list

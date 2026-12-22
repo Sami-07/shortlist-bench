@@ -40,6 +40,17 @@ export function anthropicCostUsd(model: AnthropicModel, usage: AnthropicUsage, m
   return (usd * discount) / 1_000_000;
 }
 
+// A call's tokens as Langfuse counts them: every token under exactly one key. Anthropic's
+// input_tokens already leaves out the cached tokens it reports beside them.
+export function anthropicUsageDetails(usage: AnthropicUsage) {
+  return {
+    input: usage.input_tokens,
+    output: usage.output_tokens,
+    cache_read_input_tokens: usage.cache_read_input_tokens ?? 0,
+    cache_creation_input_tokens: usage.cache_creation_input_tokens ?? 0,
+  };
+}
+
 // DeepSeek V4.1 Flash as served by Hive, which bills the same at every hour.
 const DEEPSEEK_FLASH = { input: 0.1, cacheRead: 0.003, output: 0.35 };
 

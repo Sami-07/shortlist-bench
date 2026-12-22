@@ -83,8 +83,16 @@ export async function POST(request: NextRequest) {
       })();
       // On Vercel the function ends the moment the visitor leaves (supportsCancellation in
       // vercel.json, which makes request.signal fire then). This keeps it running until the search
-      // has let its calls in flight finish and logged its end.
-      after(() => served);
+      // has let its calls in flight finish and logged its end, and then until its trace has been
+      // sent to Langfuse, which the function would otherwise be frozen before sending.
+      after(async () => {
+        await served;
+        try {
+          await globalThis.langfuseSpanProcessor?.forceFlush();
+        } catch (error) {
+          console.error(`Live search ${id}'s trace could not be sent: ${errorKind(error)}`);
+        }
+      });
       await served;
     },
     cancel() {

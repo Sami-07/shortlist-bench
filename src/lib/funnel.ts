@@ -1,3 +1,4 @@
+import { startActiveObservation } from "@langfuse/tracing";
 import { sql, type Kysely, type RawBuilder } from "kysely";
 import { z } from "zod";
 import type { PipelineDatabase } from "./db";
@@ -67,17 +68,36 @@ export async function funnel(
     timed(deps.clock, async (calls) => {
       const { criteria, call } = await deps.parse(query);
       calls.push(call);
-      return { criteria, found: await structuredLane(db, criteria, people, settings) };
+      const found = await startActiveObservation(
+        "structured-lane",
+        async (lane) => {
+          lane.update({ input: criteria });
+          const found = await structuredLane(db, criteria, people, settings);
+          lane.update({ output: { count: found.length, personIds: found.slice(0, 10).map((entry) => entry.personId) } });
+          return found;
+        },
+        { asType: "retriever" },
+      );
+      return { criteria, found };
     }),
     // The notes lane is Vector over every chunk for the whole query, with no filter, so it finds
     // people whose work history is stale or incomplete. Keyword is left out: on the dev briefs it
     // added people who share the query's words but not its meaning (docs/tuning.md).
-    timed(deps.clock, async (calls) => {
-      const { embeddings, call } = await deps.voyage.embed([query], "query");
-      calls.push(call);
-      const rows = await vector(db, { embedding: JSON.stringify(embeddings[0]), people, limit: settings.notesDepth });
-      return rows.map((row) => row.person_id);
-    }),
+    timed(deps.clock, (calls) =>
+      startActiveObservation(
+        "notes-lane",
+        async (lane) => {
+          lane.update({ input: query });
+          const { embeddings, call } = await deps.voyage.embed([query], "query");
+          calls.push(call);
+          const rows = await vector(db, { embedding: JSON.stringify(embeddings[0]), people, limit: settings.notesDepth });
+          const found = rows.map((row) => row.person_id);
+          lane.update({ output: { count: found.length, personIds: found.slice(0, 10) } });
+          return found;
+        },
+        { asType: "retriever" },
+      ),
+    ),
   ]);
   // Failing only once both branches have settled leaves no paid call running, unrecorded, after the search ends.
   if (structuredBranch.status === "rejected") throw structuredBranch.reason;
@@ -85,25 +105,29 @@ export async function funnel(
   const structured = structuredBranch.value;
   const notes = notesBranch.value;
 
-  const merged = await timed(deps.clock, async () => {
-    // 3. Merge the lanes into one pool. A must-have about the firm's own past searches can be met
-    // only by someone the firm has a past-search entry for, and those entries are the firm's own
-    // complete records, so everyone else leaves the pool. The parser writes a search for people
-    // with no such entry ("never contacted by us") as other, so it keeps everyone.
-    let pool = mergeLanes(structured.value.found, notes.value, settings);
-    if (pool.length > 0 && structured.value.criteria.some((criterion) => criterion.field === "past_search" && criterion.mustHave)) {
-      const searched = await db
-        .selectFrom("visible.chunk")
-        .select("person_id")
-        .distinct()
-        .where("kind", "=", "past_search")
-        .where("person_id", "in", pool.map((person) => person.personId))
-        .execute();
-      const inPastSearches = new Set(searched.map((row) => row.person_id));
-      pool = pool.filter((person) => inPastSearches.has(person.personId));
-    }
-    return pool;
-  });
+  const merged = await timed(deps.clock, () =>
+    startActiveObservation("merge", async (merge) => {
+      merge.update({ input: { structured: structured.value.found.length, notes: notes.value.length } });
+      // 3. Merge the lanes into one pool. A must-have about the firm's own past searches can be met
+      // only by someone the firm has a past-search entry for, and those entries are the firm's own
+      // complete records, so everyone else leaves the pool. The parser writes a search for people
+      // with no such entry ("never contacted by us") as other, so it keeps everyone.
+      let pool = mergeLanes(structured.value.found, notes.value, settings);
+      if (pool.length > 0 && structured.value.criteria.some((criterion) => criterion.field === "past_search" && criterion.mustHave)) {
+        const searched = await db
+          .selectFrom("visible.chunk")
+          .select("person_id")
+          .distinct()
+          .where("kind", "=", "past_search")
+          .where("person_id", "in", pool.map((person) => person.personId))
+          .execute();
+        const inPastSearches = new Set(searched.map((row) => row.person_id));
+        pool = pool.filter((person) => inPastSearches.has(person.personId));
+      }
+      merge.update({ output: { pool: pool.length } });
+      return pool;
+    }),
+  );
 
   return {
     people: merged.value,

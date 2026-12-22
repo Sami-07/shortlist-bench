@@ -1,3 +1,4 @@
+import { propagateAttributes, startActiveObservation } from "@langfuse/tracing";
 import { sql, type Kysely } from "kysely";
 import { z } from "zod";
 import { hashKey } from "./access-keys";
@@ -116,7 +117,7 @@ export async function openLiveSearch(live: Kysely<LiveDatabase>, key: string | u
 
 // A page of more people: the next people of a finished search's ranking, checked with its query
 // and criteria as they were read the first time, and how many of the ranking are left after it.
-export type OpenedPage = { id: number; query: string; criteria: Criterion[]; personIds: number[]; remaining: number };
+export type OpenedPage = { id: number; searchId: number; query: string; criteria: Criterion[]; personIds: number[]; remaining: number };
 export type OpenedMore = { ok: true; page: OpenedPage } | Refused;
 
 // Starts a page of more people of a search, after the same checks as a search and before anything
@@ -143,6 +144,7 @@ export async function openLivePage(live: Kysely<LiveDatabase>, key: string | und
     ok: true,
     page: {
       id: started.page_id,
+      searchId: searchId.data,
       query: started.page_query,
       criteria: z.array(Criterion).parse(started.page_criteria),
       personIds: started.page_people,
@@ -198,7 +200,7 @@ const checkEvent = (criteria: Criterion[], check: PersonCheck): LiveEvent => ({
 // who passed come first there, and all of them were checked, so everyone after the checked people
 // keeps the funnel's order.
 export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, emit: (event: LiveEvent) => void, visitorLeft: AbortSignal): Promise<void> {
-  await runLogged(deps, opened.id, emit, visitorLeft, async (job, checker) => {
+  await runLogged(deps, { id: opened.id, searchId: opened.id, query: opened.query, name: "live-search", tag: "search" }, emit, visitorLeft, async (job, checker) => {
     const ledger = { live: deps.live };
     const parse = queryParser({ fetch: deps.fetch, apiKey: deps.anthropicKey, ledger, job });
     // The parser and the checker are wrapped only to send their stage as soon as it ends.
@@ -236,9 +238,11 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
     await sql`
       select live.keep_ranking(${opened.id}, ${JSON.stringify(result.detail.criteria)}::jsonb, ${ranking}::integer[], ${checked.length})
     `.execute(deps.live);
+    const remaining = ranking.length - checked.length;
     return {
       latencyMs: result.latencyMs,
-      event: { stage: "done", detail: result.detail, latencyMs: result.latencyMs, usage: result.usage.calls, searchId: opened.id, remaining: ranking.length - checked.length },
+      people: { found: ranking.length, checked: checked.length, passed: result.detail.checked.filter((person) => person.passesMustHaves).length, remaining },
+      event: { stage: "done", detail: result.detail, latencyMs: result.latencyMs, usage: result.usage.calls, searchId: opened.id, remaining },
     };
   });
 }
@@ -249,7 +253,7 @@ export async function runLiveSearch(deps: LiveSearchDeps, opened: OpenedSearch, 
 // an answer, as when the service cannot be reached, fails: its people stay to be checked again,
 // and it does not count toward the link's searches.
 export async function runLivePage(deps: LiveSearchDeps, page: OpenedPage, emit: (event: LiveEvent) => void, visitorLeft: AbortSignal): Promise<void> {
-  await runLogged(deps, page.id, emit, visitorLeft, async (_job, checker) => {
+  await runLogged(deps, { id: page.id, searchId: page.searchId, query: page.query, name: "live-page", tag: "show-more" }, emit, visitorLeft, async (_job, checker) => {
     const readStarted = performance.now();
     const records = await readRecords(deps.pipeline, page.personIds);
     const people = page.personIds.map((personId) => {
@@ -262,88 +266,107 @@ export async function runLivePage(deps: LiveSearchDeps, page: OpenedPage, emit: 
     const run = await checker.check(page.query, page.criteria, people, (check) => emit(checkEvent(page.criteria, check)));
     if (run.calls.length === 0) throw new Error("No check of the page got an answer");
     const latencyMs = readMs + run.latencyMs;
-    return { latencyMs, event: { stage: "more", latencyMs, usage: run.calls, remaining: page.remaining } };
+    return {
+      latencyMs,
+      people: { checked: run.checks.length, passed: run.checks.filter((check) => passesMustHaves(page.criteria, check)).length, remaining: page.remaining },
+      event: { stage: "more", latencyMs, usage: run.calls, remaining: page.remaining },
+    };
   });
 }
+
+// How a search or a page ended: its latency, its last event, and its counts of people for its trace.
+type Ended = { latencyMs: number; people: Record<string, number>; event: LiveEvent };
 
 // Runs a search or a page, logs how it ended, its latency and what it counts in the spend ledger,
 // and only then sends its last event, so the page is never shown a result the log does not hold.
 // A failure reaches the visitor as a plain sentence, never a provider's words; this throws only
 // when the log cannot be written. Once visitorLeft fires or the time limit passes, run starts no
 // new paid call; calls in flight finish and are paid for.
+//
+// The run is the root of one trace in Langfuse (docs/providers.md), which every step's observation
+// joins. A page's trace shares its search's session, and each trace holds its own row's id.
 async function runLogged(
   deps: LiveSearchDeps,
-  id: number,
+  { id, searchId, query, name, tag }: { id: number; searchId: number; query: string; name: "live-search" | "live-page"; tag: "search" | "show-more" },
   emit: (event: LiveEvent) => void,
   visitorLeft: AbortSignal,
-  run: (job: Job, checker: CriteriaChecker) => Promise<{ latencyMs: number; event: LiveEvent }>,
+  run: (job: Job, checker: CriteriaChecker) => Promise<Ended>,
 ): Promise<void> {
-  const timeLimit = AbortSignal.timeout(SEARCH_TIME_LIMIT_MS);
-  // Tells the database the moment the visitor leaves, so the search stops counting toward its
-  // link's searches running at once while calls in flight finish. A failure is kept to report at
-  // the end, beside the search's own.
-  let leaving: Promise<unknown> = Promise.resolve(null);
-  visitorLeft.addEventListener(
-    "abort",
-    () => {
-      leaving = sql`select live.leave_search(${id})`.execute(deps.live).then(
-        () => null,
-        (error: unknown) => error,
+  await startActiveObservation(name, (root) =>
+    propagateAttributes({ traceName: name, tags: [tag], sessionId: `live-search-${searchId}`, metadata: { searchLogId: id } }, async () => {
+      root.update({ input: query });
+      const timeLimit = AbortSignal.timeout(SEARCH_TIME_LIMIT_MS);
+      // Tells the database the moment the visitor leaves, so the search stops counting toward its
+      // link's searches running at once while calls in flight finish. A failure is kept to report at
+      // the end, beside the search's own.
+      let leaving: Promise<unknown> = Promise.resolve(null);
+      visitorLeft.addEventListener(
+        "abort",
+        () => {
+          leaving = sql`select live.leave_search(${id})`.execute(deps.live).then(
+            () => null,
+            (error: unknown) => error,
+          );
+        },
+        { once: true },
       );
-    },
-    { once: true },
+      let countedUsd = 0;
+      const job: Job = {
+        name: LIVE_SEARCH_JOB,
+        log: console.log,
+        quiet: true,
+        signal: AbortSignal.any([visitorLeft, timeLimit]),
+        count: (usd) => {
+          countedUsd += usd;
+        },
+      };
+
+      const checker = liveChecker({
+        fetch: deps.fetch,
+        apiKey: deps.anthropicKey,
+        ledger: { live: deps.live },
+        job,
+        settings: CHECK_SETTINGS.haiku,
+        concurrency: CHECK_CONCURRENCY,
+      });
+
+      let outcome: LiveSearchOutcome;
+      let ended: Ended | null = null;
+      try {
+        ended = await run(job, checker);
+        outcome = "done";
+      } catch (error) {
+        // Only a search that ended through the visitor, by leaving or by a query that could not be
+        // read, counts toward their link's searches for the day (counted in live.search).
+        const notCounted = "It does not count toward this link's searches.";
+        if (error instanceof BudgetExceededError) {
+          outcome = "budget";
+          // live.start_search leaves room for every running search, so this comes only from a search
+          // that reserved more than search_usd in live.limits(), or from other jobs spending up to
+          // Anthropic's cap meanwhile.
+          emit({ stage: "failed", message: `Live search reached its spending limit while this search ran, so it stopped. ${notCounted}` });
+        } else if (timeLimit.aborted) {
+          outcome = "timed_out";
+          emit({ stage: "failed", message: `The search took too long, so it was stopped. ${notCounted} Try again in a minute.` });
+        } else if (visitorLeft.aborted) {
+          outcome = "left";
+        } else if (error instanceof QueryParseError) {
+          outcome = "unreadable";
+          emit({ stage: "failed", message: "The search could not be split into criteria. Try putting it another way." });
+        } else {
+          outcome = "failed";
+          emit({ stage: "failed", message: `A service the search relies on failed, so the search stopped. ${notCounted} Try again in a minute.` });
+        }
+        if (outcome !== "left") {
+          console.error(`Live search ${id} ended ${outcome}: ${errorKind(error)}`);
+          root.update({ level: "ERROR", statusMessage: `${outcome}: ${errorKind(error)}` });
+        }
+      }
+      const leaveError = await leaving;
+      if (leaveError !== null) console.error(`Live search ${id} could not be marked as left: ${errorKind(leaveError)}`);
+      await sql`select live.finish_search(${id}, ${outcome}, ${ended?.latencyMs ?? null}, ${countedUsd})`.execute(deps.live);
+      root.update({ output: { outcome, ...ended?.people, latencyMs: ended?.latencyMs, costUsd: countedUsd } });
+      if (ended) emit(ended.event);
+    }),
   );
-  let countedUsd = 0;
-  const job: Job = {
-    name: LIVE_SEARCH_JOB,
-    log: console.log,
-    quiet: true,
-    signal: AbortSignal.any([visitorLeft, timeLimit]),
-    count: (usd) => {
-      countedUsd += usd;
-    },
-  };
-
-  const checker = liveChecker({
-    fetch: deps.fetch,
-    apiKey: deps.anthropicKey,
-    ledger: { live: deps.live },
-    job,
-    settings: CHECK_SETTINGS.haiku,
-    concurrency: CHECK_CONCURRENCY,
-  });
-
-  let outcome: LiveSearchOutcome;
-  let ended: { latencyMs: number; event: LiveEvent } | null = null;
-  try {
-    ended = await run(job, checker);
-    outcome = "done";
-  } catch (error) {
-    // Only a search that ended through the visitor, by leaving or by a query that could not be
-    // read, counts toward their link's searches for the day (counted in live.search).
-    const notCounted = "It does not count toward this link's searches.";
-    if (error instanceof BudgetExceededError) {
-      outcome = "budget";
-      // live.start_search leaves room for every running search, so this comes only from a search
-      // that reserved more than search_usd in live.limits(), or from other jobs spending up to
-      // Anthropic's cap meanwhile.
-      emit({ stage: "failed", message: `Live search reached its spending limit while this search ran, so it stopped. ${notCounted}` });
-    } else if (timeLimit.aborted) {
-      outcome = "timed_out";
-      emit({ stage: "failed", message: `The search took too long, so it was stopped. ${notCounted} Try again in a minute.` });
-    } else if (visitorLeft.aborted) {
-      outcome = "left";
-    } else if (error instanceof QueryParseError) {
-      outcome = "unreadable";
-      emit({ stage: "failed", message: "The search could not be split into criteria. Try putting it another way." });
-    } else {
-      outcome = "failed";
-      emit({ stage: "failed", message: `A service the search relies on failed, so the search stopped. ${notCounted} Try again in a minute.` });
-    }
-    if (outcome !== "left") console.error(`Live search ${id} ended ${outcome}: ${errorKind(error)}`);
-  }
-  const leaveError = await leaving;
-  if (leaveError !== null) console.error(`Live search ${id} could not be marked as left: ${errorKind(leaveError)}`);
-  await sql`select live.finish_search(${id}, ${outcome}, ${ended?.latencyMs ?? null}, ${countedUsd})`.execute(deps.live);
-  if (ended) emit(ended.event);
 }

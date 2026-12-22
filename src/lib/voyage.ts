@@ -1,3 +1,4 @@
+import { startActiveObservation } from "@langfuse/tracing";
 import { z } from "zod";
 import { LostRequestError, sendWithRetry, wait } from "./http";
 import { voyageCostUsd, type VoyageModel } from "./prices";
@@ -177,20 +178,28 @@ export function voyageClient({ fetch, apiKey, ledger, job, tier, sleep = wait, n
     embeddingBatches: (items, text) =>
       group(items, (item) => estimateTokens(text(item)), MAX_EMBED_INPUTS, Math.min(requestTokens, MAX_EMBED_TOKENS)),
 
-    embed: async (texts, inputType) => {
-      const { value, call } = await post(
-        EMBEDDING_MODEL,
-        "embeddings",
-        { input: texts, model: EMBEDDING_MODEL, input_type: inputType, output_dimension: EMBEDDING_DIMENSIONS },
-        Embeddings,
-        { estimatedTokens: texts.reduce((sum, text) => sum + estimateTokens(text), 0), maxTokens: maxTokens(texts) },
-      );
-      const embeddings = value.data.toSorted((a, b) => a.index - b.index).map((entry) => entry.embedding);
-      if (embeddings.length !== texts.length || embeddings.some((embedding) => embedding.length !== EMBEDDING_DIMENSIONS)) {
-        throw new Error(`Voyage returned ${embeddings.length} embeddings for ${texts.length} texts, or not all of ${EMBEDDING_DIMENSIONS} dimensions`);
-      }
-      return { embeddings, call };
-    },
+    embed: (texts, inputType) =>
+      startActiveObservation(
+        `embed-${inputType}`,
+        async (embedding) => {
+          embedding.update({ model: EMBEDDING_MODEL, input: texts });
+          const { value, call } = await post(
+            EMBEDDING_MODEL,
+            "embeddings",
+            { input: texts, model: EMBEDDING_MODEL, input_type: inputType, output_dimension: EMBEDDING_DIMENSIONS },
+            Embeddings,
+            { estimatedTokens: texts.reduce((sum, text) => sum + estimateTokens(text), 0), maxTokens: maxTokens(texts) },
+          );
+          const embeddings = value.data.toSorted((a, b) => a.index - b.index).map((entry) => entry.embedding);
+          if (embeddings.length !== texts.length || embeddings.some((embedding) => embedding.length !== EMBEDDING_DIMENSIONS)) {
+            throw new Error(`Voyage returned ${embeddings.length} embeddings for ${texts.length} texts, or not all of ${EMBEDDING_DIMENSIONS} dimensions`);
+          }
+          // The vectors stay out of the trace: they are large and say nothing a reader can use.
+          embedding.update({ output: { dimensions: EMBEDDING_DIMENSIONS }, usageDetails: { input: call.inputTokens }, costDetails: { total: call.costUsd } });
+          return { embeddings, call };
+        },
+        { asType: "embedding" },
+      ),
 
     rerank: async (query, documents) => {
       // The request's tokens are the query's once per document plus every document's own.

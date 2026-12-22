@@ -1,12 +1,14 @@
+import { startActiveObservation, startObservation } from "@langfuse/tracing";
 import { z } from "zod";
 import { FIRM_YEAR } from "./facts";
 import type { Criterion } from "./funnel-criteria";
 import type { HiveCheckSettings } from "./judge-hive";
 import { ANTHROPIC_VERSION, LostRequestError, sendWithRetry } from "./http";
-import { anthropicCostUsd, type AnthropicModel } from "./prices";
+import { anthropicCostUsd, anthropicUsageDetails, type AnthropicModel } from "./prices";
 import type { CheckOutcome, CriterionResult } from "./search-detail";
 import { reserveSpend, settleSpend, type Job, type Ledger, type ProviderCall } from "./spend";
 import { matchQuote } from "./quote";
+import { passesMustHaves } from "./review-rule";
 import { renderRecord, type VisibleRecord } from "./visible-record";
 
 // The criteria check: a model reads one person's visible record and says, for each criterion,
@@ -250,81 +252,106 @@ export function liveChecker(deps: LiveCheckerDeps): CriteriaChecker {
   const clock = deps.clock ?? (() => performance.now());
   return {
     settings,
-    async check(query, criteria, records, onCheck, pages = { size: records.length, done: () => false }) {
-      if (records.length === 0) return { checks: [], calls: [], latencyMs: 0 };
-      const requests = records.map((record) => checkRequest(settings, query, criteria, record));
-      const maxCosts = requests.map((request) => maxCheckCostUsd(settings, request, "standard"));
+    check: (query, criteria, records, onCheck, pages = { size: records.length, done: () => false }) =>
+      startActiveObservation("criteria-check", async (stage) => {
+        stage.update({ input: { criteria, people: records.length } });
+        if (records.length === 0) return { checks: [], calls: [], latencyMs: 0 };
+        const requests = records.map((record) => checkRequest(settings, query, criteria, record));
+        const maxCosts = requests.map((request) => maxCheckCostUsd(settings, request, "standard"));
 
-      const checks = new Map<number, PersonCheck>();
-      const calls: ProviderCall[] = [];
-      let pageCostUsd = 0;
-      let stoppedBy: unknown = null;
-      let next = 0;
-      let pageEnd = 0;
-      const worker = async () => {
-        const started = clock();
-        let excludedMs = 0;
-        while (stoppedBy === null && next < pageEnd && !deps.job.signal?.aborted) {
-          const i = next++;
-          const record = records[i];
-          const request = requests[i];
-          const maxCostUsd = maxCosts[i];
-          if (record === undefined || request === undefined || maxCostUsd === undefined) throw new Error(`No request for person number ${i}`);
-          const callStarted = clock();
-          let check: PersonCheck;
-          try {
-            const { message, latencyMs } = await sendCheck(deps, clock, request);
-            const callCostUsd = anthropicCostUsd(settings.model, message.usage, "standard");
-            pageCostUsd += callCostUsd;
-            const call = {
-              ...usageCall(settings.model, message.usage, callCostUsd, latencyMs),
-              excludedMs: clock() - callStarted - latencyMs,
-              personId: record.personId,
-            };
-            calls.push(call);
-            excludedMs += call.excludedMs;
-            check = readCheckReply(message, criteria, record);
-          } catch (error) {
-            pageCostUsd += maxCostUsd;
-            if (!(error instanceof LostRequestError)) {
-              stoppedBy ??= error;
-              break;
+        const checks = new Map<number, PersonCheck>();
+        const calls: ProviderCall[] = [];
+        let pageCostUsd = 0;
+        let stoppedBy: unknown = null;
+        let next = 0;
+        let pageEnd = 0;
+        const worker = async () => {
+          const started = clock();
+          let excludedMs = 0;
+          while (stoppedBy === null && next < pageEnd && !deps.job.signal?.aborted) {
+            const i = next++;
+            const record = records[i];
+            const request = requests[i];
+            const maxCostUsd = maxCosts[i];
+            if (record === undefined || request === undefined || maxCostUsd === undefined) throw new Error(`No request for person number ${i}`);
+            const generation = startObservation(
+              "check-person",
+              {
+                model: settings.model,
+                modelParameters: { max_tokens: settings.maxTokens, effort: settings.effort, thinking: settings.thinking },
+                input: { system: request.system, messages: request.messages },
+                metadata: { personId: record.personId },
+              },
+              { asType: "generation" },
+            );
+            const callStarted = clock();
+            let check: PersonCheck;
+            try {
+              const { message, latencyMs } = await sendCheck(deps, clock, request);
+              const callCostUsd = anthropicCostUsd(settings.model, message.usage, "standard");
+              pageCostUsd += callCostUsd;
+              const call = {
+                ...usageCall(settings.model, message.usage, callCostUsd, latencyMs),
+                excludedMs: clock() - callStarted - latencyMs,
+                personId: record.personId,
+              };
+              calls.push(call);
+              excludedMs += call.excludedMs;
+              check = readCheckReply(message, criteria, record);
+              generation.update({
+                output: message.content.find((block) => block.type === "text")?.text ?? "",
+                usageDetails: anthropicUsageDetails(message.usage),
+                costDetails: { total: callCostUsd },
+                metadata: { outcome: check.outcome },
+              });
+            } catch (error) {
+              pageCostUsd += maxCostUsd;
+              if (!(error instanceof LostRequestError)) {
+                generation.update({ level: "ERROR", statusMessage: error instanceof Error ? error.message : "Unknown error" });
+                stoppedBy ??= error;
+                break;
+              }
+              excludedMs += clock() - callStarted - error.latencyMs;
+              const problem = `no answer: ${error.message}`;
+              check = { personId: record.personId, outcome: "failed", problem, results: [] };
+              generation.update({ level: "ERROR", statusMessage: problem, metadata: { outcome: check.outcome } });
+            } finally {
+              generation.end();
             }
-            excludedMs += clock() - callStarted - error.latencyMs;
-            check = { personId: record.personId, outcome: "failed", problem: `no answer: ${error.message}`, results: [] };
+            checks.set(record.personId, check);
+            try {
+              onCheck?.(check);
+            } catch (error) {
+              stoppedBy ??= error;
+            }
           }
-          checks.set(record.personId, check);
-          try {
-            onCheck?.(check);
-          } catch (error) {
-            stoppedBy ??= error;
-          }
+          return clock() - started - excludedMs;
+        };
+        const reached = () =>
+          records.slice(0, pageEnd).map((record) => {
+            const check = checks.get(record.personId);
+            if (!check) throw new Error(`Person ${record.personId} was not checked`);
+            return check;
+          });
+        let latencyMs = 0;
+        while (pageEnd < records.length) {
+          const pageStart = pageEnd;
+          pageEnd = Math.min(pageEnd + pages.size, records.length);
+          const pageMostUsd = maxCosts.slice(pageStart, pageEnd).reduce((sum, cost) => sum + cost, 0);
+          const ledgerSpec = { provider: "anthropic" as const, model: settings.model, maxCostUsd: pageMostUsd };
+          const reservationId = await reserveSpend(deps.ledger, deps.job, ledgerSpec);
+          pageCostUsd = 0;
+          const workerLatencies = await Promise.all(Array.from({ length: Math.min(deps.concurrency ?? CONCURRENCY, pageEnd - next) }, worker));
+          await settleSpend(deps.ledger, deps.job, ledgerSpec, reservationId, pageCostUsd);
+          latencyMs += Math.max(...workerLatencies);
+          if (stoppedBy !== null || deps.job.signal?.aborted || pages.done(reached())) break;
         }
-        return clock() - started - excludedMs;
-      };
-      const reached = () =>
-        records.slice(0, pageEnd).map((record) => {
-          const check = checks.get(record.personId);
-          if (!check) throw new Error(`Person ${record.personId} was not checked`);
-          return check;
-        });
-      let latencyMs = 0;
-      while (pageEnd < records.length) {
-        const pageStart = pageEnd;
-        pageEnd = Math.min(pageEnd + pages.size, records.length);
-        const pageMostUsd = maxCosts.slice(pageStart, pageEnd).reduce((sum, cost) => sum + cost, 0);
-        const ledgerSpec = { provider: "anthropic" as const, model: settings.model, maxCostUsd: pageMostUsd };
-        const reservationId = await reserveSpend(deps.ledger, deps.job, ledgerSpec);
-        pageCostUsd = 0;
-        const workerLatencies = await Promise.all(Array.from({ length: Math.min(deps.concurrency ?? CONCURRENCY, pageEnd - next) }, worker));
-        await settleSpend(deps.ledger, deps.job, ledgerSpec, reservationId, pageCostUsd);
-        latencyMs += Math.max(...workerLatencies);
-        if (stoppedBy !== null || deps.job.signal?.aborted || pages.done(reached())) break;
-      }
-      if (stoppedBy !== null) throw stoppedBy;
-      deps.job.signal?.throwIfAborted();
-      return { checks: reached(), calls, latencyMs };
-    },
+        if (stoppedBy !== null) throw stoppedBy;
+        deps.job.signal?.throwIfAborted();
+        const checked = reached();
+        stage.update({ output: { checked: checked.length, passed: checked.filter((check) => passesMustHaves(criteria, check)).length } });
+        return { checks: checked, calls, latencyMs };
+      }),
   };
 }
 
