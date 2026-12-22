@@ -225,8 +225,12 @@ the shape above, each with the search's session, tag and `searchLogId`. It marks
 although Next.js's own request span, its parent, is not exported. The observations' costs summed to $0.031912, the
 cost the page reported.
 
-Not yet checked: that the flush completes on Vercel, where the function is frozen once the response ends, and when the
-visitor leaves mid-search. Locally the processor's own timer would have sent the trace without it.
+Checked on Vercel with one real search on the deployed site on 2026-12-22: the whole trace, 57 observations in the
+same shape with `live-search`, which ends last, as its root, was in Langfuse within half a minute of the search
+ending. Its costs summed to $0.031965, against $0.032 in the search log. A deployment only reads the Langfuse
+variables it was built with, and redeploying an earlier deployment keeps that deployment's code.
+
+Not yet checked: a search the visitor leaves mid-way.
 
 ## Voyage AI
 
